@@ -35,7 +35,7 @@ function buildProviderExplanation(selectedProvider, meta) {
   }
   return {
     headline: 'No AI vision model is running right now',
-    detail: `Local AI (Ollama: ${localInfo.model || 'qwen2.5vl:7b'}) could not be reached, and no cloud scanner is set up. Start Ollama on your computer so photos can be scanned automatically.`,
+    detail: `Local AI (Ollama: ${localInfo.model || 'qwen3-vl:8b-instruct'}) could not be reached, and no cloud scanner is set up. Start Ollama on your computer so photos can be scanned automatically.`,
   };
 }
 

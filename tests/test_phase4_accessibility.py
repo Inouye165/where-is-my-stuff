@@ -67,7 +67,19 @@ def test_no_missing_img_alt_or_blocking_confirm_calls():
             )
 
     confirm_re = re.compile(r"\b(?:window\.)?confirm\s*\(")
-    for js_name in ("modals.js", "views.js"):
+    for js_name in (
+        "modals.js",
+        "rapid-entry-modal.js",
+        "utility-modals.js",
+        "item-storage-modals.js",
+        "views.js",
+        "views-shared.js",
+        "home-view.js",
+        "unit-view.js",
+        "drawer-view.js",
+        "item-detail-view.js",
+        "catalog-view.js",
+    ):
         src = (JS_DIR / js_name).read_text(encoding="utf-8")
         assert not confirm_re.search(src), f"{js_name} still calls blocking window.confirm()"
 

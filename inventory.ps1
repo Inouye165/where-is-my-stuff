@@ -14,6 +14,8 @@ if (-not (Test-Path $VenvPython)) {
 }
 
 if (-not $NoOllama) {
+    if (-not $env:OLLAMA_FLASH_ATTENTION) { $env:OLLAMA_FLASH_ATTENTION = "1" }
+    if (-not $env:OLLAMA_KV_CACHE_TYPE) { $env:OLLAMA_KV_CACHE_TYPE = "q8_0" }
     $ollamaListening = Get-NetTCPConnection -LocalPort 11434 -State Listen -ErrorAction SilentlyContinue
     if (-not $ollamaListening) {
         $ollamaCmd = Get-Command ollama -ErrorAction SilentlyContinue

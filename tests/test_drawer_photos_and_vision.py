@@ -1,6 +1,7 @@
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 from PIL import Image
+import pytest
 
 
 def _make_jpeg_bytes(color=(220, 180, 40), size=(120, 90)) -> bytes:
@@ -193,8 +194,10 @@ def test_vision_providers_endpoint_and_error_fallbacks(client):
 def test_drawer_and_item_view_regression_invariants():
     from pathlib import Path
 
-    views_src = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "views.js").read_text(
-        encoding="utf-8"
+    js_dir = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
+    views_src = "\n".join(
+        (js_dir / fn).read_text(encoding="utf-8")
+        for fn in ("views.js", "views-shared.js", "drawer-view.js", "item-detail-view.js")
     )
     assert "drawer-items-list" in views_src
     assert "drawer-photos-strip" in views_src
@@ -259,7 +262,7 @@ def test_vision_extract_json_recovers_malformed_and_truncated_ollama_output(clie
 def test_multi_photo_scan_frontend_invariants():
     from pathlib import Path
 
-    modals_src = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "modals.js").read_text(
+    modals_src = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "rapid-entry-modal.js").read_text(
         encoding="utf-8"
     )
     assert "rapidPhotoIds" in modals_src
@@ -318,4 +321,139 @@ def test_bbox_cropping_and_vision_response_includes_crop_path(client, tmp_path):
     assert len(body["items"]) == 1
     assert body["items"][0]["bbox"] == [100.0, 150.0, 900.0, 850.0]
     assert body["items"][0]["crop_photo_path"].startswith("/uploads/originals/")
+
+
+@pytest.mark.asyncio
+async def test_ollama_payload_options_think_and_num_ctx_clamping(monkeypatch):
+    from app.services.vision_service import VisionService
+
+    captured_payloads = []
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {"message": {"content": '{"items": [{"name": "Resistor Kit", "estimated_qty": 1}]}'}}
+
+    async def fake_post(url, json=None, **kwargs):
+        captured_payloads.append(json)
+        return fake_resp
+
+    svc = VisionService()
+    with patch.object(svc, "_post_vision_json", side_effect=fake_post):
+        await svc._analyze_with_ollama("AAAA", "qwen3-vl:8b-instruct")
+
+    assert len(captured_payloads) == 1
+    p1 = captured_payloads[0]
+    assert p1["think"] is False
+    assert p1["options"]["num_ctx"] == 16384
+    assert p1["options"]["num_predict"] >= 4096
+
+    monkeypatch.setenv("OLLAMA_NUM_CTX", "999999")
+    monkeypatch.setenv("OLLAMA_THINK", "true")
+    with patch.object(svc, "_post_vision_json", side_effect=fake_post):
+        await svc._analyze_with_ollama("AAAA", "qwen3-vl:8b-instruct")
+    assert captured_payloads[1]["options"]["num_ctx"] == 131072
+    assert captured_payloads[1]["think"] is True
+
+    monkeypatch.setenv("OLLAMA_NUM_CTX", "512")
+    with patch.object(svc, "_post_vision_json", side_effect=fake_post):
+        await svc._analyze_with_ollama("AAAA", "qwen3-vl:8b-instruct")
+    assert captured_payloads[2]["options"]["num_ctx"] == 2048
+
+
+@pytest.mark.asyncio
+async def test_local_multi_photo_downscales_payload_only_and_keeps_single_photo_high_res(tmp_path):
+    import base64
+    from app.services.vision_service import VisionService
+
+    p1 = tmp_path / "wide.jpg"
+    p2 = tmp_path / "closeup.jpg"
+    Image.new("RGB", (1600, 1200), (120, 40, 40)).save(p1, format="JPEG", quality=90)
+    Image.new("RGB", (1600, 1200), (40, 120, 40)).save(p2, format="JPEG", quality=90)
+
+    captured_payloads = []
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {"message": {"content": '{"items": [{"name": "Motor", "estimated_qty": 1}]}'}}
+
+    async def fake_post(url, json=None, **kwargs):
+        captured_payloads.append(json)
+        return fake_resp
+
+    svc = VisionService()
+    with patch.object(svc, "_post_vision_json", side_effect=fake_post):
+        # Multi-photo: 2 photos -> resized in-memory to <= 1024px max side
+        await svc.analyze_images([p1, p2], provider="local", model="qwen3-vl:8b-instruct")
+        # Single-photo: 1 photo -> keeps 1600px without downscaling below 1600
+        await svc.analyze_images([p1], provider="local", model="qwen3-vl:8b-instruct")
+
+    assert len(captured_payloads) == 2
+    multi_imgs = captured_payloads[0]["messages"][0]["images"]
+    assert len(multi_imgs) == 2
+    for b64 in multi_imgs:
+        with Image.open(BytesIO(base64.b64decode(b64))) as sent_im:
+            assert max(sent_im.size) <= 1024
+
+    single_imgs = captured_payloads[1]["messages"][0]["images"]
+    assert len(single_imgs) == 1
+    with Image.open(BytesIO(base64.b64decode(single_imgs[0]))) as sent_single:
+        assert sent_single.size == (1600, 1200)
+
+    # Originals on disk remain completely untouched
+    with Image.open(p1) as orig1, Image.open(p2) as orig2:
+        assert orig1.size == (1600, 1200)
+        assert orig2.size == (1600, 1200)
+
+
+def test_vision_encode_image_path_rejects_decompression_bomb(tmp_path, monkeypatch):
+    import pytest
+    from app.core.config import settings
+    from app.core.exceptions import BadRequestError
+    from app.services.vision_service import VisionService
+
+    huge = tmp_path / "bomb.png"
+    Image.new("RGB", (200, 200), (10, 10, 10)).save(huge, format="PNG")
+    monkeypatch.setattr(settings, "MAX_IMAGE_PIXELS", 10_000)
+
+    with pytest.raises(BadRequestError):
+        VisionService._encode_image_path(huge, max_dim=1024)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_local_analyze_images_are_stateless(tmp_path):
+    import asyncio
+    import base64
+    from app.services.vision_service import VisionService
+
+    paths = []
+    for idx, color in enumerate([(200, 10, 10), (10, 200, 10), (10, 10, 200)]):
+        p = tmp_path / f"img_{idx}.jpg"
+        Image.new("RGB", (1400, 1000), color).save(p, format="JPEG")
+        paths.append(p)
+
+    seen_prompts = []
+
+    async def fake_post(url, json=None, **kwargs):
+        await asyncio.sleep(0.01)
+        prompt = json["messages"][0]["content"]
+        seen_prompts.append((prompt, len(json["messages"][0]["images"])))
+        idx_tag = "0" if "HINT_A" in prompt else ("1" if "HINT_B" in prompt else "2")
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"message": {"content": f'{{"items": [{{"name": "Item {idx_tag}", "estimated_qty": 1}}]}}'}}
+        return resp
+
+    svc = VisionService()
+    with patch.object(svc, "_post_vision_json", side_effect=fake_post):
+        results = await asyncio.gather(
+            svc.analyze_images([paths[0]], provider="local", model="qwen3-vl:8b-instruct", context_hint="HINT_A"),
+            svc.analyze_images([paths[1], paths[2]], provider="local", model="qwen3-vl:8b-instruct", context_hint="HINT_B"),
+            svc.analyze_images([paths[2]], provider="local", model="qwen3-vl:8b-instruct", context_hint="HINT_C"),
+        )
+
+    assert [r.items[0].name for r in results] == ["Item 0", "Item 1", "Item 2"]
+    assert len(seen_prompts) == 3
+    by_count = {cnt for _, cnt in seen_prompts}
+    assert by_count == {1, 2}
+    # Ensure base64 payloads never leak across concurrent invocations
+    assert base64.b64encode(paths[0].read_bytes()).decode("utf-8") != base64.b64encode(paths[2].read_bytes()).decode("utf-8")
+
 

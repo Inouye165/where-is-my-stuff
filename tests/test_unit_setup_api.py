@@ -481,3 +481,63 @@ def test_unit_setup_single_box_with_label_and_multiple_contents_photos(client):
     assert "setup-unit-label" in mobile_js
     assert "getCaptureTargets" in mobile_js
     assert "Add Contents Photos" in mobile_js
+
+
+def test_create_unit_with_custom_variable_row_slots(client):
+    room_id = client.post("/api/v1/locations", json={"name": "Bedroom", "location_type": "room"}).json()["id"]
+    sess = client.post("/api/v1/unit-setup/sessions", json={"room_id": room_id}).json()
+    token = sess["token"]
+
+    # 3, 2, 2, 2 dresser on a 4x6 virtual grid (LCM of 3 and 2 = 6)
+    slots = [
+        {"name": "Top Left", "location_type": "drawer", "grid_row": 1, "grid_col": 1, "grid_row_span": 1, "grid_col_span": 2},
+        {"name": "Top Center", "location_type": "drawer", "grid_row": 1, "grid_col": 3, "grid_row_span": 1, "grid_col_span": 2},
+        {"name": "Top Right", "location_type": "drawer", "grid_row": 1, "grid_col": 5, "grid_row_span": 1, "grid_col_span": 2},
+        {"name": "Drawer 4", "location_type": "drawer", "grid_row": 2, "grid_col": 1, "grid_row_span": 1, "grid_col_span": 3},
+        {"name": "Drawer 5", "location_type": "drawer", "grid_row": 2, "grid_col": 4, "grid_row_span": 1, "grid_col_span": 3},
+        {"name": "Drawer 6", "location_type": "drawer", "grid_row": 3, "grid_col": 1, "grid_row_span": 1, "grid_col_span": 3},
+        {"name": "Drawer 7", "location_type": "drawer", "grid_row": 3, "grid_col": 4, "grid_row_span": 1, "grid_col_span": 3},
+        {"name": "Drawer 8", "location_type": "drawer", "grid_row": 4, "grid_col": 1, "grid_row_span": 1, "grid_col_span": 3},
+        {"name": "Drawer 9", "location_type": "drawer", "grid_row": 4, "grid_col": 4, "grid_row_span": 1, "grid_col_span": 3},
+    ]
+
+    resp = client.post(
+        f"/api/v1/unit-setup/sessions/{token}/unit",
+        json={
+            "name": "9-Drawer Dresser",
+            "unit_kind": "dresser",
+            "compartment_count": len(slots),
+            "compartment_label": "Drawer",
+            "compartment_type": "drawer",
+            "grid_rows": 4,
+            "grid_cols": 6,
+            "slots": slots,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["unit"]["grid_rows"] == 4
+    assert body["unit"]["grid_cols"] == 6
+    assert len(body["drawers"]) == 9
+    assert body["drawers"][0]["name"] == "Top Left"
+    assert body["drawers"][0]["grid_col_span"] == 2
+    assert body["drawers"][3]["grid_row"] == 2
+    assert body["drawers"][3]["grid_col_span"] == 3
+
+
+def test_create_unit_rejects_overlapping_custom_slots(client):
+    sess = client.post("/api/v1/unit-setup/sessions", json={}).json()
+    token = sess["token"]
+    resp = client.post(
+        f"/api/v1/unit-setup/sessions/{token}/unit",
+        json={
+            "name": "Bad Dresser",
+            "grid_rows": 2,
+            "grid_cols": 4,
+            "slots": [
+                {"name": "A", "location_type": "drawer", "grid_row": 1, "grid_col": 1, "grid_row_span": 1, "grid_col_span": 3},
+                {"name": "B", "location_type": "drawer", "grid_row": 1, "grid_col": 3, "grid_row_span": 1, "grid_col_span": 2},
+            ],
+        },
+    )
+    assert resp.status_code == 400

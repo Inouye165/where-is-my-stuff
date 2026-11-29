@@ -1,4 +1,4 @@
-import { escapeHtml, escapeJsStr } from './dom.js';
+import { dataArgsAttr, escapeHtml } from './dom.js';
 
 export function syncSlotCarousel(track) {
   if (!track) return;
@@ -24,6 +24,14 @@ export function scrollSlotCarousel(btn, dir) {
   track.scrollBy({ left: dir * step, behavior: 'smooth' });
 }
 
+export function handleSlotCarouselWheel(event, track) {
+  if (!track) return;
+  if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && track.scrollWidth > track.clientWidth + 2) {
+    event.preventDefault();
+    track.scrollLeft += event.deltaY;
+  }
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('resize', syncAllSlotCarousels);
 }
@@ -31,14 +39,17 @@ if (typeof window !== 'undefined') {
 export function renderSlotCarouselHtml(photos, options = {}) {
   if (!Array.isArray(photos) || photos.length === 0) return '';
   const extraClass = options?.className ? ` ${escapeHtml(String(options.className).trim())}` : '';
-  const trailingAdd = options?.trailingAddAction && options.trailingAddAction.onclick
+  const trailing = options?.trailingAddAction;
+  const trailingAdd = trailing && trailing.action
     ? `
       <button
         type="button"
         class="cgrid-slot-thumb cgrid-slot-add-tile"
-        title="${escapeHtml(options.trailingAddAction.label || 'Add photo')}"
-        aria-label="${escapeHtml(options.trailingAddAction.label || 'Add photo')}"
-        onclick="event.stopPropagation(); ${options.trailingAddAction.onclick}"
+        title="${escapeHtml(trailing.label || 'Add photo')}"
+        aria-label="${escapeHtml(trailing.label || 'Add photo')}"
+        data-action="${escapeHtml(trailing.action)}"
+        ${trailing.args !== undefined ? dataArgsAttr(trailing.args) : ''}
+        data-stop-propagation
       >+</button>
     `
     : '';
@@ -48,30 +59,41 @@ export function renderSlotCarouselHtml(photos, options = {}) {
         type="button"
         class="cgrid-carousel-arrow prev"
         aria-label="Scroll carousel left"
-        onclick="event.stopPropagation(); scrollSlotCarousel(this, -1)"
+        data-action="scrollSlotCarousel"
+        ${dataArgsAttr([{ $ref: 'el' }, -1])}
+        data-stop-propagation
       >‹</button>
       <div
         class="cgrid-slot-carousel"
-        onscroll="syncSlotCarousel(this)"
-        onwheel="if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && this.scrollWidth > this.clientWidth + 2) { event.preventDefault(); this.scrollLeft += event.deltaY; }"
+        data-scroll-action="syncSlotCarousel"
+        ${dataArgsAttr([{ $ref: 'el' }], 'data-scroll-args')}
+        data-wheel-action="handleSlotCarouselWheel"
+        ${dataArgsAttr([{ $ref: 'event' }, { $ref: 'el' }], 'data-wheel-args')}
       >
         ${photos.map(p => {
           const safeNavId = Number(p.navId) || 0;
           const label = p.label || p.caption || 'Photo';
-          const clickAction = p.navType === 'overall'
-            ? `openOverallPhotoViewer(${Number(p.locationId) || safeNavId}, ${Number(p.overallIndex) || 0})`
-            : p.navType === 'item' && safeNavId
-              ? `navToItem(${safeNavId})`
-              : (safeNavId
-                ? `navToDrawer(${safeNavId}, true)`
-                : `openLightbox('${escapeJsStr(p.url)}', '${escapeJsStr(label)}')`);
+          let actionName = 'openLightbox';
+          let actionArgs = [p.url || '', label];
+          if (p.navType === 'overall') {
+            actionName = 'openOverallPhotoViewer';
+            actionArgs = [Number(p.locationId) || safeNavId, Number(p.overallIndex) || 0];
+          } else if (p.navType === 'item' && safeNavId) {
+            actionName = 'navToItem';
+            actionArgs = [safeNavId];
+          } else if (safeNavId) {
+            actionName = 'navToDrawer';
+            actionArgs = [safeNavId, true];
+          }
           return `
             <button
               type="button"
               class="cgrid-slot-thumb"
               title="${escapeHtml(label)}"
               aria-label="${escapeHtml(label)}"
-              onclick="event.stopPropagation(); ${clickAction}"
+              data-action="${actionName}"
+              ${dataArgsAttr(actionArgs)}
+              data-stop-propagation
             >
               <img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(label)}" loading="lazy">
             </button>
@@ -83,7 +105,9 @@ export function renderSlotCarouselHtml(photos, options = {}) {
         type="button"
         class="cgrid-carousel-arrow next"
         aria-label="Scroll carousel right"
-        onclick="event.stopPropagation(); scrollSlotCarousel(this, 1)"
+        data-action="scrollSlotCarousel"
+        ${dataArgsAttr([{ $ref: 'el' }, 1])}
+        data-stop-propagation
       >›</button>
     </div>
   `;

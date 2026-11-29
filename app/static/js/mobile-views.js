@@ -5,8 +5,8 @@
 import { apiDelete, apiGet, apiPatch, apiUpload } from './api.js';
 import {
   closeModal,
+  dataArgsAttr,
   escapeHtml,
-  escapeJsStr,
   pluralize,
   sanitizePhotoUrl,
   showToast
@@ -33,7 +33,7 @@ import {
   renderCabinetHighlightVisual,
   renderItemNotesSection,
   toSentenceCase
-} from './views.js';
+} from './views-shared.js';
 
 export const touchCaptureState = {
   roomId: null, // number | 'needs-home' | null
@@ -44,7 +44,11 @@ export const touchCaptureState = {
   renamingItemId: null,
   findQuery: '',
   findResults: null,
-  findLoading: false
+  findLoading: false,
+  unitViewMode: null, // 'list' | 'grid' | null
+  unitViewModeUnitId: null,
+  unitFilterQuery: '',
+  unitFilterUnitId: null
 };
 
 let mobileFindSeq = 0;
@@ -78,7 +82,7 @@ export function toggleMobileTheme() {
   state.themePref = next;
   try {
     localStorage.setItem('wims_theme_pref', next);
-  } catch {}
+  } catch { }
   document.documentElement.setAttribute('data-theme', next);
   const themeMeta = typeof document.querySelector === 'function'
     ? document.querySelector('meta[name="theme-color"]')
@@ -114,11 +118,11 @@ function renderMobileBrandBar() {
       </div>
       <div class="m-brand-actions">
         ${!standalone ? `
-          <button type="button" id="m-install-app-btn" class="m-install-btn" onclick="triggerPwaInstall()">
+          <button type="button" id="m-install-app-btn" class="m-install-btn" data-action="triggerPwaInstall">
             ${lucideIcon('plus', '', 16)} Install
           </button>
         ` : ''}
-        <button type="button" class="m-theme-btn" onclick="toggleMobileTheme()">
+        <button type="button" class="m-theme-btn" data-action="toggleMobileTheme">
           <span id="m-theme-toggle-label">${isLight ? 'Dark mode' : 'Light mode'}</span>
         </button>
       </div>
@@ -126,23 +130,33 @@ function renderMobileBrandBar() {
   `;
 }
 
-function renderMobileSubpageTopbar(backAction = 'handleGlobalBack()', backLabel = 'Back') {
+export function resetMobileFindState() {
+  clearTimeout(mobileFindTimer);
+  mobileFindSeq += 1;
+  touchCaptureState.findQuery = '';
+  touchCaptureState.findResults = null;
+  touchCaptureState.findLoading = false;
+  touchCaptureState.unitFilterQuery = '';
+  touchCaptureState.unitFilterUnitId = null;
+}
+
+function renderMobileSubpageTopbar(backAction = 'handleGlobalBack', backArgs = null, backLabel = 'Back') {
   return `
-    <div class="m-topbar">
-      <button type="button" class="m-back-btn" onclick="${backAction}">
-        ${lucideIcon('arrowLeft', '', 20)} ${escapeHtml(backLabel)}
+    <nav class="m-topbar" aria-label="Page navigation">
+      <button type="button" class="m-back-btn" data-action="${escapeHtml(backAction)}" ${backArgs ? dataArgsAttr(backArgs) : ''}>
+        ${lucideIcon('arrowLeft', '', 20)} <span>${escapeHtml(backLabel)}</span>
       </button>
-      <button type="button" class="m-topbar-search-btn" onclick="navToHome()">
-        ${lucideIcon('search', '', 17)} Search
+      <button type="button" class="m-home-btn" data-action="navToHome" aria-label="Go to Home">
+        ${lucideIcon('home', '', 18)} <span>Home</span>
       </button>
-    </div>
+    </nav>
   `;
 }
 
 export function clearTouchPendingFiles() {
   for (const entry of touchCaptureState.pendingFiles) {
     if (entry.previewUrl) {
-      try { URL.revokeObjectURL(entry.previewUrl); } catch {}
+      try { URL.revokeObjectURL(entry.previewUrl); } catch { }
     }
   }
   touchCaptureState.pendingFiles = [];
@@ -241,7 +255,7 @@ export function renderMobileCabinetDiagram(unit, activeDrawer = null, options = 
     let emptyCells = '';
     for (let r = 1; r <= rows; r++) {
       const cssR = cssRowForDataRow(r, sectionBreaks);
-      rowHeaders += `<div class="m-cab-hdr" style="grid-row: ${cssR}; grid-column: 1;">${r}</div>`;
+      rowHeaders += `<div class="m-cab-hdr m-cab-row-hdr" style="grid-row: ${cssR}; grid-column: 1;">${r}</div>`;
       if (sectionBreaks.includes(r)) {
         dividers += `<div class="m-cab-divider" style="grid-row: ${cssR + 1}; grid-column: 2 / ${cols + 2};"></div>`;
       }
@@ -268,8 +282,9 @@ export function renderMobileCabinetDiagram(unit, activeDrawer = null, options = 
 
       if (compact) {
         const tag = interactive ? 'button' : 'div';
-        const clickAction = isBrowse ? `navToDrawer(${safeId}, true)` : `selectTouchDrawer(${safeId})`;
-        const clickAttr = interactive ? `type="button" onclick="${clickAction}"` : '';
+        const clickActionName = isBrowse ? 'navToDrawer' : 'selectTouchDrawer';
+        const clickActionArgs = isBrowse ? [safeId, true] : [safeId];
+        const clickAttr = interactive ? `type="button" data-action="${clickActionName}" ${dataArgsAttr(clickActionArgs)}` : '';
         return `
           <${tag}
             id="drawer-card-${safeId}"
@@ -291,21 +306,23 @@ export function renderMobileCabinetDiagram(unit, activeDrawer = null, options = 
             type="button"
             id="drawer-card-${safeId}"
             class="m-cab-slot ${isSelected ? 'is-highlighted' : ''}"
+            ${isSelected ? 'aria-current="location"' : ''}
             style="grid-row: ${startR} / ${endR}; grid-column: ${startC} / ${endC};"
-            onclick="navToDrawer(${safeId}, true)"
+            data-action="navToDrawer"
+            ${dataArgsAttr([safeId, true])}
           >
             <span class="m-drawer-pull" aria-hidden="true"></span>
-            <div class="m-cab-slot-main">
-              <div class="m-cab-slot-text">
-                <span class="m-cab-coord-row">
-                  <span class="m-cab-coord">${escapeHtml(coord)}</span>
-                  ${isSelected ? `<span class="m-cab-here-pill">Here</span>` : ''}
-                </span>
-                <span class="m-cab-name">${escapeHtml(d.name)}</span>
-              </div>
+            <div class="m-cab-slot-text">
+              <span class="m-cab-coord-row">
+                <span class="m-cab-coord">${escapeHtml(coord)}</span>
+                ${isSelected ? `<span class="m-cab-here-pill">Here</span>` : ''}
+              </span>
+              <span class="m-cab-name">${escapeHtml(d.name)}</span>
+            </div>
+            <div class="m-cab-slot-footer">
+              <span class="m-cab-item-count">${escapeHtml(pluralize(itemCount, 'item'))}</span>
               ${firstThumb ? `<img class="m-cab-mini-thumb" src="${escapeHtml(firstThumb)}" alt="">` : ''}
             </div>
-            <span class="m-cab-item-count">${escapeHtml(pluralize(itemCount, 'item'))}</span>
           </button>
         `;
       }
@@ -316,7 +333,8 @@ export function renderMobileCabinetDiagram(unit, activeDrawer = null, options = 
           type="button"
           class="m-cab-slot ${isSelected ? 'is-selected' : ''} ${photos.length > 0 ? 'has-photos' : ''}"
           style="grid-row: ${startR} / ${endR}; grid-column: ${startC} / ${endC};"
-          onclick="selectTouchDrawer(${safeId})"
+          data-action="selectTouchDrawer"
+          ${dataArgsAttr([safeId])}
         >
           <span class="m-drawer-pull" aria-hidden="true"></span>
           <div class="m-cab-slot-main">
@@ -348,7 +366,7 @@ export function renderMobileCabinetDiagram(unit, activeDrawer = null, options = 
         <div class="m-cabinet-scroll">
           <div
             class="m-cabinet-board"
-            style="grid-template-columns: ${compact ? '22px' : '28px'} repeat(${cols}, minmax(${compact ? '36px' : '84px'}, 1fr)); grid-template-rows: ${rowTracks.join(' ')};"
+            style="grid-template-columns: ${compact ? '22px' : '30px'} repeat(${cols}, minmax(${compact ? '36px' : '124px'}, 1fr)); grid-template-rows: ${rowTracks.join(' ')};"
           >
             <div style="grid-row: 1; grid-column: 1;"></div>
             ${colHeaders}
@@ -398,7 +416,8 @@ function renderFallbackDrawerButton(d, activeId, interactive, compact = false, m
         type="button"
         id="drawer-card-${safeId}"
         class="m-cab-slot ${isSelected ? 'is-highlighted' : ''}"
-        onclick="navToDrawer(${safeId}, true)"
+        data-action="navToDrawer"
+        ${dataArgsAttr([safeId, true])}
       >
         <span class="m-drawer-pull" aria-hidden="true"></span>
         <div class="m-cab-slot-main">
@@ -417,7 +436,8 @@ function renderFallbackDrawerButton(d, activeId, interactive, compact = false, m
     <button
       type="button"
       class="m-cab-slot ${isSelected ? 'is-selected' : ''} ${photos.length > 0 ? 'has-photos' : ''}"
-      onclick="selectTouchDrawer(${safeId})"
+      data-action="selectTouchDrawer"
+      ${dataArgsAttr([safeId])}
     >
       <span class="m-drawer-pull" aria-hidden="true"></span>
       <div class="m-cab-slot-main">
@@ -459,14 +479,14 @@ export function renderMobileFindView() {
             placeholder="What are you looking for?"
             value="${escapeHtml(q)}"
             autocomplete="off"
-            oninput="handleMobileFindInput(event)"
+            data-input-action="handleMobileFindInput"
           >
           <button
             type="button"
             id="mobile-find-clear-btn"
             class="m-search-clear-btn"
             style="display: ${q ? 'inline-flex' : 'none'};"
-            onclick="clearMobileFind()"
+            data-action="clearMobileFind"
             aria-label="Clear search"
           >
             ${lucideIcon('x', '', 20)}
@@ -545,7 +565,7 @@ function renderMobileSearchResultCard(item) {
 
   return `
     <article class="m-search-card">
-      <button type="button" class="m-search-item-btn" onclick="navToItem(${safeId})">
+      <button type="button" class="m-search-item-btn" data-action="navToItem" ${dataArgsAttr([safeId])}>
         <span class="m-search-item-name">${escapeHtml(item.name)}</span>
         <span class="m-row-chevron" aria-hidden="true">${lucideIcon('chevronRight', '', 20)}</span>
       </button>
@@ -558,7 +578,8 @@ function renderMobileSearchResultCard(item) {
           <button
             type="button"
             class="m-search-container-btn"
-            onclick="locateDrawerInUnit(${Number(hier.unit.id)}, ${targetDrawerId})"
+            data-action="locateDrawerInUnit"
+            ${dataArgsAttr([Number(hier.unit.id), targetDrawerId])}
           >
             ${lucideIcon('package', '', 14)}
             <span>${escapeHtml(toSentenceCase(hier.unit.name))}</span>
@@ -616,6 +637,128 @@ function renderMobileFindResults() {
 // PHONE VIEW 2: STORAGE CONTAINER ("WHERE IN") VIEW
 // ============================================================================
 
+export function setMobileUnitViewMode(unitId, mode) {
+  const safeUnitId = Number(unitId);
+  touchCaptureState.unitViewModeUnitId = safeUnitId;
+  touchCaptureState.unitViewMode = mode === 'grid' ? 'grid' : 'list';
+  renderMobileStorageUnitView(safeUnitId);
+}
+
+export function handleMobileUnitFilterInput(e, unitId) {
+  const safeUnitId = Number(unitId);
+  const val = e?.target?.value ?? '';
+  touchCaptureState.unitFilterUnitId = safeUnitId;
+  touchCaptureState.unitFilterQuery = val;
+  const clearBtn = document.getElementById('m-unit-filter-clear');
+  if (clearBtn) clearBtn.style.display = val ? 'inline-flex' : 'none';
+  const body = document.getElementById('m-unit-compartments-body');
+  const unit = state.locationMap.get(safeUnitId);
+  if (body && unit) {
+    const drawers = getOrderedUnitDrawers(unit).filter(c => Number(c.id) !== safeUnitId && !isUnknownPlaceholder(c));
+    const spotlightId = state.spotlightDrawerId ? Number(state.spotlightDrawerId) : null;
+    const highlightedDrawer = spotlightId ? (drawers.find(d => Number(d.id) === spotlightId) || null) : null;
+    body.innerHTML = renderMobileCompartmentList(unit, drawers, highlightedDrawer, val);
+  }
+}
+
+export function clearMobileUnitFilter(unitId) {
+  const safeUnitId = Number(unitId);
+  touchCaptureState.unitFilterUnitId = safeUnitId;
+  touchCaptureState.unitFilterQuery = '';
+  const input = document.getElementById('m-unit-filter-input');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  const clearBtn = document.getElementById('m-unit-filter-clear');
+  if (clearBtn) clearBtn.style.display = 'none';
+  const body = document.getElementById('m-unit-compartments-body');
+  const unit = state.locationMap.get(safeUnitId);
+  if (body && unit) {
+    const drawers = getOrderedUnitDrawers(unit).filter(c => Number(c.id) !== safeUnitId && !isUnknownPlaceholder(c));
+    const spotlightId = state.spotlightDrawerId ? Number(state.spotlightDrawerId) : null;
+    const highlightedDrawer = spotlightId ? (drawers.find(d => Number(d.id) === spotlightId) || null) : null;
+    body.innerHTML = renderMobileCompartmentList(unit, drawers, highlightedDrawer, '');
+  }
+}
+
+function renderMobileCompartmentList(unit, drawers, highlightedDrawer, filterQuery = '') {
+  const ordered = getOrderedUnitDrawers(unit).filter(c => Number(c.id) !== Number(unit.id) && !isUnknownPlaceholder(c));
+  const query = String(filterQuery || '').trim().toLowerCase();
+  const activeId = highlightedDrawer ? Number(highlightedDrawer.id) : null;
+
+  const filtered = query
+    ? ordered.filter((d) => {
+      const hasCoords = Number(d.grid_row) >= 1 && Number(d.grid_col) >= 1;
+      const coord = hasCoords
+        ? formatSlotCoord(d.grid_row, d.grid_col, d.grid_row_span, d.grid_col_span).toLowerCase()
+        : '';
+      if (coord.includes(query)) return true;
+      if (String(d.name || '').toLowerCase().includes(query)) return true;
+      const subItems = getSubtreeItems(d.id);
+      return subItems.some(item =>
+        String(item.name || '').toLowerCase().includes(query)
+        || String(item.serial_or_part_number || '').toLowerCase().includes(query)
+        || String(item.notes || '').toLowerCase().includes(query)
+      );
+    })
+    : ordered;
+
+  if (filtered.length === 0) {
+    return `
+      <div class="m-card m-comp-empty" role="status">
+        <p class="m-status-msg">No compartments match "${escapeHtml(filterQuery.trim())}".</p>
+        <button
+          type="button"
+          class="btn btn-secondary m-big-btn"
+          style="margin-top: 0.75rem;"
+          data-action="clearMobileUnitFilter"
+          ${dataArgsAttr([Number(unit.id)])}
+        >Show all compartments</button>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="m-comp-list" role="list" aria-label="Drawers and compartments">
+      ${filtered.map((d) => {
+    const safeId = Number(d.id);
+    const hasCoords = Number(d.grid_row) >= 1 && Number(d.grid_col) >= 1;
+    const coord = hasCoords
+      ? formatSlotCoord(d.grid_row, d.grid_col, d.grid_row_span, d.grid_col_span)
+      : '';
+    const isSelected = activeId !== null && safeId === activeId;
+    const itemCount = getLocationItemCount(d);
+    const photos = getDrawerPhotosList(d);
+    const firstThumb = photos[0] ? (photos[0].thumb || photos[0].url) : '';
+    return `
+          <div role="listitem">
+            <button
+              type="button"
+              id="drawer-card-${safeId}"
+              class="m-comp-row ${isSelected ? 'is-highlighted' : ''}"
+              ${isSelected ? 'aria-current="location"' : ''}
+              data-action="navToDrawer"
+              ${dataArgsAttr([safeId, true])}
+            >
+              <span class="m-comp-coord-badge">${coord ? escapeHtml(coord) : lucideIcon('package', '', 16)}</span>
+              <span class="m-comp-row-body">
+                <span class="m-comp-row-top">
+                  <span class="m-comp-row-name">${escapeHtml(d.name)}</span>
+                  ${isSelected ? '<span class="m-cab-here-pill">Here</span>' : ''}
+                </span>
+                <span class="m-comp-row-meta">${escapeHtml(pluralize(itemCount, 'item'))}</span>
+              </span>
+              ${firstThumb ? `<img class="m-comp-row-thumb" src="${escapeHtml(firstThumb)}" alt="" loading="lazy">` : ''}
+              <span class="m-row-chevron" aria-hidden="true">${lucideIcon('chevronRight', '', 20)}</span>
+            </button>
+          </div>
+        `;
+  }).join('')}
+    </div>
+  `;
+}
+
 export function renderMobileStorageUnitView(unitId) {
   const safeUnitId = Number(unitId);
   const unit = state.locationMap.get(safeUnitId);
@@ -630,7 +773,7 @@ export function renderMobileStorageUnitView(unitId) {
         ${renderMobileSubpageTopbar()}
         <div class="m-card" style="text-align: center; padding: 2rem 1.25rem;">
           <h2 class="m-page-heading">Container not found</h2>
-          <button type="button" class="btn btn-primary m-big-btn" style="margin-top: 1rem;" onclick="navToHome()">
+          <button type="button" class="btn btn-primary m-big-btn" style="margin-top: 1rem;" data-action="navToHome">
             Back to Search
           </button>
         </div>
@@ -642,6 +785,19 @@ export function renderMobileStorageUnitView(unitId) {
   const hier = getLocationHierarchy(safeUnitId);
   const roomDisplay = hier.room ? toSentenceCase(hier.room.name) : UNASSIGNED_ROOM_LABEL;
   const drawers = Array.isArray(unit.children) ? unit.children.filter(c => !isUnknownPlaceholder(c)) : [];
+  const cols = Number(unit.grid_cols) || 0;
+  if (touchCaptureState.unitViewModeUnitId !== safeUnitId) {
+    touchCaptureState.unitViewModeUnitId = safeUnitId;
+    touchCaptureState.unitViewMode = null;
+  }
+  if (touchCaptureState.unitFilterUnitId !== safeUnitId) {
+    touchCaptureState.unitFilterUnitId = safeUnitId;
+    touchCaptureState.unitFilterQuery = '';
+  }
+  const defaultMode = cols >= 3 ? 'list' : 'grid';
+  const viewMode = touchCaptureState.unitViewMode || defaultMode;
+  const filterVal = touchCaptureState.unitFilterQuery || '';
+
   const spotlightId = state.spotlightDrawerId ? Number(state.spotlightDrawerId) : null;
   const highlightedDrawer = spotlightId ? (drawers.find(d => Number(d.id) === spotlightId) || null) : null;
   const unitPhoto = sanitizePhotoUrl(unit.container_photo || unit.context_photo || '');
@@ -654,7 +810,7 @@ export function renderMobileStorageUnitView(unitId) {
       ? ` (${formatSlotCoord(highlightedDrawer.grid_row, highlightedDrawer.grid_col, highlightedDrawer.grid_row_span, highlightedDrawer.grid_col_span)})`
       : '';
     highlightBannerHtml = `
-      <button type="button" class="m-where-highlight-banner" onclick="navToDrawer(${Number(highlightedDrawer.id)}, true)">
+      <button type="button" class="m-where-highlight-banner" data-action="navToDrawer" ${dataArgsAttr([Number(highlightedDrawer.id), true])}>
         <div class="m-where-highlight-copy">
           <span class="m-where-highlight-eyebrow">Highlighted Drawer</span>
           <strong class="m-where-highlight-name">${escapeHtml(highlightedDrawer.name + coordSuffix)}</strong>
@@ -677,13 +833,13 @@ export function renderMobileStorageUnitView(unitId) {
       <section class="m-card m-unit-photo-card">
         <div class="m-section-eyebrow">${canOverlay ? 'Where in Container' : 'Container Photo'}</div>
         ${canOverlay
-          ? renderCabinetHighlightVisual(unit, highlightedDrawer, { compact: false, interactive: false })
-          : `
-            <button type="button" class="m-unit-photo-btn" onclick="openLightbox('${escapeJsStr(unitPhoto)}', '${escapeJsStr(toSentenceCase(unit.name))}')">
+        ? renderCabinetHighlightVisual(unit, highlightedDrawer, { compact: false, interactive: false })
+        : `
+            <button type="button" class="m-unit-photo-btn" data-action="openLightbox" ${dataArgsAttr([unitPhoto, toSentenceCase(unit.name)])}>
               <img src="${escapeHtml(unitPhoto)}" alt="${escapeHtml(toSentenceCase(unit.name))}">
             </button>
           `
-        }
+      }
       </section>
     `;
   }
@@ -691,10 +847,55 @@ export function renderMobileStorageUnitView(unitId) {
   const drawersBlockHtml = drawers.length > 0 ? `
     <section class="m-unit-drawers-section">
       <div class="m-section-head-row">
-        <div class="m-section-eyebrow" style="margin-bottom: 0;">Drawers &amp; Compartments</div>
-        <span class="m-section-hint">Tap any drawer to see what's inside</span>
+        <div class="m-section-eyebrow" style="margin-bottom: 0;">Drawers &amp; Compartments (${drawers.length})</div>
+        <div class="m-view-toggle" role="group" aria-label="Compartment view mode">
+          <button
+            type="button"
+            class="m-view-toggle-btn"
+            aria-pressed="${viewMode === 'list' ? 'true' : 'false'}"
+            data-action="setMobileUnitViewMode"
+            ${dataArgsAttr([safeUnitId, 'list'])}
+          >List</button>
+          <button
+            type="button"
+            class="m-view-toggle-btn"
+            aria-pressed="${viewMode === 'grid' ? 'true' : 'false'}"
+            data-action="setMobileUnitViewMode"
+            ${dataArgsAttr([safeUnitId, 'grid'])}
+          >Grid</button>
+        </div>
       </div>
-      ${renderMobileCabinetDiagram(unit, highlightedDrawer, { interactive: true, compact: false, mode: 'browse' })}
+      ${viewMode === 'list' ? `
+        <div class="m-unit-filter-wrap" role="search" aria-label="Filter drawers and compartments">
+          ${lucideIcon('search', 'm-unit-filter-icon', 18)}
+          <input
+            type="search"
+            id="m-unit-filter-input"
+            class="m-unit-filter-input"
+            aria-label="Filter drawers by name, coordinate, or item"
+            placeholder="Filter by slot (e.g. B14), drawer, or item…"
+            value="${escapeHtml(filterVal)}"
+            autocomplete="off"
+            data-input-action="handleMobileUnitFilterInput"
+            ${dataArgsAttr([{ $ref: 'event' }, safeUnitId], 'data-input-args')}
+          >
+          <button
+            type="button"
+            id="m-unit-filter-clear"
+            class="m-unit-filter-clear"
+            style="display: ${filterVal ? 'inline-flex' : 'none'};"
+            aria-label="Clear drawer filter"
+            data-action="clearMobileUnitFilter"
+            ${dataArgsAttr([safeUnitId])}
+          >${lucideIcon('x', '', 16)}</button>
+        </div>
+        <div id="m-unit-compartments-body">
+          ${renderMobileCompartmentList(unit, drawers, highlightedDrawer, filterVal)}
+        </div>
+      ` : `
+        <span class="m-section-hint">${cols >= 3 ? 'Swipe left or right to view all columns · Tap any drawer' : "Tap any drawer to see what's inside"}</span>
+        ${renderMobileCabinetDiagram(unit, highlightedDrawer, { interactive: true, compact: false, mode: 'browse' })}
+      `}
     </section>
   ` : '';
 
@@ -749,12 +950,12 @@ function renderMobileDrawerItemRow(item) {
   const metaText = metaParts.join(' · ');
 
   return `
-    <button type="button" class="m-drawer-item-row" onclick="navToItem(${safeId}, true)">
+    <button type="button" class="m-drawer-item-row" data-action="navToItem" ${dataArgsAttr([safeId, true])}>
       <div class="m-item-row-thumb">
         ${photo
-          ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(item.name)}" loading="lazy">`
-          : lucideIcon('package', '', 24)
-        }
+      ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(item.name)}" loading="lazy">`
+      : lucideIcon('package', '', 24)
+    }
       </div>
       <div class="m-item-row-body">
         <div class="m-item-row-name">${escapeHtml(item.name)}</div>
@@ -779,7 +980,7 @@ export function renderMobileDrawerView(drawerId) {
         ${renderMobileSubpageTopbar()}
         <div class="m-card" style="text-align: center; padding: 2rem 1.25rem;">
           <h2 class="m-page-heading">Drawer not found</h2>
-          <button type="button" class="btn btn-primary m-big-btn" style="margin-top: 1rem;" onclick="navToHome()">
+          <button type="button" class="btn btn-primary m-big-btn" style="margin-top: 1rem;" data-action="navToHome">
             Back to Search
           </button>
         </div>
@@ -822,7 +1023,8 @@ export function renderMobileDrawerView(drawerId) {
             <button
               type="button"
               class="m-unit-jump-pill"
-              onclick="locateDrawerInUnit(${Number(hier.unit.id)}, ${Number(hier.drawer?.id || safeDrawerId)})"
+              data-action="locateDrawerInUnit"
+              ${dataArgsAttr([Number(hier.unit.id), Number(hier.drawer?.id || safeDrawerId)])}
             >
               ${lucideIcon('crosshair', '', 14)} Show in ${escapeHtml(toSentenceCase(hier.unit.name))}
             </button>
@@ -839,7 +1041,8 @@ export function renderMobileDrawerView(drawerId) {
                 <img
                   src="${escapeHtml(p.thumb || p.url)}"
                   alt="${escapeHtml(p.caption || `${drawer.name} photo ${idx + 1}`)}"
-                  onclick="openLightbox('${escapeJsStr(p.url)}', '${escapeJsStr(p.caption || drawer.name)}')"
+                  data-action="openLightbox"
+                  ${dataArgsAttr([p.url, p.caption || drawer.name])}
                 >
               </div>
             `).join('')}
@@ -852,16 +1055,16 @@ export function renderMobileDrawerView(drawerId) {
           <div class="m-section-eyebrow">Boxes &amp; Kits Inside (${childBoxes.length})</div>
           <div class="m-drawer-items-list">
             ${childBoxes.map(box => {
-              const boxId = Number(box.id);
-              const boxPhoto = sanitizePhotoUrl(box.container_photo || box.context_photo || '');
-              const boxCount = getLocationItemCount(box);
-              return `
-                <button type="button" class="m-box-row" onclick="navToDrawer(${boxId}, true)">
+    const boxId = Number(box.id);
+    const boxPhoto = sanitizePhotoUrl(box.container_photo || box.context_photo || '');
+    const boxCount = getLocationItemCount(box);
+    return `
+                <button type="button" class="m-box-row" data-action="navToDrawer" ${dataArgsAttr([boxId, true])}>
                   <div class="m-item-row-thumb">
                     ${boxPhoto
-                      ? `<img src="${escapeHtml(boxPhoto)}" alt="${escapeHtml(box.name)}" loading="lazy">`
-                      : lucideIcon('archive', '', 24)
-                    }
+        ? `<img src="${escapeHtml(boxPhoto)}" alt="${escapeHtml(box.name)}" loading="lazy">`
+        : lucideIcon('archive', '', 24)
+      }
                   </div>
                   <div class="m-item-row-body">
                     <div class="m-item-row-name">
@@ -872,7 +1075,7 @@ export function renderMobileDrawerView(drawerId) {
                   <span class="m-row-chevron" aria-hidden="true">${lucideIcon('chevronRight', '', 20)}</span>
                 </button>
               `;
-            }).join('')}
+  }).join('')}
           </div>
         </section>
       ` : ''}
@@ -987,7 +1190,8 @@ function renderMobileImagesGridHtml(images) {
         <button
           type="button"
           class="m-image-tile"
-          onclick="openLightbox('${escapeJsStr(img.url)}', '${escapeJsStr(img.caption || `Photo ${idx + 1}`)}')"
+          data-action="openLightbox"
+          ${dataArgsAttr([img.url, img.caption || `Photo ${idx + 1}`])}
           aria-label="View image ${idx + 1}: ${escapeHtml(img.caption || 'Photo')}"
         >
           <img src="${escapeHtml(img.thumb || img.url)}" alt="${escapeHtml(img.caption || `Photo ${idx + 1}`)}" loading="lazy">
@@ -1037,13 +1241,13 @@ async function loadMobileItemAttachments(itemId) {
       <div class="m-section-eyebrow">Files &amp; PDFs (${docAtts.length})</div>
       <div class="m-docs-list">
         ${docAtts.map(att => {
-          const safeUrl = sanitizePhotoUrl(att.file_path || '');
-          const badge = String(att.attachment_type || 'file').toUpperCase();
-          const title = att.title || att.filename || 'Document';
-          const sizeStr = formatBytes(att.size_bytes);
-          const meta = [att.filename, sizeStr].filter(Boolean).join(' · ');
-          if (!safeUrl) {
-            return `
+      const safeUrl = sanitizePhotoUrl(att.file_path || '');
+      const badge = String(att.attachment_type || 'file').toUpperCase();
+      const title = att.title || att.filename || 'Document';
+      const sizeStr = formatBytes(att.size_bytes);
+      const meta = [att.filename, sizeStr].filter(Boolean).join(' · ');
+      if (!safeUrl) {
+        return `
               <div class="m-doc-row">
                 <span class="m-doc-badge">${escapeHtml(badge)}</span>
                 <div class="m-doc-info">
@@ -1052,8 +1256,8 @@ async function loadMobileItemAttachments(itemId) {
                 </div>
               </div>
             `;
-          }
-          return `
+      }
+      return `
             <a
               class="m-doc-row"
               href="${escapeHtml(safeUrl)}"
@@ -1068,7 +1272,7 @@ async function loadMobileItemAttachments(itemId) {
               <span class="m-row-chevron" aria-hidden="true">${lucideIcon('chevronRight', '', 20)}</span>
             </a>
           `;
-        }).join('')}
+    }).join('')}
       </div>
     `;
   } catch {
@@ -1092,7 +1296,7 @@ export function renderLimitedItemView(itemId) {
         ${renderMobileSubpageTopbar()}
         <div class="m-card" style="text-align: center; padding: 2rem 1.25rem;">
           <h2 class="m-page-heading">Item not found</h2>
-          <button type="button" class="btn btn-primary m-big-btn" style="margin-top: 1rem;" onclick="navToHome()">
+          <button type="button" class="btn btn-primary m-big-btn" style="margin-top: 1rem;" data-action="navToHome">
             Back to Search
           </button>
         </div>
@@ -1110,15 +1314,16 @@ export function renderLimitedItemView(itemId) {
 
   const locationRows = [];
   if (hier.isNeedsHome) {
-    locationRows.push({ label: 'Room', value: UNASSIGNED_ROOM_LABEL, onclick: '' });
+    locationRows.push({ label: 'Room', value: UNASSIGNED_ROOM_LABEL, action: '' });
   } else if (hier.room) {
-    locationRows.push({ label: 'Room', value: toSentenceCase(hier.room.name), onclick: '' });
+    locationRows.push({ label: 'Room', value: toSentenceCase(hier.room.name), action: '' });
   }
   if (hier.unit) {
     locationRows.push({
       label: 'Storage Container',
       value: toSentenceCase(hier.unit.name),
-      onclick: `locateDrawerInUnit(${Number(hier.unit.id)}, ${targetDrawerId})`
+      action: 'locateDrawerInUnit',
+      args: [Number(hier.unit.id), targetDrawerId]
     });
   }
   if (hier.drawer && (!hier.unit || hier.drawer.id !== hier.unit.id)) {
@@ -1129,14 +1334,16 @@ export function renderLimitedItemView(itemId) {
     locationRows.push({
       label: 'Drawer / Spot',
       value: `${hier.drawer.name}${coordSuffix}`,
-      onclick: `navToDrawer(${Number(hier.drawer.id)}, true)`
+      action: 'navToDrawer',
+      args: [Number(hier.drawer.id), true]
     });
   }
   for (const sub of (hier.subLocations || [])) {
     locationRows.push({
       label: 'Box / Kit',
       value: sub.name,
-      onclick: `navToDrawer(${Number(sub.id)}, true)`
+      action: 'navToDrawer',
+      args: [Number(sub.id), true]
     });
   }
 
@@ -1152,7 +1359,7 @@ export function renderLimitedItemView(itemId) {
         <section class="m-card">
           ${itemPhoto ? `
             <div class="m-item-hero-photo">
-              <img src="${escapeHtml(itemPhoto)}" alt="${escapeHtml(item.name)}" onclick="openLightbox('${escapeJsStr(itemPhoto)}', '${escapeJsStr(item.name)}')">
+              <img src="${escapeHtml(itemPhoto)}" alt="${escapeHtml(item.name)}" data-action="openLightbox" ${dataArgsAttr([itemPhoto, item.name])}>
             </div>
           ` : ''}
 
@@ -1170,8 +1377,8 @@ export function renderLimitedItemView(itemId) {
           <div class="m-section-eyebrow">Where to Find It</div>
           ${locationRows.length > 0 ? `
             <div class="m-where-list">
-              ${locationRows.map(r => r.onclick ? `
-                <button type="button" class="m-where-row is-clickable" onclick="${r.onclick}">
+              ${locationRows.map(r => r.action ? `
+                <button type="button" class="m-where-row is-clickable" data-action="${r.action}" ${dataArgsAttr(r.args)}>
                   <span class="m-where-label">${escapeHtml(r.label)}</span>
                   <span class="m-where-value-wrap">
                     <span class="m-where-value">${escapeHtml(r.value)}</span>
@@ -1198,7 +1405,7 @@ export function renderLimitedItemView(itemId) {
           <section class="m-card m-notes-card">
             <div class="m-notes-card-head">
               <span class="m-section-eyebrow" style="margin-bottom: 0;">Notes</span>
-              <button type="button" class="btn btn-secondary btn-xs" onclick="openMobileNotesModal(${safeItemId})">
+              <button type="button" class="btn btn-secondary btn-xs" data-action="openMobileNotesModal" ${dataArgsAttr([safeItemId])}>
                 Full View
               </button>
             </div>
@@ -1320,7 +1527,7 @@ export function handleTouchPhotoPicked(e) {
   if (!files.length) return;
   for (const file of files) {
     let previewUrl = '';
-    try { previewUrl = URL.createObjectURL(file); } catch {}
+    try { previewUrl = URL.createObjectURL(file); } catch { }
     touchCaptureState.pendingFiles.push({
       file,
       previewUrl,
@@ -1337,7 +1544,7 @@ export function removePendingTouchPhoto(index) {
   if (idx < 0 || idx >= touchCaptureState.pendingFiles.length) return;
   const [removed] = touchCaptureState.pendingFiles.splice(idx, 1);
   if (removed?.previewUrl) {
-    try { URL.revokeObjectURL(removed.previewUrl); } catch {}
+    try { URL.revokeObjectURL(removed.previewUrl); } catch { }
   }
   renderTouchCaptureView();
 }
@@ -1364,7 +1571,7 @@ export async function saveTouchDrawerPhotos(advance = true) {
       const pos = touchCaptureState.pendingFiles.indexOf(pending);
       if (pos !== -1) touchCaptureState.pendingFiles.splice(pos, 1);
       if (pending.previewUrl) {
-        try { URL.revokeObjectURL(pending.previewUrl); } catch {}
+        try { URL.revokeObjectURL(pending.previewUrl); } catch { }
       }
     }
 
@@ -1430,17 +1637,17 @@ function renderTouchRoomsStep() {
     ` : `
       <div class="m-choice-grid">
         ${rooms.map(room => {
-          const safeId = Number(room.id);
-          const photo = sanitizePhotoUrl(room.context_photo || room.container_photo || '');
-          const containers = getRoomContainers(room);
-          const iconName = getRoomIconName(room);
-          return `
-            <button type="button" class="m-choice-card" onclick="selectTouchRoom(${safeId})">
+    const safeId = Number(room.id);
+    const photo = sanitizePhotoUrl(room.context_photo || room.container_photo || '');
+    const containers = getRoomContainers(room);
+    const iconName = getRoomIconName(room);
+    return `
+            <button type="button" class="m-choice-card" data-action="selectTouchRoom" ${dataArgsAttr([safeId])}>
               <div class="m-choice-thumb">
                 ${photo
-                  ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(room.name)}">`
-                  : lucideIcon(iconName, '', 28)
-                }
+        ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(room.name)}">`
+        : lucideIcon(iconName, '', 28)
+      }
               </div>
               <div class="m-choice-info">
                 <div class="m-choice-title">${escapeHtml(toSentenceCase(room.name))}</div>
@@ -1449,10 +1656,10 @@ function renderTouchRoomsStep() {
               <span class="m-row-chevron" aria-hidden="true">${lucideIcon('chevronRight', '', 22)}</span>
             </button>
           `;
-        }).join('')}
+  }).join('')}
 
         ${unassigned.length > 0 ? `
-          <button type="button" class="m-choice-card" onclick="selectTouchRoom('needs-home')">
+          <button type="button" class="m-choice-card" data-action="selectTouchRoom" ${dataArgsAttr(['needs-home'])}>
             <div class="m-choice-thumb">${lucideIcon('archive', '', 28)}</div>
             <div class="m-choice-info">
               <div class="m-choice-title">${escapeHtml(UNASSIGNED_ROOM_LABEL)}</div>
@@ -1468,13 +1675,13 @@ function renderTouchRoomsStep() {
 
 function renderTouchUnitsStep(room, units) {
   const roomTitle = room ? toSentenceCase(room.name) : UNASSIGNED_ROOM_LABEL;
-  const roomIdArg = room ? Number(room.id) : 'null';
+  const roomIdArg = room ? Number(room.id) : null;
   return `
     <div class="m-topbar">
-      <button type="button" class="m-back-btn" onclick="navToTouchCapture(null, null, null)">
+      <button type="button" class="m-back-btn" data-action="navToTouchCapture" ${dataArgsAttr([null, null, null])}>
         ${lucideIcon('arrowLeft', '', 20)} Rooms
       </button>
-      <button type="button" class="btn btn-primary btn-sm" onclick="launchMobileUnitSetup(${roomIdArg})">
+      <button type="button" class="btn btn-primary btn-sm" data-action="launchMobileUnitSetup" ${dataArgsAttr([roomIdArg])}>
         ${lucideIcon('plus', '', 16)} Add Storage Unit
       </button>
     </div>
@@ -1487,39 +1694,39 @@ function renderTouchUnitsStep(room, units) {
     ${units.length === 0 ? `
       <div class="m-card" style="text-align: center; padding: 2rem 1.25rem;">
         <p class="m-page-sub">No cabinets or organizers in ${escapeHtml(roomTitle)} yet.</p>
-        <button type="button" class="btn btn-primary m-big-btn" style="margin-top: 0.75rem;" onclick="launchMobileUnitSetup(${roomIdArg})">
+        <button type="button" class="btn btn-primary m-big-btn" style="margin-top: 0.75rem;" data-action="launchMobileUnitSetup" ${dataArgsAttr([roomIdArg])}>
           ${lucideIcon('plus', '', 18)} Add Storage Unit
         </button>
       </div>
     ` : `
       <div class="m-choice-grid">
         ${units.map(unit => {
-          const safeId = Number(unit.id);
-          const photo = sanitizePhotoUrl(unit.container_photo || unit.context_photo || '');
-          const stats = countPhotographedDrawers(unit);
-          const hasChildren = Array.isArray(unit.children) && unit.children.length > 0;
-          const allDone = stats.total > 0 && stats.withPhotos === stats.total;
-          return `
-            <button type="button" class="m-choice-card" onclick="selectTouchUnit(${safeId})">
+    const safeId = Number(unit.id);
+    const photo = sanitizePhotoUrl(unit.container_photo || unit.context_photo || '');
+    const stats = countPhotographedDrawers(unit);
+    const hasChildren = Array.isArray(unit.children) && unit.children.length > 0;
+    const allDone = stats.total > 0 && stats.withPhotos === stats.total;
+    return `
+            <button type="button" class="m-choice-card" data-action="selectTouchUnit" ${dataArgsAttr([safeId])}>
               <div class="m-choice-thumb">
                 ${photo
-                  ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(unit.name)}">`
-                  : lucideIcon(hasChildren ? 'grid' : 'archive', '', 28)
-                }
+        ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(unit.name)}">`
+        : lucideIcon(hasChildren ? 'grid' : 'archive', '', 28)
+      }
               </div>
               <div class="m-choice-info">
                 <div class="m-choice-title">${escapeHtml(toSentenceCase(unit.name))}</div>
                 <div class="m-choice-meta ${allDone ? 'is-complete' : ''}">
                   ${hasChildren
-                    ? `${stats.withPhotos} of ${stats.total} drawers have photos`
-                    : (stats.withPhotos > 0 ? '✓ Photo added' : 'No photo yet')
-                  }
+        ? `${stats.withPhotos} of ${stats.total} drawers have photos`
+        : (stats.withPhotos > 0 ? '✓ Photo added' : 'No photo yet')
+      }
                 </div>
               </div>
               <span class="m-row-chevron" aria-hidden="true">${lucideIcon('chevronRight', '', 22)}</span>
             </button>
           `;
-        }).join('')}
+  }).join('')}
       </div>
     `}
   `;
@@ -1560,12 +1767,12 @@ function renderTouchDrawerCapturePanel(unit, drawers, drawer, showMiniDiagram = 
 
       <div class="m-camera-buttons">
         <label class="m-take-photo-btn">
-          <input type="file" accept="image/*" capture="environment" style="display: none;" onchange="handleTouchPhotoPicked(event)">
+          <input type="file" accept="image/*" capture="environment" style="display: none;" data-change-action="handleTouchPhotoPicked">
           ${lucideIcon('camera', '', 28)}
           <span>Take Photo</span>
         </label>
         <label class="m-choose-photo-btn">
-          <input type="file" accept="image/*" multiple style="display: none;" onchange="handleTouchPhotoPicked(event)">
+          <input type="file" accept="image/*" multiple style="display: none;" data-change-action="handleTouchPhotoPicked">
           ${lucideIcon('upload', '', 22)}
           <span>Choose from Photos</span>
         </label>
@@ -1578,15 +1785,16 @@ function renderTouchDrawerCapturePanel(unit, drawers, drawer, showMiniDiagram = 
             ${pending.map((entry, pIdx) => `
               <div class="m-photo-card is-pending">
                 ${entry.previewUrl
-                  ? `<img src="${escapeHtml(entry.previewUrl)}" alt="${escapeHtml(entry.name)}">`
-                  : `<span>${escapeHtml(entry.name)}</span>`
-                }
+      ? `<img src="${escapeHtml(entry.previewUrl)}" alt="${escapeHtml(entry.name)}">`
+      : `<span>${escapeHtml(entry.name)}</span>`
+    }
                 <button
                   type="button"
                   class="m-photo-remove-btn"
                   title="Remove photo"
                   aria-label="Remove photo"
-                  onclick="removePendingTouchPhoto(${pIdx})"
+                  data-action="removePendingTouchPhoto"
+                  ${dataArgsAttr([pIdx])}
                 >×</button>
               </div>
             `).join('')}
@@ -1603,7 +1811,8 @@ function renderTouchDrawerCapturePanel(unit, drawers, drawer, showMiniDiagram = 
                 <img
                   src="${escapeHtml(p.thumb || p.url)}"
                   alt="${escapeHtml(p.caption || `${drawer.name} ${pIdx + 1}`)}"
-                  onclick="openLightbox('${escapeJsStr(p.url)}', '${escapeJsStr(p.caption || drawer.name)}')"
+                  data-action="openLightbox"
+                  ${dataArgsAttr([p.url, p.caption || drawer.name])}
                 >
                 ${p.id ? `
                   <button
@@ -1611,7 +1820,9 @@ function renderTouchDrawerCapturePanel(unit, drawers, drawer, showMiniDiagram = 
                     class="m-photo-remove-btn"
                     title="Remove photo"
                     aria-label="Remove photo"
-                    onclick="event.stopPropagation(); deleteTouchDrawerPhoto(${safeDrawerId}, ${Number(p.id)})"
+                    data-action="deleteTouchDrawerPhoto"
+                    ${dataArgsAttr([safeDrawerId, Number(p.id)])}
+                    data-stop-propagation
                   >×</button>
                 ` : ''}
               </div>
@@ -1626,7 +1837,8 @@ function renderTouchDrawerCapturePanel(unit, drawers, drawer, showMiniDiagram = 
             type="button"
             class="btn btn-primary m-save-next-btn"
             ${isSaving ? 'disabled' : ''}
-            onclick="saveTouchDrawerPhotos(true)"
+            data-action="saveTouchDrawerPhotos"
+            ${dataArgsAttr([true])}
           >
             ${isSaving ? 'Saving...' : (hasNext ? 'Save & Next →' : 'Save & Done ✓')}
           </button>
@@ -1634,7 +1846,8 @@ function renderTouchDrawerCapturePanel(unit, drawers, drawer, showMiniDiagram = 
             type="button"
             class="btn btn-secondary m-save-stay-btn"
             ${isSaving ? 'disabled' : ''}
-            onclick="saveTouchDrawerPhotos(false)"
+            data-action="saveTouchDrawerPhotos"
+            ${dataArgsAttr([false])}
           >
             Save
           </button>
@@ -1643,7 +1856,8 @@ function renderTouchDrawerCapturePanel(unit, drawers, drawer, showMiniDiagram = 
             type="button"
             class="btn btn-secondary m-step-nav-btn"
             ${hasPrev ? '' : 'disabled'}
-            onclick="stepTouchDrawer(-1)"
+            data-action="stepTouchDrawer"
+            ${dataArgsAttr([-1])}
           >
             ${lucideIcon('arrowLeft', '', 18)} Previous
           </button>
@@ -1651,7 +1865,8 @@ function renderTouchDrawerCapturePanel(unit, drawers, drawer, showMiniDiagram = 
             type="button"
             class="btn btn-secondary m-step-nav-btn"
             ${hasNext ? '' : 'disabled'}
-            onclick="stepTouchDrawer(1)"
+            data-action="stepTouchDrawer"
+            ${dataArgsAttr([1])}
           >
             Next ${lucideIcon('arrowRight', '', 18)}
           </button>
@@ -1703,15 +1918,15 @@ export function renderTouchCaptureView() {
   // Phone View when a Drawer is Selected: Focused Photo Capture + Mini Cabinet Diagram
   if (phone && activeDrawer) {
     const hasSubDrawers = Array.isArray(unit.children) && unit.children.length > 0;
-    const backAction = hasSubDrawers
-      ? `navToTouchCapture('${escapeJsStr(String(roomId))}', ${Number(unit.id)}, null)`
-      : `navToTouchCapture('${escapeJsStr(String(roomId))}', null, null)`;
+    const backArgs = hasSubDrawers
+      ? [String(roomId), Number(unit.id), null]
+      : [String(roomId), null, null];
     const backLabel = hasSubDrawers ? 'Cabinet Diagram' : 'Cabinets';
 
     workspace.innerHTML = `
       <div class="m-page-shell">
         <div class="m-topbar">
-          <button type="button" class="m-back-btn" onclick="${backAction}">
+          <button type="button" class="m-back-btn" data-action="navToTouchCapture" ${dataArgsAttr(backArgs)}>
             ${lucideIcon('arrowLeft', '', 20)} ${escapeHtml(backLabel)}
           </button>
           <span class="m-topbar-unit-name">${escapeHtml(toSentenceCase(unit.name))}</span>
@@ -1726,7 +1941,7 @@ export function renderTouchCaptureView() {
   workspace.innerHTML = `
     <div class="m-page-shell ${phone ? '' : 'is-tablet-split'}">
       <div class="m-topbar">
-        <button type="button" class="m-back-btn" onclick="navToTouchCapture('${escapeJsStr(String(roomId))}', null, null)">
+        <button type="button" class="m-back-btn" data-action="navToTouchCapture" ${dataArgsAttr([String(roomId), null, null])}>
           ${lucideIcon('arrowLeft', '', 20)} Cabinets
         </button>
       </div>

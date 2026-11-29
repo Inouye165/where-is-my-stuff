@@ -9,7 +9,7 @@ import { apiDelete, apiGet, apiPatch, apiPost, apiUpload } from './api.js';
 import { createSubBoxFromDetectedRow } from './box-actions.js';
 import { closeModal, escapeHtml, escapeJsStr, openLightbox, pluralize, registerModalForceCloseHook, sanitizePhotoUrl, showToast } from './dom.js';
 import { lucideIcon } from './icons.js';
-import { openAddStorageModal } from './modals.js';
+import { openAddStorageModal } from './item-storage-modals.js';
 import { compressImageFile } from './photo-compress.js';
 import { navToStorageUnit } from './router.js';
 import { loadAllData, state } from './state.js';

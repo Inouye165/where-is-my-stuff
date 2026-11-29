@@ -71,6 +71,8 @@ def test_search_scenarios(client):
 
 def test_plain_language_and_photo_search(client):
     import io
+    from unittest.mock import AsyncMock, patch
+    import httpx
     from PIL import Image
 
     garage = client.post("/api/v1/locations", json={"name": "Garage", "location_type": "room"}).json()
@@ -94,18 +96,65 @@ def test_plain_language_and_photo_search(client):
     assert "Utility Knife" in names
     assert "USB-C Charger" not in names
 
-    # Photo search endpoint accepts an image and returns SearchResult-shaped response
+    # Photo search endpoint falls back cleanly to filename keywords when local Ollama is unreachable
     buf = io.BytesIO()
     Image.new("RGB", (64, 64), color=(120, 140, 160)).save(buf, format="JPEG")
     buf.seek(0)
-    photo_res = client.post(
-        "/api/v1/search/photo",
-        files={"file": ("utility_knife.jpg", buf, "image/jpeg")},
-    )
+    with patch(
+        "app.services.vision_service.VisionService._post_vision_json",
+        new=AsyncMock(side_effect=httpx.ConnectError("offline")),
+    ):
+        photo_res = client.post(
+            "/api/v1/search/photo",
+            files={"file": ("utility_knife.jpg", buf, "image/jpeg")},
+        )
     assert photo_res.status_code == 200
     payload = photo_res.json()
     assert "items" in payload
     assert "query" in payload
     assert any(it["name"] == "Utility Knife" for it in payload["items"])
+
+
+def test_photo_search_uses_local_ollama_when_available(client):
+    import io
+    from unittest.mock import MagicMock, patch
+    from PIL import Image
+
+    garage = client.post("/api/v1/locations", json={"name": "Garage", "location_type": "room"}).json()
+    client.post("/api/v1/items", json={
+        "name": "Utility Knife",
+        "description": "Retractable box cutter",
+        "category": "Tools",
+        "location_id": garage["id"],
+    })
+
+    captured_payloads = []
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {"message": {"content": '{"query": "Utility Knife"}'}}
+
+    async def fake_post(url, json=None, **kwargs):
+        captured_payloads.append(json)
+        return fake_resp
+
+    buf = io.BytesIO()
+    Image.new("RGB", (1400, 1000), color=(90, 90, 90)).save(buf, format="JPEG")
+    buf.seek(0)
+    with patch("app.services.vision_service.VisionService._post_vision_json", side_effect=fake_post):
+        res = client.post(
+            "/api/v1/search/photo",
+            files={"file": ("IMG_1234.jpg", buf, "image/jpeg")},
+        )
+
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["has_vision_api"] is True
+    assert payload["query"] == "Utility Knife"
+    assert any(it["name"] == "Utility Knife" for it in payload["items"])
+    assert len(captured_payloads) == 1
+    sent = captured_payloads[0]
+    assert sent["think"] is False
+    assert sent["options"]["num_predict"] == 128
+    assert 2048 <= sent["options"]["num_ctx"] <= 8192
 
 

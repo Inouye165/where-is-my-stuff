@@ -27,16 +27,12 @@ function runGuarded(fn) {
     }
   });
 }
-import {
-  renderCatalogView,
-  renderDrawerView,
-  renderHomePlacesView,
-  renderItemView,
-  renderNeedsHomeView,
-  renderRoomView,
-  renderStorageUnitView
-} from './views.js';
-import { isPhoneViewport, navToTouchCapture, renderTouchCaptureView } from './mobile-views.js';
+import { renderCatalogView } from './catalog-view.js';
+import { renderDrawerView } from './drawer-view.js';
+import { renderHomePlacesView, renderNeedsHomeView } from './home-view.js';
+import { renderItemView } from './item-detail-view.js';
+import { renderRoomView, renderStorageUnitView } from './unit-view.js';
+import { isPhoneViewport, navToTouchCapture, renderTouchCaptureView, resetMobileFindState } from './mobile-views.js';
 
 const LAST_ROUTE_KEY = 'wims_last_route';
 const LAST_SCROLL_KEY = 'wims_last_scroll';
@@ -140,6 +136,7 @@ export function switchAppTab(tabName, recordHistory = true) {
 
 export function navToHome() {
   runGuarded(() => {
+    resetMobileFindState();
     state.homeSearchQuery = '';
     state.homeSearchResults = null;
     state.homeSearchLoading = false;

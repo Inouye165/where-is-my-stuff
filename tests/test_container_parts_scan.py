@@ -166,10 +166,16 @@ def test_bulk_create_assortment_mode_creates_searchable_kit_item(client):
 
 
 def test_frontend_editable_parts_list_and_views_entry_points():
-    root = Path(__file__).resolve().parent.parent
-    views_src = (root / "app" / "static" / "js" / "views.js").read_text(encoding="utf-8")
-    modals_src = (root / "app" / "static" / "js" / "modals.js").read_text(encoding="utf-8")
-    html_src = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    js_dir = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
+    views_src = "\n".join(
+        (js_dir / fn).read_text(encoding="utf-8")
+        for fn in ("views.js", "views-shared.js", "home-view.js", "unit-view.js", "drawer-view.js", "item-detail-view.js", "catalog-view.js")
+    )
+    modals_src = "\n".join(
+        (js_dir / fn).read_text(encoding="utf-8")
+        for fn in ("modals.js", "rapid-entry-modal.js", "utility-modals.js", "item-storage-modals.js")
+    )
+    html_src = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html").read_text(encoding="utf-8")
 
     # Drawer quick-add bar and Storage Unit view both expose AI parts scan entry points
     assert "openRapidEntryModal" in views_src

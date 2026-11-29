@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wims-shell-v68';
+const CACHE_NAME = 'wims-shell-v71';
 const NEVER_CACHE_PATHS = new Set(['/docs', '/redoc', '/openapi.json', '/docs/oauth2-redirect']);
 const APP_SHELL_URLS = [
   '/',
@@ -15,13 +15,18 @@ const APP_SHELL_URLS = [
   '/js/box-actions.js',
   '/js/capture-page.js',
   '/js/carousel.js',
+  '/js/catalog-view.js',
   '/js/compartment-actions.js',
   '/js/document-studio.js',
   '/js/dom.js',
+  '/js/drawer-view.js',
   '/js/events.js',
   '/js/grid-designer.js',
+  '/js/home-view.js',
   '/js/icons.js',
   '/js/item-bundle.js',
+  '/js/item-detail-view.js',
+  '/js/item-storage-modals.js',
   '/js/label-capture-page.js',
   '/js/label-scan.js',
   '/js/mobile-unit-setup.js',
@@ -30,11 +35,15 @@ const APP_SHELL_URLS = [
   '/js/phone-capture.js',
   '/js/photo-compress.js',
   '/js/photo-editor.js',
+  '/js/rapid-entry-modal.js',
   '/js/router.js',
   '/js/state.js',
   '/js/theme-init.js',
   '/js/unit-setup-wizard.js',
+  '/js/unit-view.js',
   '/js/unsaved-guard.js',
+  '/js/utility-modals.js',
+  '/js/views-shared.js',
   '/js/views.js',
   '/js/vision-guard.js',
   '/icons/apple-touch-icon.png',
@@ -74,7 +83,7 @@ self.addEventListener('fetch', (event) => {
         const cacheable = !url.search && !NEVER_CACHE_PATHS.has(url.pathname);
         if (cacheable && res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => { });
         }
         return res;
       })

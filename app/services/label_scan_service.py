@@ -483,13 +483,13 @@ async def _call_vision_label_batch(
         else:
             safe_model = _validate_model_name(vision_service._effective_ollama_model(model), "local")
             ollama_url = vision_service._effective_ollama_url()
-            payload = {
-                "model": safe_model,
-                "messages": [{"role": "user", "content": _LABEL_BATCH_PROMPT, "images": [b64_data]}],
-                "format": "json",
-                "stream": False,
-                "options": {"num_predict": 2048, "temperature": 0.1},
-            }
+            payload = vision_service._build_ollama_chat_payload(
+                model=safe_model,
+                prompt=_LABEL_BATCH_PROMPT,
+                images=[b64_data],
+                num_predict=2048,
+                temperature=0.1,
+            )
             async with httpx.AsyncClient(timeout=90.0) as client:
                 resp = await client.post(f"{ollama_url}/api/chat", json=payload)
             if resp.status_code != 200:

@@ -110,7 +110,7 @@
 - [x] **Documentation & Manifest Sync:** Synced `pyproject.toml`, `.env.example`, `README.md`, and `ARCHITECTURE.md` with exact live routes, modules, migrations `v1–v10`, defaults, and test coverage (`tests/test_phase1..4_*.py`).
 
 ### Deferred Architectural Recommendations
-- Migrate remaining inline `onclick=` / `onchange=` attributes in `index.html`, `views.js`, and `modals.js` to delegated `data-action` handlers via `events.js` so the main SPA can drop `'unsafe-inline'` from `script-src` CSP completely.
-- Split large frontend feature renderers (`app/static/js/views.js` and `app/static/js/modals.js`) into focused per-view modules (`home-view.js`, `unit-view.js`, `drawer-view.js`, `item-detail-view.js`) once the inline event migration completes.
+- [x] Migrate remaining inline `onclick=` / `onchange=` attributes in `index.html`, `views.js`, and `modals.js` to delegated `data-action` handlers via `events.js` so the main SPA can drop `'unsafe-inline'` from `script-src` CSP completely.
+- [x] Split large frontend feature renderers (`app/static/js/views.js` and `app/static/js/modals.js`) into focused per-view modules (`home-view.js`, `unit-view.js`, `drawer-view.js`, `item-detail-view.js`) once the inline event migration completes.
 
 

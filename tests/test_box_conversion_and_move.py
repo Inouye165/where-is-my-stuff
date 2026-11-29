@@ -360,7 +360,7 @@ def test_frontend_box_conversion_per_row_and_move_behavioral():
     // Toggle row index 1 ('Small assorted tools') to save_as_box
     modals.toggleRapidItemAsBox(1);
     const aiHtml = elements['rapid-ai-results'].innerHTML;
-    if (!aiHtml.includes('toggleRapidItemAsBox(1)') || !aiHtml.includes('Saves as Box / Container')) {{
+    if (!aiHtml.includes('data-action="toggleRapidItemAsBox"') || !aiHtml.includes('data-args="[1]"') || !aiHtml.includes('Saves as Box / Container')) {{
       throw new Error('Expected per-row Box toggle UI to indicate row 1 will save as Box / Container');
     }}
     await modals.submitRapidEntry();

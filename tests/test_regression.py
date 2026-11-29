@@ -153,16 +153,19 @@ def test_html_inline_handlers_exist_in_js():
     html = html_path.read_text(encoding="utf-8")
     js = js_path.read_text(encoding="utf-8")
 
-    handlers = set(re.findall(r'on\w+=\s*["\x27](?:return\s+)?([a-zA-Z0-9_]+)\s*\(', html))
-    assert len(handlers) > 0, "No inline handlers found in index.html to validate"
+    # Inline event attributes must all be migrated to delegated data-*-action handlers
+    inline_handlers = re.findall(r'(?:^|[\s<])on[a-z]+\s*=', html, re.IGNORECASE)
+    assert not inline_handlers, f"Unexpected inline event handlers remain in index.html: {inline_handlers}"
 
-    missing = []
-    for h in handlers:
-        pattern = rf'(function\s+{h}\b|window\.{h}\b|{h}\s*:\s*{h}\b|const\s+{h}\s*=|let\s+{h}\s*=|var\s+{h}\s*=)'
-        if not re.search(pattern, js):
-            missing.append(h)
+    actions = set(re.findall(r'data-(?:[a-z]+-)?action=["\x27]([a-zA-Z0-9_]+)["\x27]', html))
+    assert len(actions) > 0, "No delegated data-*-action handlers found in index.html"
 
-    assert not missing, f"Inline handlers in index.html missing in app.js: {missing}"
+    app_actions_match = re.search(r"export const APP_ACTIONS = \{(.*?)\n\};", js, re.DOTALL)
+    assert app_actions_match, "APP_ACTIONS registry missing from app.js"
+    registered = set(re.findall(r"^\s*([a-zA-Z0-9_]+)\s*(?::|,)", app_actions_match.group(1), re.MULTILINE))
+
+    missing = sorted(actions - registered)
+    assert not missing, f"Delegated data-action handlers in index.html missing from APP_ACTIONS: {missing}"
 
 def test_qr_lan_ip_resolution_and_override(client, monkeypatch):
     from app.core.network import get_lan_ip, resolve_effective_base_url
@@ -290,7 +293,10 @@ def test_landing_page_v2_ux_invariants():
     root = Path(__file__).resolve().parent.parent / "app" / "static"
     html = (root / "index.html").read_text(encoding="utf-8")
     css = (root / "css" / "app.css").read_text(encoding="utf-8")
-    views_js = (root / "js" / "views.js").read_text(encoding="utf-8")
+    views_js = "\n".join(
+        (root / "js" / fn).read_text(encoding="utf-8")
+        for fn in ("views.js", "views-shared.js", "home-view.js", "unit-view.js", "drawer-view.js", "item-detail-view.js", "catalog-view.js")
+    )
     router_js = (root / "js" / "router.js").read_text(encoding="utf-8")
     app_js = (root / "js" / "app.js").read_text(encoding="utf-8")
     api_js = (root / "js" / "api.js").read_text(encoding="utf-8")
@@ -550,8 +556,8 @@ def test_frontend_concurrency_offline_shell_and_runtime_guards():
     static_dir = Path(__file__).resolve().parent.parent / "app" / "static"
     js_dir = static_dir / "js"
 
-    # 1. No undeclared rapidSelectedFile assignment in modals.js
-    modals_src = (js_dir / "modals.js").read_text(encoding="utf-8")
+    # 1. No undeclared rapidSelectedFile assignment in rapid-entry-modal.js
+    modals_src = (js_dir / "rapid-entry-modal.js").read_text(encoding="utf-8")
     assert "rapidSelectedFile " not in modals_src and "rapidSelectedFile=" not in modals_src
 
     # 2. Every /js/*.js module imported by static JS files is cached in sw.js APP_SHELL_URLS
@@ -728,8 +734,14 @@ def test_dead_code_and_redundancies_eliminated():
 
     html = (static_dir / "index.html").read_text(encoding="utf-8")
     capture_html = (static_dir / "capture.html").read_text(encoding="utf-8")
-    views_js = (js_dir / "views.js").read_text(encoding="utf-8")
-    modals_js = (js_dir / "modals.js").read_text(encoding="utf-8")
+    views_js = "\n".join(
+        (js_dir / fn).read_text(encoding="utf-8")
+        for fn in ("views.js", "views-shared.js", "home-view.js", "unit-view.js", "drawer-view.js", "item-detail-view.js", "catalog-view.js")
+    )
+    modals_js = "\n".join(
+        (js_dir / fn).read_text(encoding="utf-8")
+        for fn in ("modals.js", "rapid-entry-modal.js", "utility-modals.js", "item-storage-modals.js")
+    )
     grid_js = (js_dir / "grid-designer.js").read_text(encoding="utf-8")
 
     # Dead modals/drawers/buttons removed from HTML
@@ -746,7 +758,7 @@ def test_dead_code_and_redundancies_eliminated():
 
     # Overall photo viewer remove button is wired in index.html & views.js, and duplicated client synonym table is gone
     assert "deleteDrawerPhoto(" in views_js
-    assert re.search(r"onclick=.*overallViewerRemovePhoto\(", html), "overallViewerRemovePhoto must be wired to UI button"
+    assert re.search(r'data-action="overallViewerRemovePhoto"', html), "overallViewerRemovePhoto must be wired to UI button"
     assert "drawer-compact-slide-del" not in views_js
     assert "SEARCH_STOP_WORDS" not in views_js
     assert "SEARCH_SYNONYMS" not in views_js
@@ -1072,7 +1084,7 @@ def test_frontend_unsaved_guard_escape_polling_and_rapid_modal_regressions():
         pytest.skip("Node.js not installed")
 
     js_dir = (Path(__file__).resolve().parent.parent / "app" / "static" / "js").as_posix()
-    modals_src = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "modals.js").read_text(
+    modals_src = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "rapid-entry-modal.js").read_text(
         encoding="utf-8"
     )
     # Verify AI scan passes extended timeout (>=120s) to apiUpload
@@ -1382,7 +1394,10 @@ def test_mobile_and_tablet_limited_item_and_touch_capture_views(client):
 
     static_dir = Path(__file__).resolve().parent.parent / "app" / "static"
     mobile_js = (static_dir / "js" / "mobile-views.js").read_text(encoding="utf-8")
-    views_js = (static_dir / "js" / "views.js").read_text(encoding="utf-8")
+    views_js = "\n".join(
+        (static_dir / "js" / fn).read_text(encoding="utf-8")
+        for fn in ("views.js", "home-view.js", "unit-view.js", "drawer-view.js", "item-detail-view.js")
+    )
     router_js = (static_dir / "js" / "router.js").read_text(encoding="utf-8")
     css = (static_dir / "css" / "app.css").read_text(encoding="utf-8")
     html = (static_dir / "index.html").read_text(encoding="utf-8")
@@ -1890,17 +1905,28 @@ def test_compartment_grid_inline_and_page_workflow_behavioral():
     sw_src = (static_dir / "sw.js").read_text(encoding="utf-8")
     assert "/js/compartment-actions.js" in sw_src
 
-    # Verify every inline handler in compartment-actions.js, grid-designer.js, and views.js is exposed on window in app.js
+    # Verify every delegated data-*-action in compartment-actions, grid-designer, and split views is registered in APP_ACTIONS
     app_js = (js_dir / "app.js").read_text(encoding="utf-8")
-    window_block_match = re.search(r"Object\.assign\(\s*window\s*,\s*\{([^}]+)\}", app_js, re.DOTALL)
-    assert window_block_match
-    exported_names = set(re.findall(r"\b([a-zA-Z0-9_]+)\b", window_block_match.group(1)))
-    builtin_inline = {"if", "event", "window", "return"}
-    for fname in ("compartment-actions.js", "grid-designer.js", "views.js"):
+    app_actions_match = re.search(r"export const APP_ACTIONS = \{(.*?)\n\};", app_js, re.DOTALL)
+    assert app_actions_match
+    registered_actions = set(re.findall(r"^\s*([a-zA-Z0-9_]+)\s*(?::|,)", app_actions_match.group(1), re.MULTILINE))
+    assert "Object.assign(window, { state }, APP_ACTIONS)" in app_js
+    for fname in (
+        "compartment-actions.js",
+        "grid-designer.js",
+        "views-shared.js",
+        "home-view.js",
+        "unit-view.js",
+        "drawer-view.js",
+        "item-detail-view.js",
+        "catalog-view.js",
+    ):
         src = (js_dir / fname).read_text(encoding="utf-8")
-        used = set(re.findall(r'on(?:click|keydown|change|input|submit)=\s*"(?:event\.stopPropagation\(\);\s*)?([a-zA-Z0-9_]+)\s*\(', src))
-        missing = (used - exported_names) - builtin_inline
-        assert not missing, f"Inline handlers in {fname} not exposed on window in app.js: {missing}"
+        inline_hits = re.findall(r'(?:^|\s)on(?:click|keydown|change|input|submit|dragstart|drop)=', src)
+        assert not inline_hits, f"Inline event handler remains in {fname}: {inline_hits}"
+        used = set(re.findall(r'data-(?:[a-z]+-)?action="([a-zA-Z0-9_]+)"', src))
+        missing = used - registered_actions
+        assert not missing, f"Delegated actions in {fname} not registered in APP_ACTIONS: {missing}"
 
     node_exe = shutil.which("node")
     if not node_exe:
@@ -2103,12 +2129,12 @@ def test_compartment_grid_inline_and_page_workflow_behavioral():
     const unitHtml = getEl('app-workspace').innerHTML;
 
     // 1. Empty coordinate B1 (row 1, col 2) is clickable to open/create compartment
-    if (!unitHtml.includes('openOrCreateGridCompartment(10, 1, 2)')) {{
+    if (!unitHtml.includes('data-action="openOrCreateGridCompartment"') || !unitHtml.includes('data-args="[10,1,2]"')) {{
       throw new Error('Expected empty grid coordinate B1 to wire openOrCreateGridCompartment(10, 1, 2)');
     }}
 
     // 2. Placed compartment A1 (101) supports inline rename & inline quick-add directly from the grid screen
-    if (!unitHtml.includes('startGridCellRename(101') || !unitHtml.includes('startGridCellQuickAdd(101')) {{
+    if (!unitHtml.includes('data-action="startGridCellRename"') || !unitHtml.includes('data-action="startGridCellQuickAdd"')) {{
       throw new Error('Expected placed grid compartment A1 to expose inline rename and quick-add triggers');
     }}
 
@@ -2134,13 +2160,13 @@ def test_compartment_grid_inline_and_page_workflow_behavioral():
 
     const compPageHtml = getEl('app-workspace').innerHTML;
     // Compartment page must expose visible rename, direct photo upload, and AI scan of photos
-    if (!compPageHtml.includes('toggleDrawerLabelEdit(102, true)')) {{
+    if (!compPageHtml.includes('data-action="toggleDrawerLabelEdit"') || !compPageHtml.includes('[102,true]')) {{
       throw new Error('Expected visible rename button on compartment page');
     }}
-    if (!compPageHtml.includes('triggerDrawerDirectPhotoUpload(102)')) {{
+    if (!compPageHtml.includes('data-action="triggerDrawerDirectPhotoUpload"') || !compPageHtml.includes('data-args="[102]"')) {{
       throw new Error('Expected direct photo upload button wired on compartment page');
     }}
-    if (!compPageHtml.includes('scanCompartmentPhotosWithAi(102)')) {{
+    if (!compPageHtml.includes('data-action="scanCompartmentPhotosWithAi"')) {{
       throw new Error('Expected AI scan button wired on compartment page when photos exist');
     }}
 
@@ -2315,11 +2341,11 @@ def test_grid_view_drag_and_drop_renders_and_calls_move_endpoint():
     }};
 
     const fullHtml = gridMod.renderContainerGridHtml(unit);
-    if (!fullHtml.includes('draggable="true"') || !fullHtml.includes('handleGridSlotDragStart(event, 10, 101)')) {{
-      throw new Error('Expected normal grid view to render draggable slot with dragstart handler');
+    if (!fullHtml.includes('draggable="true"') || !fullHtml.includes('data-dragstart-action="handleGridSlotDragStart"') || !fullHtml.includes(',10,101]')) {{
+      throw new Error('Expected normal grid view to render draggable slot with delegated dragstart handler');
     }}
-    if (!fullHtml.includes('handleGridSlotDropOnEmpty(event, 10, 1, 2)')) {{
-      throw new Error('Expected normal grid view empty cell to render drop handler');
+    if (!fullHtml.includes('data-drop-action="handleGridSlotDropOnEmpty"') || !fullHtml.includes(',10,1,2]')) {{
+      throw new Error('Expected normal grid view empty cell to render delegated drop handler');
     }}
 
     const compactHtml = gridMod.renderContainerGridHtml(unit, {{ compact: true }});
@@ -3006,7 +3032,7 @@ def test_item_view_shows_saved_photos_and_converts_selected_to_single_pdf(client
     if (workspace.innerHTML.includes('item-pdf-title-137')) {{
       throw new Error('Expected default viewing mode NOT to show PDF conversion form controls until triggered from menu');
     }}
-    if (!workspace.innerHTML.includes('toggleItemPhotosMoreMenu(137')) {{
+    if (!workspace.innerHTML.includes('data-action="toggleItemPhotosMoreMenu"') || !workspace.innerHTML.includes('[137,')) {{
       throw new Error('Expected default viewing mode to include quiet overflow menu trigger for photo actions');
     }}
 
@@ -3480,7 +3506,7 @@ def test_unit_quick_search_in_page_highlight_and_grid_zoom():
     stateMod.state.homeSearchResults = [];
     viewsMod.renderHomeSearchPanel();
     const homeHtml = elements['home-search-panel'].innerHTML;
-    if (!homeHtml.includes('locateDrawerInUnit(10, 102)')) {{
+    if (!homeHtml.includes('data-action="locateDrawerInUnit"') || !homeHtml.includes('data-args="[10,102]"')) {{
       throw new Error('Expected home search panel to include locateDrawerInUnit link');
     }}
 
@@ -3611,7 +3637,7 @@ def test_item_photos_and_location_cards_navigation_and_edge_cases():
       }}
     }}
     // Middle card shows container photo and navigates to #/unit/10 without lightbox
-    if (!grid1.includes('href="#/unit/10"') || !grid1.includes('navToStorageUnit(10, true)') || !grid1.includes('/uploads/originals/unit_a.jpg') || !grid1.includes('Day Bed')) {{
+    if (!grid1.includes('href="#/unit/10"') || !grid1.includes('data-action="handleItemUnitLinkClick"') || !grid1.includes('data-args="[10,') || !grid1.includes('/uploads/originals/unit_a.jpg') || !grid1.includes('Day Bed')) {{
       throw new Error('Middle card missing unit link, photo, or name: ' + grid1);
     }}
     const middleStart1 = grid1.indexOf('href="#/unit/10"');
@@ -3626,7 +3652,7 @@ def test_item_photos_and_location_cards_navigation_and_edge_cases():
     }}
     const rightCardIdx1 = grid1.indexOf('is-static-card');
     const rightCardHtml1 = grid1.slice(rightCardIdx1);
-    if (rightCardHtml1.includes('onclick=') || rightCardHtml1.includes('role="button"') || rightCardHtml1.includes('tabindex=') || rightCardHtml1.includes('locateDrawerInUnit') || rightCardHtml1.includes('openLightbox')) {{
+    if (rightCardHtml1.includes('onclick=') || rightCardHtml1.includes('data-action=') || rightCardHtml1.includes('role="button"') || rightCardHtml1.includes('tabindex=') || rightCardHtml1.includes('locateDrawerInUnit') || rightCardHtml1.includes('openLightbox')) {{
       throw new Error('Right card must be purely static without click/button/focus/lightbox attributes: ' + rightCardHtml1);
     }}
     // Photos gallery below stays reverted without extra Auto-find or Replace main photo
@@ -3640,7 +3666,7 @@ def test_item_photos_and_location_cards_navigation_and_edge_cases():
     if (!grid2.includes('/uploads/originals/item2.jpg') || !grid2.includes('Item photo')) {{
       throw new Error('Item 2 left card should keep Item photo: ' + grid2);
     }}
-    if (!grid2.includes('href="#/unit/20"') || !grid2.includes('navToStorageUnit(20, true)') || !grid2.includes('/uploads/originals/unit_b.jpg') || !grid2.includes('Parts Rack')) {{
+    if (!grid2.includes('href="#/unit/20"') || !grid2.includes('data-action="handleItemUnitLinkClick"') || !grid2.includes('data-args="[20,') || !grid2.includes('/uploads/originals/unit_b.jpg') || !grid2.includes('Parts Rack')) {{
       throw new Error('Item 2 middle card should link to #/unit/20: ' + grid2);
     }}
     if (!grid2.includes('Where in Parts Rack')) {{
@@ -3876,16 +3902,16 @@ def test_phone_limited_search_container_drawer_item_and_tablet_desktop_views():
       throw new Error('Phone search did not call /api/v1/search: ' + JSON.stringify(searchQueries));
     }}
     const searchResultsHtml = elements['mobile-find-results'].innerHTML;
-    for (const expected of ['Buck Converter', 'Workshop', 'Parts cabinet', 'locateDrawerInUnit(10, 101)', 'navToItem(1)']) {{
+    for (const expected of ['Buck Converter', 'Workshop', 'Parts cabinet', 'data-action="locateDrawerInUnit"', 'data-args="[10,101]"', 'data-action="navToItem"', 'data-args="[1]"']) {{
       if (!searchResultsHtml.includes(expected)) {{
         throw new Error(`Phone search result missing "${{expected}}": ` + searchResultsHtml);
       }}
     }}
 
-    // 2b. Click Storage Container -> Container view with Drawer A highlighted and all drawers clickable
+    // 2b. Click Storage Container -> Container view with Drawer A highlighted, Home+Back topbar, and accessible compartments
     routerMod.locateDrawerInUnit(10, 101);
     const unitHtml = elements['app-workspace'].innerHTML;
-    for (const expected of ['Parts cabinet', 'Workshop', 'Drawer A', 'Here', 'is-highlighted', 'navToDrawer(101, true)', 'navToDrawer(102, true)', 'cabinet-highlight-box']) {{
+    for (const expected of ['aria-label="Page navigation"', 'class="m-back-btn"', 'class="m-home-btn"', 'data-action="navToHome"', 'Parts cabinet', 'Workshop', 'Drawer A', 'Here', 'is-highlighted', 'data-action="navToDrawer"', 'data-args="[101,true]"', 'data-args="[102,true]"', 'cabinet-highlight-box', 'm-view-toggle']) {{
       if (!unitHtml.includes(expected)) {{
         throw new Error(`Phone container view missing "${{expected}}": ` + unitHtml);
       }}
@@ -3894,7 +3920,7 @@ def test_phone_limited_search_container_drawer_item_and_tablet_desktop_views():
     // 2c. Click Drawer B -> Drawer contents view with items & nested boxes
     routerMod.navToDrawer(102, true);
     const drawerHtml = elements['app-workspace'].innerHTML;
-    for (const expected of ['Drawer B', 'M3 Screws', 'navToItem(2, true)', 'Resistor Kit', 'navToDrawer(103, true)', '/uploads/originals/drawerb.jpg']) {{
+    for (const expected of ['Drawer B', 'M3 Screws', 'data-action="navToItem"', 'data-args="[2,true]"', 'Resistor Kit', 'data-action="navToDrawer"', 'data-args="[103,true]"', '/uploads/originals/drawerb.jpg']) {{
       if (!drawerHtml.includes(expected)) {{
         throw new Error(`Phone drawer view missing "${{expected}}": ` + drawerHtml);
       }}
@@ -3909,7 +3935,7 @@ def test_phone_limited_search_container_drawer_item_and_tablet_desktop_views():
     if (itemHtml.includes('startLimitedItemRename')) {{
       throw new Error('Phone item view should be read-only without Rename action');
     }}
-    for (const expected of ['Buck Converter', 'locateDrawerInUnit(10, 101)', 'navToDrawer(101, true)', '4V-40V', 'https://example.com/spec', 'openMobileNotesModal(1)']) {{
+    for (const expected of ['Buck Converter', 'data-action="locateDrawerInUnit"', 'data-args="[10,101]"', 'data-action="navToDrawer"', 'data-args="[101,true]"', '4V-40V', 'https://example.com/spec', 'data-action="openMobileNotesModal"', 'data-args="[1]"']) {{
       if (!itemHtml.includes(expected)) {{
         throw new Error(`Phone item view missing "${{expected}}": ` + itemHtml);
       }}
@@ -3932,6 +3958,47 @@ def test_phone_limited_search_container_drawer_item_and_tablet_desktop_views():
     mobileMod.closeMobileNotesModal();
     if (elements['mobile-notes-modal'].classList.contains('open')) {{
       throw new Error('closeMobileNotesModal did not close modal');
+    }}
+
+    // 2e. Dense 4-column organizer defaults to List view with filter + Grid toggle, and Home resets search
+    const denseUnit = {{
+      id: 20,
+      name: 'Yellow storage organizer',
+      location_type: 'container',
+      parent_id: 5,
+      grid_rows: 2,
+      grid_cols: 4,
+      children: [
+        {{ id: 201, name: 'Card Adapter', location_type: 'drawer', parent_id: 20, grid_row: 1, grid_col: 1, grid_row_span: 1, grid_col_span: 1, total_item_count: 1, children: [] }},
+        {{ id: 202, name: 'HC-SR04P 3.7V', location_type: 'drawer', parent_id: 20, grid_row: 1, grid_col: 2, grid_row_span: 1, grid_col_span: 1, total_item_count: 1, children: [] }},
+        {{ id: 203, name: 'Misc Buzzers', location_type: 'drawer', parent_id: 20, grid_row: 2, grid_col: 3, grid_row_span: 1, grid_col_span: 1, total_item_count: 0, children: [] }},
+      ],
+    }};
+    stateMod.state.locationMap.set(20, denseUnit);
+    for (const ch of denseUnit.children) stateMod.state.locationMap.set(ch.id, ch);
+    routerMod.locateDrawerInUnit(20, 202);
+    const denseListHtml = elements['app-workspace'].innerHTML;
+    if (!denseListHtml.includes('class="m-comp-list"') || !denseListHtml.includes('m-unit-filter-input') || !denseListHtml.includes('aria-current="location"')) {{
+      throw new Error('Dense >=3-col container should default to accessible List view with highlighted row');
+    }}
+    mobileMod.handleMobileUnitFilterInput({{ target: {{ value: 'B1' }} }}, 20);
+    const filteredHtml = elements['m-unit-compartments-body'].innerHTML;
+    if (!filteredHtml.includes('HC-SR04P 3.7V') || filteredHtml.includes('Misc Buzzers')) {{
+      throw new Error('Unit compartment filter did not narrow list to matching slot B1');
+    }}
+    mobileMod.setMobileUnitViewMode(20, 'grid');
+    const denseGridHtml = elements['app-workspace'].innerHTML;
+    if (!denseGridHtml.includes('minmax(124px, 1fr)') || !denseGridHtml.includes('m-cab-row-hdr')) {{
+      throw new Error('Mobile Grid view should use readable >=124px column tracks and sticky row headers');
+    }}
+
+    // True Home action resets search query and returns to initial Find an Item view
+    routerMod.navToHome();
+    if (mobileMod.touchCaptureState.findQuery !== '' || mobileMod.touchCaptureState.findResults !== null) {{
+      throw new Error('navToHome must reset mobile findQuery and findResults');
+    }}
+    if (!elements['app-workspace'].innerHTML.includes('mobile-find-input')) {{
+      throw new Error('navToHome must render initial Find an Item view');
     }}
 
     process.exit(0);
@@ -4054,6 +4121,266 @@ def test_pwa_homescreen_standalone_installability(client):
     """
     proc = subprocess.run([node_exe, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=15)
     assert proc.returncode == 0, f"PWA standalone UI test failed:\n{proc.stderr}"
+
+
+def test_regression_multi_photo_local_ollama_avoids_4096_context_overflow(client):
+    import base64
+    import io
+    from unittest.mock import MagicMock, patch
+    from PIL import Image
+
+    drawer = client.post("/api/v1/locations", json={"name": "Drawer 5", "location_type": "drawer"}).json()
+    uploaded_ids = []
+    for idx, color in enumerate([(180, 40, 40), (40, 80, 160)]):
+        buf = io.BytesIO()
+        Image.new("RGB", (1600, 1200), color).save(buf, format="JPEG", quality=90)
+        up = client.post(
+            f"/api/v1/locations/{drawer['id']}/photos",
+            files={"file": (f"angle_{idx}.jpg", buf.getvalue(), "image/jpeg")},
+        )
+        assert up.status_code == 201, up.text
+        uploaded_ids.append(up.json()["id"])
+
+    captured_payloads = []
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {
+        "message": {
+            "content": '{"items": [{"name": "Red Heat Gun", "category": "Tools", "estimated_qty": 1, "brief_specs": "1500W", "bbox": [100, 100, 900, 900]}]}'
+        }
+    }
+
+    async def fake_post(url, json=None, **kwargs):
+        captured_payloads.append(json)
+        return fake_resp
+
+    with patch("app.services.vision_service.VisionService._post_vision_json", side_effect=fake_post):
+        res = client.post(
+            f"/api/v1/locations/{drawer['id']}/analyze-photo",
+            data={"photo_ids": ",".join(str(i) for i in uploaded_ids), "provider": "local"},
+        )
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["status"] == "success"
+    assert body["items"][0]["crop_photo_path"].startswith("/uploads/originals/")
+
+    assert len(captured_payloads) == 1
+    sent = captured_payloads[0]
+    assert sent["think"] is False
+    assert sent["options"]["num_ctx"] >= 16384
+    imgs = sent["messages"][0]["images"]
+    assert len(imgs) == 2
+    for b64 in imgs:
+        with Image.open(io.BytesIO(base64.b64decode(b64))) as im:
+            assert max(im.size) <= 1024
+
+
+def test_drawer_photo_showcase_zoom_and_magnifier():
+    import shutil
+    import subprocess
+    from pathlib import Path
+    import pytest
+
+    node_exe = shutil.which("node")
+    if not node_exe:
+        pytest.skip("Node.js not installed")
+
+    js_dir = (Path(__file__).resolve().parent.parent / "app" / "static" / "js").as_posix()
+    script = f"""
+    globalThis.localStorage = {{ getItem: () => null, setItem() {{}} }};
+    globalThis.BroadcastChannel = undefined;
+
+    function makeEl(id) {{
+      const classes = new Set();
+      const listeners = {{}};
+      return {{
+        id,
+        innerHTML: '',
+        textContent: '',
+        scrollTop: 0,
+        style: {{}},
+        isConnected: true,
+        offsetWidth: 168,
+        offsetHeight: 168,
+        naturalWidth: 800,
+        naturalHeight: 600,
+        src: '/uploads/originals/d1_main.jpg',
+        currentSrc: '/uploads/originals/d1_main.jpg',
+        classList: {{
+          add(...c) {{ c.forEach(x => classes.add(x)); }},
+          remove(...c) {{ c.forEach(x => classes.delete(x)); }},
+          contains(c) {{ return classes.has(c); }},
+        }},
+        getBoundingClientRect() {{
+          return {{ left: 0, top: 0, width: 400, height: 300 }};
+        }},
+        querySelector() {{ return null; }},
+        querySelectorAll() {{ return []; }},
+        addEventListener(type, fn) {{
+          listeners[type] = listeners[type] || [];
+          listeners[type].push(fn);
+        }},
+        dispatch(type, ev) {{
+          (listeners[type] || []).forEach(fn => fn(ev));
+        }},
+        resetListeners() {{
+          Object.keys(listeners).forEach(k => delete listeners[k]);
+        }},
+        focus() {{}},
+      }};
+    }}
+
+    const workspace = makeEl('app-workspace');
+    const stage151 = makeEl('drawer-photo-stage-151');
+    const img151 = makeEl('drawer-photo-stage-img-151');
+    const lens151 = makeEl('drawer-photo-magnifier-lens-151');
+    const hint151 = makeEl('drawer-photo-stage-hint-151');
+    const status151 = makeEl('drawer-photo-zoom-status-151');
+    stage151.querySelector = (sel) => {{
+      if (sel === '.drawer-photo-stage-img') return img151;
+      if (sel === '.drawer-photo-magnifier-lens') return lens151;
+      if (sel === '.drawer-photo-stage-hint') return hint151;
+      return null;
+    }};
+
+    globalThis.window = {{
+      location: {{ host: 'localhost:8000', origin: 'http://localhost:8000', hash: '#/drawer/151' }},
+      addEventListener() {{}},
+      matchMedia: () => ({{ matches: false, addEventListener() {{}} }}),
+    }};
+    globalThis.document = {{
+      readyState: 'complete',
+      getElementById: (id) => {{
+        if (id === 'app-workspace') return workspace;
+        if (id === 'drawer-photo-stage-151') return stage151;
+        if (id === 'drawer-photo-zoom-status-151') return status151;
+        return null;
+      }},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {{}},
+    }};
+
+    const stateMod = await import('file://{js_dir}/state.js');
+    const drawerMod = await import('file://{js_dir}/drawer-view.js');
+
+    stateMod.state.locationMap.set(151, {{
+      id: 151,
+      name: 'Drawer 1',
+      location_type: 'drawer',
+      grid_row: 1,
+      grid_col: 1,
+      photos: [
+        {{ id: 10, photo_path: '/uploads/originals/d1_main.jpg', thumbnail_path: '/uploads/thumbnails/d1_main_thumb.webp', photo_type: 'container' }},
+        {{ id: 11, photo_path: '/uploads/originals/d1_alt.jpg', thumbnail_path: '/uploads/thumbnails/d1_alt_thumb.webp', photo_type: 'container' }},
+      ],
+      children: [],
+    }});
+    stateMod.state.locationMap.set(152, {{
+      id: 152,
+      name: 'Drawer 2',
+      location_type: 'drawer',
+      grid_row: 2,
+      grid_col: 1,
+      photos: [],
+      children: [],
+    }});
+    stateMod.state.locationMap.set(153, {{
+      id: 153,
+      name: 'Drawer 3',
+      location_type: 'drawer',
+      grid_row: 3,
+      grid_col: 1,
+      photos: [
+        {{ id: 12, photo_path: '/uploads/originals/d3_only.jpg', thumbnail_path: '/uploads/thumbnails/d3_only_thumb.webp', photo_type: 'container' }},
+      ],
+      children: [],
+    }});
+    stateMod.state.items = [];
+
+    // 1. Drawer with photos renders strip above 2-column showcase, zoom-in entrance, full-res main image, magnifier lens, and a11y controls
+    drawerMod.renderDrawerView(151);
+    const html1 = workspace.innerHTML;
+    if (!html1.includes('drawer-main-grid') || !html1.includes('drawer-photo-showcase')) {{
+      throw new Error('Expected 2-column drawer-main-grid and drawer-photo-showcase when drawer has photos');
+    }}
+    if (html1.indexOf('drawer-photos-strip') > html1.indexOf('drawer-main-grid')) {{
+      throw new Error('Expected full-width drawer-photos-strip to render above drawer-main-grid');
+    }}
+    if (!html1.includes('drawer-photos-preview-thumbs')) {{
+      throw new Error('Expected multi-photo drawer to include collapsed preview thumbs');
+    }}
+    if (!html1.includes('drawer-photo-stage is-zooming-in')) {{
+      throw new Error('Expected zoom-in entrance class on initial drawer navigation');
+    }}
+    if (!html1.includes('/uploads/originals/d1_main.jpg')) {{
+      throw new Error('Expected main stage to render full-resolution photo URL');
+    }}
+    if (!html1.includes('drawer-photo-magnifier-lens') || !html1.includes('toggleDrawerPhotoMagnify')) {{
+      throw new Error('Expected hover magnifier lens and keyboard-accessible zoom toggle');
+    }}
+
+    // 1b. Hover magnifier centers the hovered coordinate inside the 168x168 lens at 2.5x zoom
+    stage151.dispatch('pointermove', {{ pointerType: 'mouse', clientX: 100, clientY: 120 }});
+    if (!lens151.classList.contains('is-visible')) {{
+      throw new Error('Expected pointermove over image bounds to show magnifier lens');
+    }}
+    // lensHalf = 84, relX = 100, relY = 120, zoom = 2.5 => bgX = 84 - 250 = -166px, bgY = 84 - 300 = -216px
+    if (lens151.style.backgroundPosition !== '-166px -216px') {{
+      throw new Error(`Expected centered magnifier backgroundPosition "-166px -216px", got "${{lens151.style.backgroundPosition}}"`);
+    }}
+
+    // 2. Switching thumbnail updates main stage photo without replaying entrance zoom
+    stage151.resetListeners();
+    drawerMod.selectDrawerShowcasePhoto(151, 1);
+    const html2 = workspace.innerHTML;
+    if (!html2.includes('/uploads/originals/d1_alt.jpg')) {{
+      throw new Error('Expected second photo to become active in main stage');
+    }}
+    if (html2.includes('drawer-photo-stage is-zooming-in')) {{
+      throw new Error('Expected switching thumbnail not to replay entrance zoom animation');
+    }}
+
+    // 3. Toggling keyboard zoom activates is-keyboard-zoomed, pans with ArrowRight, zooms with +, exits with Escape
+    stage151.resetListeners();
+    drawerMod.toggleDrawerPhotoMagnify(151);
+    const html3 = workspace.innerHTML;
+    if (!html3.includes('is-keyboard-zoomed') || !html3.includes('aria-pressed="true"')) {{
+      throw new Error('Expected keyboard zoom toggle to activate is-keyboard-zoomed and aria-pressed="true"');
+    }}
+    stage151.dispatch('keydown', {{ key: 'ArrowRight', preventDefault() {{}} }});
+    if (img151.style.transformOrigin !== '60% 50%') {{
+      throw new Error(`Expected ArrowRight to pan transformOrigin to "60% 50%", got "${{img151.style.transformOrigin}}"`);
+    }}
+    stage151.dispatch('keydown', {{ key: '+', preventDefault() {{}} }});
+    if (img151.style.transform !== 'scale(3)') {{
+      throw new Error(`Expected "+" to zoom transform to "scale(3)", got "${{img151.style.transform}}"`);
+    }}
+    stage151.dispatch('keydown', {{ key: 'Escape', preventDefault() {{}} }});
+    const htmlAfterEsc = workspace.innerHTML;
+    if (htmlAfterEsc.includes('is-keyboard-zoomed')) {{
+      throw new Error('Expected Escape key to exit keyboard zoom mode');
+    }}
+
+    // 4. Single-photo drawer omits redundant preview thumb in collapsed strip bar
+    drawerMod.renderDrawerView(153);
+    const htmlSingle = workspace.innerHTML;
+    if (!htmlSingle.includes('drawer-main-grid') || htmlSingle.includes('drawer-photos-preview-thumbs')) {{
+      throw new Error('Expected single-photo drawer to render showcase grid without redundant collapsed preview thumbs');
+    }}
+
+    // 5. Drawer without photos falls back to single-column layout without photo stage
+    drawerMod.renderDrawerView(152);
+    const htmlEmpty = workspace.innerHTML;
+    if (htmlEmpty.includes('drawer-main-grid') || htmlEmpty.includes('drawer-photo-stage')) {{
+      throw new Error('Expected drawer without photos to omit 2-column showcase grid');
+    }}
+    """
+    proc = subprocess.run([node_exe, "--input-type=module", "-e", script], capture_output=True, text=True)
+    assert proc.returncode == 0, f"Node test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+
 
 
 

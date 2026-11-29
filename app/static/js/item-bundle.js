@@ -6,7 +6,7 @@
  * and setup info) while placing all images in Photos and all PDFs/docs in Documents.
  */
 import { apiGet, apiPost, apiUpload } from './api.js';
-import { closeModal, escapeHtml, pluralize, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
+import { closeModal, dataArgsAttr, escapeHtml, pluralize, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
 import { openItemPhoneCaptureModal } from './phone-capture.js';
 import { compressImageFile, uploadPhotoAndGetPath } from './photo-compress.js';
 import { navToItem } from './router.js';
@@ -165,11 +165,11 @@ function renderBundleStagedLists() {
       const src = sanitizePhotoUrl(img.previewUrl) || (String(img.previewUrl || '').startsWith('blob:') ? img.previewUrl : '');
       return `
         <div class="bundle-thumb-card ${isMain ? 'is-main' : ''}">
-          <img src="${escapeHtml(src)}" alt="${escapeHtml(img.name || `Image ${idx + 1}`)}" onclick="setBundleMainImage(${idx})" title="Click to set as main item photo">
+          <img src="${escapeHtml(src)}" alt="${escapeHtml(img.name || `Image ${idx + 1}`)}" data-action="setBundleMainImage" ${dataArgsAttr([idx])} title="Click to set as main item photo">
           ${isMain ? `<span class="bundle-main-pill">Main</span>` : ''}
           <div class="bundle-thumb-actions">
-            ${(!isMain && interactiveMain) ? `<button type="button" class="bundle-thumb-btn" onclick="setBundleMainImage(${idx})">Set main</button>` : ''}
-            <button type="button" class="bundle-thumb-btn danger-text" onclick="removeBundleImage(${idx})" title="Remove">✕</button>
+            ${(!isMain && interactiveMain) ? `<button type="button" class="bundle-thumb-btn" data-action="setBundleMainImage" ${dataArgsAttr([idx])}>Set main</button>` : ''}
+            <button type="button" class="bundle-thumb-btn danger-text" data-action="removeBundleImage" ${dataArgsAttr([idx])} title="Remove">✕</button>
           </div>
         </div>
       `;
@@ -190,7 +190,7 @@ function renderBundleStagedLists() {
             <span class="bundle-doc-name">${escapeHtml(doc.filename || 'Document')}</span>
             ${sizeStr ? `<span class="bundle-doc-size">${escapeHtml(sizeStr)}</span>` : ''}
           </div>
-          <button type="button" class="btn btn-secondary btn-xs danger-text" onclick="removeBundleDoc(${idx})">Remove</button>
+          <button type="button" class="btn btn-secondary btn-xs danger-text" data-action="removeBundleDoc" ${dataArgsAttr([idx])}>Remove</button>
         </div>
       `;
     }).join('');

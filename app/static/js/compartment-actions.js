@@ -7,7 +7,7 @@
  */
 import { apiPatch, apiPost, apiUpload } from './api.js';
 import { pluralize, sanitizePhotoUrl, showToast } from './dom.js';
-import { openRapidEntryModal, parseJsonInventoryInput } from './modals.js';
+import { openRapidEntryModal, parseJsonInventoryInput } from './rapid-entry-modal.js';
 import { compressImageFile } from './photo-compress.js';
 import { navToDrawer, renderCurrentWorkspace } from './router.js';
 import { getLocType, loadAllData, state } from './state.js';
@@ -435,4 +435,31 @@ export async function submitGridCellQuickAdd(locationId, e = null) {
   }
   gridInlineState.quickAddId = null;
   return quickAddItemsToCompartment(safeId, raw);
+}
+
+export function handleGridCellRenameKeydown(locationId, e) {
+  if (!e) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    void saveGridCellRename(locationId, e);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    cancelGridCellInlineEdit(e);
+  }
+}
+
+export function handleGridCellQuickAddKeydown(locationId, e) {
+  if (!e) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    void submitGridCellQuickAdd(locationId, e);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    cancelGridCellInlineEdit(e);
+  }
+}
+
+export function cancelGridCellInlineEditAndScan(locationId, e = null) {
+  cancelGridCellInlineEdit(e);
+  void scanCompartmentPhotosWithAi(locationId);
 }

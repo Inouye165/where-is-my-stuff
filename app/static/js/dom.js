@@ -14,9 +14,7 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-// Output is only safe inside a single-quoted JS string within an HTML attribute
-// (e.g. onclick="fn('${escapeJsStr(x)}')"). The browser HTML-decodes the attribute
-// before running it, so '&' must be entity-escaped or '&#39;' would break out.
+// Output is only safe inside a single-quoted JS string literal.
 export function escapeJsStr(str) {
   if (str === null || str === undefined || str === '') return '';
   return String(str)
@@ -28,6 +26,10 @@ export function escapeJsStr(str) {
     .replace(/>/g, '\\x3e')
     .replace(/\r/g, '\\r')
     .replace(/\n/g, '\\n');
+}
+
+export function dataArgsAttr(args, attrName = 'data-args') {
+  return `${attrName}="${escapeHtml(JSON.stringify(args))}"`;
 }
 
 export function sanitizePhotoUrl(url) {

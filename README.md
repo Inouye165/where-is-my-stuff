@@ -13,7 +13,7 @@ Copy-Item .env.example .env  # Optional: adjust ports, LAN base URL, PIN lock, o
 
 ### 2. Start the server
 
-Run with the PowerShell helper (starts Ollama automatically if installed unless `-NoOllama` is passed, runs WIMS in the foreground, and exits early if port `8000` is already listening):
+Run with the PowerShell helper (starts Ollama automatically with `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0` if installed unless `-NoOllama` is passed, runs WIMS in the foreground, and exits early if port `8000` is already listening):
 ```powershell
 .\inventory.ps1                # Start server in the foreground
 .\inventory.ps1 -Open          # Start server and open http://localhost:8000 once healthy
@@ -37,7 +37,7 @@ By default, WIMS binds to `0.0.0.0:8000` (HTTP) and—when `HTTPS_ENABLED=true`�
 - **Dual-Photo Context & Editor:** Attach context photos (`context_photo` showing where a shelf sits), container photos (`container_photo` + `LocationPhoto` galleries), and item photos. Built-in client/server tools handle EXIF orientation, cropping, fine tilt, 4-corner perspective straightening, and WebP thumbnail generation.
 - **Phone QR Camera Handoff & Guided Unit Setup:** Scan temporary QR codes from desktop to capture container photos, batch drawer shots, or label close-ups directly from a phone (`capture.html`, `setup.html`, `label-capture.html`).
 - **Document Capture, OCR & PDF Studio:** Acquire manuals/labels from connected scanners, webcam, uploaded files, or phone handoff; run perspective enhancement, grayscale/contrast filters, stitch multi-page scans, extract text via `rapidocr-onnxruntime`, and save dual PDF attachments (`ItemAttachment`).
-- **Smart Bundle Import & Optional Vision AI:** Extract item lists, bounding-box crops, or product specs from photos, PDFs, URLs, and pasted text using local Ollama (`qwen2.5vl:7b` default) or optional Gemini / OpenAI keys. Plain-text multi-line quick entry (`4x M3 Brass Standoffs`) and manual CRUD work completely offline without AI.
+- **Smart Bundle Import & Optional Vision AI:** Extract item lists, bounding-box crops, or product specs from photos, PDFs, URLs, and pasted text—and run visual "Search by Photo"—using local Ollama (`qwen3-vl:8b-instruct` default, `num_ctx=16384`, `think=false`) or optional Gemini / OpenAI keys. Plain-text multi-line quick entry (`4x M3 Brass Standoffs`) and manual CRUD work completely offline without AI.
 - **Presence Auditing & Automated Backups:** Creations, moves, and one-tap "Verified" actions update `item.last_seen_at` and append UTC rows to `audit_logs`. `POST /api/v1/system/backup` (plus a 24h background scheduler) writes verified hot SQLite `.backup()` archives and asset zips under `data/backups/`.
 
 ## Configuration
@@ -46,7 +46,7 @@ See [.env.example](.env.example) for all supported settings, including:
 - Server & LAN binding (`HOST`, `PORT`, `HTTPS_ENABLED`, `HTTPS_PORT`, `PUBLIC_BASE_URL`, `CORS_ALLOWED_ORIGINS`)
 - Optional PIN auth & rate limits (`WIMS_ACCESS_PIN`, `WIMS_AUTH_BYPASS_LOCALHOST`, `WIMS_SESSION_SECRET`, `RATE_LIMIT_*`)
 - Image/upload bounds (`MAX_IMAGE_UPLOAD_SIZE_MB`, `MAX_IMAGE_DIMENSION`, `MAX_LABEL_SCAN_DIMENSION`, `MAX_IMAGE_PIXELS`)
-- Vision providers (`VISION_PROVIDER`, `OLLAMA_BASE_URL`, `OLLAMA_VISION_MODEL`, `GEMINI_API_KEY`, `OPENAI_API_KEY`)
+- Vision providers (`VISION_PROVIDER`, `OLLAMA_BASE_URL`, `OLLAMA_VISION_MODEL`, `OLLAMA_NUM_CTX`, `OLLAMA_THINK`, `OLLAMA_SINGLE_IMAGE_MAX_DIM`, `OLLAMA_MULTI_IMAGE_MAX_DIM`, `GEMINI_API_KEY`, `OPENAI_API_KEY`)
 - Logging & hot backups (`LOG_LEVEL`, `BACKUP_RETENTION_COUNT`, `AUTO_BACKUP_ENABLED`, `AUTO_BACKUP_INTERVAL_HOURS`)
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries, schema migrations, query/performance invariants, and security controls.

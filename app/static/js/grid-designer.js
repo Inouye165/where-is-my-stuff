@@ -6,7 +6,7 @@
 import { apiPost, apiPut } from './api.js';
 import { renderSlotCarouselHtml, scrollSlotCarousel, syncAllSlotCarousels, syncSlotCarousel } from './carousel.js';
 import { getGridInlineEditState } from './compartment-actions.js';
-import { escapeHtml, escapeJsStr, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
+import { dataArgsAttr, escapeHtml, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
 import { lucideIcon } from './icons.js';
 import { getSubtreeItems, isUnknownPlaceholder, loadAllData, state } from './state.js';
 import { guardNavigation, registerGridUnsavedHooks } from './unsaved-guard.js';
@@ -376,10 +376,12 @@ export function renderContainerGridHtml(unit, options = {}) {
               type="button"
               class="cgrid-empty-slot is-interactive"
               style="grid-row: ${cssR}; grid-column: ${c + 1};"
-              onclick="openOrCreateGridCompartment(${safeUnitId}, ${r}, ${c})"
-              ondragover="handleGridSlotDragOver(event)"
-              ondragleave="handleGridSlotDragLeave(event)"
-              ondrop="handleGridSlotDropOnEmpty(event, ${safeUnitId}, ${r}, ${c})"
+              data-action="openOrCreateGridCompartment"
+              ${dataArgsAttr([safeUnitId, r, c])}
+              data-dragover-action="handleGridSlotDragOver"
+              data-dragleave-action="handleGridSlotDragLeave"
+              data-drop-action="handleGridSlotDropOnEmpty"
+              ${dataArgsAttr([{ $ref: 'event' }, safeUnitId, r, c], 'data-drop-args')}
               title="Open compartment ${escapeHtml(emptyCoord)}"
               aria-label="Open empty compartment ${escapeHtml(emptyCoord)}"
             >
@@ -409,9 +411,8 @@ export function renderContainerGridHtml(unit, options = {}) {
     const subtreeItems = getSubtreeItems(d.id);
     const itemCount = subtreeItems.length || Number(d.total_item_count || 0);
     const safeId = Number(d.id);
-    const onClickAttr = diagram
-      ? `locateDrawerInUnit(${safeUnitId}, ${safeId})`
-      : `navToDrawer(${safeId}, true)`;
+    const clickActionName = diagram ? 'locateDrawerInUnit' : 'navToDrawer';
+    const clickActionArgs = diagram ? [safeUnitId, safeId] : [safeId, true];
     const sameAsCoord = isSameAsCoord(d.name, coord);
 
     if (diagram) {
@@ -421,7 +422,8 @@ export function renderContainerGridHtml(unit, options = {}) {
           type="button"
           class="cgrid-slot is-diagram ${isHighlighted ? 'is-highlighted' : ''}"
           style="grid-row: ${startCssR} / ${endCssR}; grid-column: ${startCssC} / ${endCssC};"
-          onclick="${onClickAttr}"
+          data-action="${clickActionName}"
+          ${dataArgsAttr(clickActionArgs)}
           title="${escapeHtml(diagTitle)}"
           aria-label="${escapeHtml(diagTitle)}${isHighlighted ? ' — item is here' : ''}"
         >
@@ -474,8 +476,8 @@ export function renderContainerGridHtml(unit, options = {}) {
           tabindex="0"
           class="cgrid-slot ${isHighlighted ? 'is-highlighted spotlight-highlight' : ''} is-compact"
           style="grid-row: ${startCssR} / ${endCssR}; grid-column: ${startCssC} / ${endCssC};"
-          onclick="${onClickAttr}"
-          onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); ${onClickAttr}; }"
+          data-action="${clickActionName}"
+          ${dataArgsAttr(clickActionArgs)}
           title="${escapeHtml(slotTooltip)}"
         >
           <div class="cgrid-slot-info">
@@ -492,26 +494,30 @@ export function renderContainerGridHtml(unit, options = {}) {
     const isInlineActive = isRenamingCell || isQuickAddingCell;
 
     const quickActionBtnsHtml = !isInlineActive ? `
-      <span class="cgrid-slot-quick-btns" onclick="event.stopPropagation()">
+      <span class="cgrid-slot-quick-btns" data-action="noop" data-stop-propagation>
         <button
           type="button"
           class="cgrid-quick-btn"
           title="${sameAsCoord ? `Name ${escapeHtml(coord)}` : `Rename ${escapeHtml(coord)}`}"
           aria-label="${sameAsCoord ? `Name ${escapeHtml(coord)}` : `Rename ${escapeHtml(coord)}`}"
-          onclick="event.stopPropagation(); startGridCellRename(${safeId}, event)"
+          data-action="startGridCellRename"
+          ${dataArgsAttr([safeId, { $ref: 'event' }])}
+          data-stop-propagation
         >${lucideIcon('pencil', '', 11)}</button>
         <button
           type="button"
           class="cgrid-quick-btn"
           title="Add item to ${escapeHtml(coord)}"
           aria-label="Add item to ${escapeHtml(coord)}"
-          onclick="event.stopPropagation(); startGridCellQuickAdd(${safeId}, event)"
+          data-action="startGridCellQuickAdd"
+          ${dataArgsAttr([safeId, { $ref: 'event' }])}
+          data-stop-propagation
         >${lucideIcon('plus', '', 12)}</button>
       </span>
     ` : '';
 
     const inlineFormHtml = isRenamingCell ? `
-      <div class="cgrid-inline-form" onclick="event.stopPropagation()">
+      <div class="cgrid-inline-form" data-action="noop" data-stop-propagation>
         <input
           type="text"
           id="grid-cell-rename-${safeId}"
@@ -519,42 +525,45 @@ export function renderContainerGridHtml(unit, options = {}) {
           value="${escapeHtml(sameAsCoord ? '' : (d.name || ''))}"
           placeholder="Name ${escapeHtml(coord)}…"
           aria-label="Compartment name"
-          onkeydown="if (event.key === 'Enter') { event.preventDefault(); saveGridCellRename(${safeId}, event); } else if (event.key === 'Escape') { event.preventDefault(); cancelGridCellInlineEdit(event); }"
+          data-keydown-action="handleGridCellRenameKeydown"
+          ${dataArgsAttr([safeId, { $ref: 'event' }], 'data-keydown-args')}
         >
         <div class="cgrid-inline-form-btns">
-          <button type="button" class="btn btn-primary btn-xs" onclick="event.stopPropagation(); saveGridCellRename(${safeId}, event)">Save</button>
-          <button type="button" class="btn btn-secondary btn-xs" onclick="event.stopPropagation(); cancelGridCellInlineEdit(event)">Cancel</button>
+          <button type="button" class="btn btn-primary btn-xs" data-action="saveGridCellRename" ${dataArgsAttr([safeId, { $ref: 'event' }])} data-stop-propagation>Save</button>
+          <button type="button" class="btn btn-secondary btn-xs" data-action="cancelGridCellInlineEdit" ${dataArgsAttr([{ $ref: 'event' }])} data-stop-propagation>Cancel</button>
         </div>
       </div>
     ` : isQuickAddingCell ? `
-      <div class="cgrid-inline-form" onclick="event.stopPropagation()">
+      <div class="cgrid-inline-form" data-action="noop" data-stop-propagation>
         <input
           type="text"
           id="grid-cell-add-${safeId}"
           class="cgrid-inline-input"
           placeholder="Add item (e.g. 2x M3 screw)…"
           aria-label="Quick add item"
-          onkeydown="if (event.key === 'Enter') { event.preventDefault(); submitGridCellQuickAdd(${safeId}, event); } else if (event.key === 'Escape') { event.preventDefault(); cancelGridCellInlineEdit(event); }"
+          data-keydown-action="handleGridCellQuickAddKeydown"
+          ${dataArgsAttr([safeId, { $ref: 'event' }], 'data-keydown-args')}
         >
         <div class="cgrid-inline-form-btns">
-          <button type="button" class="btn btn-primary btn-xs" onclick="event.stopPropagation(); submitGridCellQuickAdd(${safeId}, event)">Add</button>
-          <button type="button" class="btn btn-secondary btn-xs" title="Scan photo with AI" onclick="event.stopPropagation(); cancelGridCellInlineEdit(event); scanCompartmentPhotosWithAi(${safeId})">${lucideIcon('camera', '', 12)}</button>
-          <button type="button" class="btn btn-secondary btn-xs" onclick="event.stopPropagation(); cancelGridCellInlineEdit(event)">Cancel</button>
+          <button type="button" class="btn btn-primary btn-xs" data-action="submitGridCellQuickAdd" ${dataArgsAttr([safeId, { $ref: 'event' }])} data-stop-propagation>Add</button>
+          <button type="button" class="btn btn-secondary btn-xs" title="Scan photo with AI" data-action="cancelGridCellInlineEditAndScan" ${dataArgsAttr([safeId, { $ref: 'event' }])} data-stop-propagation>${lucideIcon('camera', '', 12)}</button>
+          <button type="button" class="btn btn-secondary btn-xs" data-action="cancelGridCellInlineEdit" ${dataArgsAttr([{ $ref: 'event' }])} data-stop-propagation>Cancel</button>
         </div>
       </div>
     ` : '';
 
-    const cellClickAttr = isInlineActive ? '' : onClickAttr;
-    const cellKeydownAttr = isInlineActive
+    const cellClickAttr = isInlineActive
       ? ''
-      : `if (event.key === 'Enter' || event.key === ' ') { if (event.target === this) { event.preventDefault(); ${onClickAttr}; } }`;
+      : `data-action="${clickActionName}" ${dataArgsAttr(clickActionArgs)}`;
     const cellDragAttrs = (!isInlineActive && safeUnitId)
       ? `draggable="true"
-        ondragstart="handleGridSlotDragStart(event, ${safeUnitId}, ${safeId})"
-        ondragover="handleGridSlotDragOver(event)"
-        ondragleave="handleGridSlotDragLeave(event)"
-        ondrop="handleGridSlotDropOnSlot(event, ${safeUnitId}, ${safeId})"
-        ondragend="handleGridSlotDragEnd(event)"`
+        data-dragstart-action="handleGridSlotDragStart"
+        ${dataArgsAttr([{ $ref: 'event' }, safeUnitId, safeId], 'data-dragstart-args')}
+        data-dragover-action="handleGridSlotDragOver"
+        data-dragleave-action="handleGridSlotDragLeave"
+        data-drop-action="handleGridSlotDropOnSlot"
+        ${dataArgsAttr([{ $ref: 'event' }, safeUnitId, safeId], 'data-drop-args')}
+        data-dragend-action="handleGridSlotDragEnd"`
       : '';
 
     if (isSingleCol) {
@@ -574,8 +583,7 @@ export function renderContainerGridHtml(unit, options = {}) {
           id="drawer-card-${safeId}"
           class="cgrid-slot ${isHighlighted ? 'is-highlighted spotlight-highlight' : ''} ${isEmptySlot ? 'is-empty' : ''} ${isInlineActive ? 'is-inline-editing' : ''}"
           style="grid-row: ${startCssR} / ${endCssR}; grid-column: ${startCssC} / ${endCssC};"
-          onclick="${cellClickAttr}"
-          onkeydown="${cellKeydownAttr}"
+          ${cellClickAttr}
           ${cellDragAttrs}
           title="${escapeHtml(slotTooltip)}"
         >
@@ -617,8 +625,7 @@ export function renderContainerGridHtml(unit, options = {}) {
         id="drawer-card-${safeId}"
         class="cgrid-slot ${isHighlighted ? 'is-highlighted spotlight-highlight' : ''} ${isEmptySlot ? 'is-empty' : ''} ${slotPhotos.length > 0 ? 'has-photos' : ''} ${isInlineActive ? 'is-inline-editing' : ''}"
         style="grid-row: ${startCssR} / ${endCssR}; grid-column: ${startCssC} / ${endCssC};"
-        onclick="${cellClickAttr}"
-        onkeydown="${cellKeydownAttr}"
+        ${cellClickAttr}
         ${cellDragAttrs}
         ${hoverAttrs}
         title="${escapeHtml(slotTooltip)}"
@@ -824,8 +831,8 @@ export function renderInlineGridDesignerHtml() {
           <p class="gd-inline-sub">Rows are numbered (1, 2, 3…), columns are lettered (A, B, C…). Click a drawer to rename or resize, or select multiple to combine.</p>
         </div>
         <div class="gd-inline-header-actions">
-          <button type="button" class="btn btn-secondary btn-sm" onclick="cancelInlineGridDesigner()">Cancel</button>
-          <button type="button" class="btn btn-primary btn-sm" id="gd-save-btn" onclick="saveGridDesigner()">Save Grid</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="cancelInlineGridDesigner">Cancel</button>
+          <button type="button" class="btn btn-primary btn-sm" id="gd-save-btn" data-action="saveGridDesigner">Save Grid</button>
         </div>
       </div>
 
@@ -835,12 +842,12 @@ export function renderInlineGridDesignerHtml() {
         <aside class="gd-sidebar" aria-label="Grid editing tools">
           <div class="gd-sidebar-actions">
             <div class="gd-sidebar-save-row">
-              <button type="button" class="btn btn-primary btn-sm gd-sidebar-save-btn" id="gd-sidebar-save-btn" onclick="saveGridDesigner()">Save Grid</button>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="cancelInlineGridDesigner()">Cancel</button>
+              <button type="button" class="btn btn-primary btn-sm gd-sidebar-save-btn" id="gd-sidebar-save-btn" data-action="saveGridDesigner">Save Grid</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="cancelInlineGridDesigner">Cancel</button>
             </div>
             <div class="gd-sidebar-history-row">
-              <button type="button" class="btn btn-secondary btn-xs" id="gd-undo-btn" onclick="undoGridDesigner()" disabled title="Undo (Ctrl+Z)">↶ Undo</button>
-              <button type="button" class="btn btn-secondary btn-xs" id="gd-redo-btn" onclick="redoGridDesigner()" disabled title="Redo (Ctrl+Y)">↷ Redo</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="gd-undo-btn" data-action="undoGridDesigner" disabled title="Undo (Ctrl+Z)">↶ Undo</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="gd-redo-btn" data-action="redoGridDesigner" disabled title="Redo (Ctrl+Y)">↷ Redo</button>
             </div>
           </div>
 
@@ -850,16 +857,16 @@ export function renderInlineGridDesignerHtml() {
             <div class="gd-dims-group">
               <label class="gd-dim-field">
                 <span>Rows</span>
-                <input type="number" id="gd-rows-input" min="1" max="26" value="${designer.rows}" onchange="updateGridDesignerDimensions()">
+                <input type="number" id="gd-rows-input" min="1" max="26" value="${designer.rows}" data-change-action="updateGridDesignerDimensions">
               </label>
               <label class="gd-dim-field">
                 <span>Cols</span>
-                <input type="number" id="gd-cols-input" min="1" max="26" value="${designer.cols}" onchange="updateGridDesignerDimensions()">
+                <input type="number" id="gd-cols-input" min="1" max="26" value="${designer.cols}" data-change-action="updateGridDesignerDimensions">
               </label>
             </div>
 
             <div class="gd-mode-group">
-              <button type="button" id="gd-multi-toggle" class="btn btn-secondary btn-sm ${designer.multiSelectMode ? 'active' : ''}" aria-pressed="${designer.multiSelectMode ? 'true' : 'false'}" onclick="toggleDesignerMultiSelect()">
+              <button type="button" id="gd-multi-toggle" class="btn btn-secondary btn-sm ${designer.multiSelectMode ? 'active' : ''}" aria-pressed="${designer.multiSelectMode ? 'true' : 'false'}" data-action="toggleDesignerMultiSelect">
                 Select multiple
               </button>
             </div>
@@ -869,21 +876,21 @@ export function renderInlineGridDesignerHtml() {
               <div class="gd-tools-panel">
                 <div class="gd-presets-group">
                   <span class="gd-tools-label">Templates</span>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="applyGridPreset('3x3')">3×3</button>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="applyGridPreset('4x4')">4×4</button>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="applyGridPreset('dresser_3_2')">Dresser (3 + 2×2)</button>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="applyGridPreset('organizer_split')">Parts Organizer</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="applyGridPreset" ${dataArgsAttr(['3x3'])}>3×3</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="applyGridPreset" ${dataArgsAttr(['4x4'])}>4×4</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="applyGridPreset" ${dataArgsAttr(['dresser_3_2'])}>Dresser (3 + 2×2)</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="applyGridPreset" ${dataArgsAttr(['organizer_split'])}>Parts Organizer</button>
                 </div>
 
                 <div class="gd-mode-group">
                   <span class="gd-tools-label">Tools</span>
-                  <select id="gd-default-type" class="gd-type-select" onchange="setDesignerDefaultType(this.value)" aria-label="Default slot type" title="Type for new &amp; auto-named slots">
+                  <select id="gd-default-type" class="gd-type-select" data-change-action="setDesignerDefaultType" ${dataArgsAttr([{ $ref: 'value' }], 'data-change-args')} aria-label="Default slot type" title="Type for new &amp; auto-named slots">
                     ${Object.entries(SLOT_TYPE_LABELS).map(([val, label]) => `
                       <option value="${val}" ${designer.defaultType === val ? 'selected' : ''}>${label}</option>
                     `).join('')}
                   </select>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="fillAllEmptyDesignerCells()">Fill empty</button>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="autoNameAllDesignerSlots()">Auto-name</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="fillAllEmptyDesignerCells">Fill empty</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="autoNameAllDesignerSlots">Auto-name</button>
                 </div>
               </div>
             </details>
@@ -1424,7 +1431,8 @@ function renderDesignerCanvas() {
           <button
             type="button"
             class="gd-break-btn ${hasBreak ? 'active' : ''}"
-            onclick="toggleRowSectionBreak(${band.endRow})"
+            data-action="toggleRowSectionBreak"
+            ${dataArgsAttr([band.endRow])}
             title="${hasBreak ? 'Remove section divider below row ' + band.label : 'Add section divider below row ' + band.label}"
           >—</button>
         ` : ''}
@@ -1456,10 +1464,12 @@ function renderDesignerCanvas() {
             type="button"
             class="cgrid-empty-slot is-designer ${isSel ? 'is-selected' : ''}"
             style="grid-row: ${cssR}; grid-column: ${c + 1};"
-            onclick="handleDesignerCellClick(event, '${escapeJsStr(emptyKey)}')"
-            ondragover="handleDesignerDragOver(event)"
-            ondragleave="handleDesignerDragLeave(event)"
-            ondrop="handleDesignerDropOnEmpty(event, ${r}, ${c})"
+            data-action="handleDesignerCellClick"
+            ${dataArgsAttr([{ $ref: 'event' }, emptyKey])}
+            data-dragover-action="handleDesignerDragOver"
+            data-dragleave-action="handleDesignerDragLeave"
+            data-drop-action="handleDesignerDropOnEmpty"
+            ${dataArgsAttr([{ $ref: 'event' }, r, c], 'data-drop-args')}
             title="Empty cell ${escapeHtml(colToLetter(c))}${r}"
           >+</button>
         `;
@@ -1484,12 +1494,15 @@ function renderDesignerCanvas() {
         data-gd-slot="${escapeHtml(s.tempId)}"
         class="cgrid-slot is-designer ${isSel ? 'is-selected' : ''}"
         style="grid-row: ${startCssR} / ${endCssR}; grid-column: ${startCssC} / ${endCssC};"
-        onclick="handleDesignerCellClick(event, '${escapeJsStr(s.tempId)}')"
-        ondragstart="handleDesignerDragStart(event, '${escapeJsStr(s.tempId)}')"
-        ondragover="handleDesignerDragOver(event)"
-        ondragleave="handleDesignerDragLeave(event)"
-        ondrop="handleDesignerDropOnSlot(event, '${escapeJsStr(s.tempId)}')"
-        ondragend="handleDesignerDragEnd(event)"
+        data-action="handleDesignerCellClick"
+        ${dataArgsAttr([{ $ref: 'event' }, s.tempId])}
+        data-dragstart-action="handleDesignerDragStart"
+        ${dataArgsAttr([{ $ref: 'event' }, s.tempId], 'data-dragstart-args')}
+        data-dragover-action="handleDesignerDragOver"
+        data-dragleave-action="handleDesignerDragLeave"
+        data-drop-action="handleDesignerDropOnSlot"
+        ${dataArgsAttr([{ $ref: 'event' }, s.tempId], 'data-drop-args')}
+        data-dragend-action="handleDesignerDragEnd"
         title="${escapeHtml(same ? coord : `${coord} · ${s.name}`)}"
       >
         <span class="cgrid-slot-coord">${escapeHtml(coord)}</span>
@@ -1526,7 +1539,7 @@ function renderDesignerCanvas() {
       inspectorEl.innerHTML = `
         <div class="gd-inspector-row">
           <span>Empty cell <strong>${escapeHtml(colToLetter(c))}${r}</strong></span>
-          <button type="button" class="btn btn-primary btn-sm" onclick="addDrawerAtEmptyCell(${r}, ${c})">+ Add drawer here</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="addDrawerAtEmptyCell" ${dataArgsAttr([r, c])}>+ Add drawer here</button>
         </div>
       `;
     } else {
@@ -1543,9 +1556,10 @@ function renderDesignerCanvas() {
               class="gd-name-input"
               value="${escapeHtml(slot.name)}"
               placeholder="Drawer label"
-              oninput="updateSelectedDesignerSlotField('name', this.value)"
+              data-input-action="updateSelectedDesignerSlotField"
+              ${dataArgsAttr(['name', { $ref: 'value' }], 'data-input-args')}
             >
-            <select class="gd-type-select" onchange="updateSelectedDesignerSlotField('location_type', this.value)">
+            <select class="gd-type-select" data-change-action="updateSelectedDesignerSlotField" ${dataArgsAttr(['location_type', { $ref: 'value' }], 'data-change-args')}>
               <option value="drawer" ${slot.location_type === 'drawer' ? 'selected' : ''}>Drawer</option>
               <option value="bin" ${slot.location_type === 'bin' ? 'selected' : ''}>Bin</option>
               <option value="shelf" ${slot.location_type === 'shelf' ? 'selected' : ''}>Shelf</option>
@@ -1557,21 +1571,21 @@ function renderDesignerCanvas() {
           <div class="gd-inspector-actions">
             <div class="gd-span-ctrl">
               <span>Width</span>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="resizeSelectedDesignerSlot('col', -1)" ${slot.grid_col_span <= 1 ? 'disabled' : ''}>−</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['col', -1])} ${slot.grid_col_span <= 1 ? 'disabled' : ''}>−</button>
               <strong>${slot.grid_col_span}</strong>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="resizeSelectedDesignerSlot('col', 1)">+</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['col', 1])}>+</button>
             </div>
             <div class="gd-span-ctrl">
               <span>Height</span>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="resizeSelectedDesignerSlot('row', -1)" ${slot.grid_row_span <= 1 ? 'disabled' : ''}>−</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['row', -1])} ${slot.grid_row_span <= 1 ? 'disabled' : ''}>−</button>
               <strong>${slot.grid_row_span}</strong>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="resizeSelectedDesignerSlot('row', 1)">+</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['row', 1])}>+</button>
             </div>
-            ${isMerged ? `<button type="button" class="btn btn-secondary btn-sm" onclick="splitSelectedDesignerSlot()">Split</button>` : ''}
+            ${isMerged ? `<button type="button" class="btn btn-secondary btn-sm" data-action="splitSelectedDesignerSlot">Split</button>` : ''}
             ${designer.multiSelectMode
               ? `<span class="gd-inspector-inline-hint">Tap more drawers to combine</span>`
-              : `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleDesignerMultiSelect()">Combine with others…</button>`}
-            <button type="button" class="btn btn-danger btn-sm" onclick="removeSelectedDesignerSlot()">Remove</button>
+              : `<button type="button" class="btn btn-secondary btn-sm" data-action="toggleDesignerMultiSelect">Combine with others…</button>`}
+            <button type="button" class="btn btn-danger btn-sm" data-action="removeSelectedDesignerSlot">Remove</button>
           </div>
         </div>
       `;
@@ -1581,8 +1595,8 @@ function renderDesignerCanvas() {
       <div class="gd-inspector-row">
         <span><strong>${designer.selectedKeys.size}</strong> cells selected</span>
         <div style="display: flex; gap: 0.5rem;">
-          <button type="button" class="btn btn-primary btn-sm" onclick="combineSelectedDesignerCells()">Combine into one drawer</button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="designerClearSelection()">Clear</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="combineSelectedDesignerCells">Combine into one drawer</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="designerClearSelection">Clear</button>
         </div>
       </div>
     `;

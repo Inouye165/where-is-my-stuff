@@ -1,4 +1,5 @@
 import base64
+import io
 import json
 import os
 import re
@@ -6,6 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 import anyio
 import httpx
+from PIL import Image, ImageOps, UnidentifiedImageError
 from app.core.config import settings
 from app.core.exceptions import BadRequestError
 from app.core.logging_config import logger
@@ -263,7 +265,137 @@ class VisionService:
 
     @staticmethod
     def _effective_ollama_model(override: Optional[str] = None) -> str:
-        return (override or os.environ.get("OLLAMA_VISION_MODEL") or settings.OLLAMA_VISION_MODEL or "qwen2.5vl:7b").strip()
+        return (override or os.environ.get("OLLAMA_VISION_MODEL") or settings.OLLAMA_VISION_MODEL or "qwen3-vl:8b-instruct").strip()
+
+    @staticmethod
+    def _effective_ollama_num_ctx() -> int:
+        raw = os.environ.get("OLLAMA_NUM_CTX")
+        value = settings.OLLAMA_NUM_CTX
+        if raw is not None and raw.strip():
+            try:
+                value = int(raw.strip())
+            except ValueError:
+                value = settings.OLLAMA_NUM_CTX
+        return max(2048, min(131072, int(value)))
+
+    @staticmethod
+    def _effective_ollama_think() -> bool:
+        raw = os.environ.get("OLLAMA_THINK")
+        if raw is not None and raw.strip():
+            norm = raw.strip().lower()
+            if norm in ("1", "true", "yes", "on"):
+                return True
+            if norm in ("0", "false", "no", "off"):
+                return False
+        return bool(settings.OLLAMA_THINK)
+
+    @staticmethod
+    def _effective_ollama_image_max_dim(image_count: int) -> int:
+        if image_count > 1:
+            raw = os.environ.get("OLLAMA_MULTI_IMAGE_MAX_DIM")
+            default_val = settings.OLLAMA_MULTI_IMAGE_MAX_DIM
+        else:
+            raw = os.environ.get("OLLAMA_SINGLE_IMAGE_MAX_DIM")
+            default_val = settings.OLLAMA_SINGLE_IMAGE_MAX_DIM
+        value = default_val
+        if raw is not None and raw.strip():
+            try:
+                value = int(raw.strip())
+            except ValueError:
+                value = default_val
+        return max(512, min(4096, int(value)))
+
+    @classmethod
+    def _build_ollama_chat_payload(
+        cls,
+        *,
+        model: str,
+        prompt: str,
+        images: Optional[List[str]] = None,
+        num_predict: int = 4096,
+        num_ctx: Optional[int] = None,
+        temperature: float = 0.1,
+    ) -> dict[str, Any]:
+        message: dict[str, Any] = {"role": "user", "content": prompt}
+        if images:
+            message["images"] = list(images)
+        resolved_ctx = (
+            max(2048, min(131072, int(num_ctx)))
+            if num_ctx is not None
+            else cls._effective_ollama_num_ctx()
+        )
+        return {
+            "model": model,
+            "messages": [message],
+            "format": "json",
+            "stream": False,
+            "think": cls._effective_ollama_think(),
+            "options": {
+                "num_ctx": resolved_ctx,
+                "num_predict": int(num_predict),
+                "temperature": float(temperature),
+            },
+        }
+
+    @staticmethod
+    def _resize_pil_for_ollama(img: Image.Image, max_dim: int, jpeg_quality: int = 85) -> str:
+        transposed = ImageOps.exif_transpose(img)
+        if transposed.mode not in ("RGB", "L"):
+            transposed = transposed.convert("RGB")
+        resized = transposed.copy()
+        resized.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        resized.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
+
+    @classmethod
+    def _encode_image_path(
+        cls,
+        path: Path,
+        *,
+        max_dim: Optional[int] = None,
+        jpeg_quality: int = 85,
+    ) -> tuple[str, str]:
+        Image.MAX_IMAGE_PIXELS = settings.MAX_IMAGE_PIXELS
+        mime = _MIME_BY_SUFFIX.get(path.suffix.lower(), "image/jpeg")
+        if max_dim and max_dim > 0:
+            try:
+                with Image.open(path) as opened:
+                    if opened.width * opened.height > settings.MAX_IMAGE_PIXELS:
+                        raise BadRequestError("Image dimensions exceed maximum allowed pixel count.")
+                    if opened.width > max_dim or opened.height > max_dim:
+                        return cls._resize_pil_for_ollama(opened, max_dim, jpeg_quality=jpeg_quality), "image/jpeg"
+            except Image.DecompressionBombError as exc:
+                raise BadRequestError("Image dimensions exceed maximum allowed pixel count.") from exc
+            except BadRequestError:
+                raise
+            except (UnidentifiedImageError, OSError) as exc:
+                logger.warning("Could not inspect %s before vision encoding (%s); sending raw bytes.", path.name, exc)
+        return base64.b64encode(path.read_bytes()).decode("utf-8"), mime
+
+    @classmethod
+    def _encode_bytes_for_ollama(
+        cls,
+        raw_bytes: bytes,
+        mime_type: str = "image/jpeg",
+        max_dim: int = 1024,
+        jpeg_quality: int = 85,
+    ) -> str:
+        Image.MAX_IMAGE_PIXELS = settings.MAX_IMAGE_PIXELS
+        if max_dim and max_dim > 0:
+            try:
+                with Image.open(io.BytesIO(raw_bytes)) as opened:
+                    if opened.width * opened.height > settings.MAX_IMAGE_PIXELS:
+                        raise BadRequestError("Image dimensions exceed maximum allowed pixel count.")
+                    if opened.width > max_dim or opened.height > max_dim:
+                        return cls._resize_pil_for_ollama(opened, max_dim, jpeg_quality=jpeg_quality)
+            except Image.DecompressionBombError as exc:
+                raise BadRequestError("Image dimensions exceed maximum allowed pixel count.") from exc
+            except BadRequestError:
+                raise
+            except (UnidentifiedImageError, OSError) as exc:
+                logger.warning("Could not inspect uploaded image bytes (%s); sending raw bytes.", exc)
+        return base64.b64encode(raw_bytes).decode("utf-8")
 
     async def get_provider_status(self) -> Dict[str, Any]:
         ollama_url = self._effective_ollama_url()
@@ -341,24 +473,15 @@ class VisionService:
     ) -> VisionAnalysisResponse:
         ollama_url = self._effective_ollama_url()
         img_list = self._normalize_image_inputs(images_or_b64)
-        payload = {
-            "model": model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": _build_vision_prompt(
-                        expected_count, image_count=len(img_list), context_hint=context_hint
-                    ),
-                    "images": [b64 for b64, _ in img_list],
-                }
-            ],
-            "format": "json",
-            "stream": False,
-            "options": {
-                "num_predict": 4096,
-                "temperature": 0.1,
-            },
-        }
+        payload = self._build_ollama_chat_payload(
+            model=model,
+            prompt=_build_vision_prompt(
+                expected_count, image_count=len(img_list), context_hint=context_hint
+            ),
+            images=[b64 for b64, _ in img_list],
+            num_predict=4096,
+            temperature=0.1,
+        )
         resp = await self._post_vision_json(f"{ollama_url}/api/chat", payload, timeout=120.0)
         if resp.status_code != 200:
             err_detail = self._extract_error_detail(resp)
@@ -527,14 +650,21 @@ class VisionService:
         context_hint: Optional[str] = None,
     ) -> VisionAnalysisResponse:
         valid_paths = [p for p in (image_paths or []) if p is not None]
+        selected = (provider or os.environ.get("VISION_PROVIDER") or settings.VISION_PROVIDER or "").strip().lower()
+        gemini_key = self._effective_gemini_key()
+        openai_key = self._effective_openai_key()
+
+        if not selected or selected == "auto":
+            selected = "gemini" if gemini_key else ("openai" if openai_key else "local")
 
         def _read_encoded_images() -> List[tuple[Path, str, str]]:
+            existing = [p for p in valid_paths if p.exists()]
+            if not existing:
+                return []
+            local_max_dim = self._effective_ollama_image_max_dim(len(existing)) if selected == "local" else None
             encoded: List[tuple[Path, str, str]] = []
-            for p in valid_paths:
-                if not p.exists():
-                    continue
-                b64 = base64.b64encode(p.read_bytes()).decode("utf-8")
-                mime = _MIME_BY_SUFFIX.get(p.suffix.lower(), "image/jpeg")
+            for p in existing:
+                b64, mime = self._encode_image_path(p, max_dim=local_max_dim)
                 encoded.append((p, b64, mime))
             return encoded
 
@@ -543,18 +673,12 @@ class VisionService:
             return VisionAnalysisResponse(
                 status="fallback",
                 items=[],
-                has_vision_api=bool(self._effective_gemini_key() or self._effective_openai_key()),
+                has_vision_api=bool(gemini_key or openai_key),
                 message="Photo uploaded. Enter items line-by-line below to batch-add them to this drawer.",
             )
 
         primary_path = encoded_items[0][0]
         encoded_pairs = [(b64, mime) for _, b64, mime in encoded_items]
-        selected = (provider or os.environ.get("VISION_PROVIDER") or settings.VISION_PROVIDER or "").strip().lower()
-        gemini_key = self._effective_gemini_key()
-        openai_key = self._effective_openai_key()
-
-        if not selected or selected == "auto":
-            selected = "gemini" if gemini_key else ("openai" if openai_key else "local")
 
         target_model: Optional[str] = None
         if selected == "gemini":
@@ -734,6 +858,39 @@ class VisionService:
             except Exception as exc:
                 logger.warning("Vision search query extraction (openai) failed: %s", exc)
 
+        selected_provider = (os.environ.get("VISION_PROVIDER") or settings.VISION_PROVIDER or "local").strip().lower()
+        if selected_provider in ("", "local", "auto"):
+            try:
+                safe_model = _validate_model_name(self._effective_ollama_model(), "local")
+                ollama_url = self._effective_ollama_url()
+                local_b64 = await anyio.to_thread.run_sync(
+                    self._encode_bytes_for_ollama,
+                    raw_bytes,
+                    mime_type or "image/jpeg",
+                    self._effective_ollama_image_max_dim(2),
+                )
+                payload = self._build_ollama_chat_payload(
+                    model=safe_model,
+                    prompt=prompt,
+                    images=[local_b64],
+                    num_predict=128,
+                    num_ctx=min(8192, self._effective_ollama_num_ctx()),
+                    temperature=0.1,
+                )
+                resp = await self._post_vision_json(f"{ollama_url}/api/chat", payload, timeout=15.0)
+                if resp.status_code == 200:
+                    resp_data = resp.json()
+                    raw_content = (resp_data.get("message") or {}).get("content") or resp_data.get("response") or ""
+                    query = str(_extract_json_object(raw_content).get("query", "")).strip()
+                    if query:
+                        return query, True
+                else:
+                    logger.warning("Vision search query (local) returned HTTP %s", resp.status_code)
+            except BadRequestError:
+                raise
+            except Exception as exc:
+                logger.warning("Vision search query extraction (local) failed: %s", exc)
+
         return "", has_vision_api
 
     @staticmethod
@@ -898,13 +1055,12 @@ class VisionService:
             else:
                 safe_model = _validate_model_name(self._effective_ollama_model(model), "local")
                 ollama_url = self._effective_ollama_url()
-                payload = {
-                    "model": safe_model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "format": "json",
-                    "stream": False,
-                    "options": {"num_predict": 4096, "temperature": 0.1},
-                }
+                payload = self._build_ollama_chat_payload(
+                    model=safe_model,
+                    prompt=prompt,
+                    num_predict=4096,
+                    temperature=0.1,
+                )
                 resp = await self._post_vision_json(f"{ollama_url}/api/chat", payload, timeout=120.0)
                 if resp.status_code != 200:
                     err_detail = self._extract_error_detail(resp)

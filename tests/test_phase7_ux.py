@@ -308,7 +308,14 @@ def test_grid_designer_toolbar_groups_templates_and_tools():
     const tools = html.slice(toolsAt);
     assert(upfront.includes('gd-rows-input') && upfront.includes('gd-cols-input'), 'rows × cols stay upfront');
     assert(upfront.includes('Save Grid'), 'Save Grid stays upfront');
-    for (const hidden of ["applyGridPreset('3x3')", "applyGridPreset('dresser_3_2')", "applyGridPreset('organizer_split')", 'fillAllEmptyDesignerCells', 'autoNameAllDesignerSlots', 'gd-default-type']) {{
+    for (const hidden of [
+      'data-action="applyGridPreset" data-args="[&quot;3x3&quot;]"',
+      'data-action="applyGridPreset" data-args="[&quot;dresser_3_2&quot;]"',
+      'data-action="applyGridPreset" data-args="[&quot;organizer_split&quot;]"',
+      'fillAllEmptyDesignerCells',
+      'autoNameAllDesignerSlots',
+      'gd-default-type',
+    ]) {{
       assert(!upfront.includes(hidden), `${{hidden}} should be behind Templates & tools`);
       assert(tools.includes(hidden), `${{hidden}} missing from Templates & tools`);
     }}
@@ -325,7 +332,7 @@ def test_photo_editor_defaults_to_crop_rotate_and_collapses_adjustments():
     adjust_at = block.index('id="photo-editor-adjust-details"')
     upfront, adjust = block[:adjust_at], block[adjust_at:]
 
-    assert "rotatePhotoEditor(90)" in upfront
+    assert 'data-action="rotatePhotoEditor" data-args=\'[90]\'' in upfront
     assert 'id="photo-editor-apply-btn"' in adjust  # footer comes after, still in modal
     assert "Adjust &amp; Perspective" in adjust
     for hidden_id in ("photo-editor-fine-rot", "photo-editor-scale-x", "photo-editor-scale-y", "photo-editor-mode-quad", "photo-editor-quad-controls"):
@@ -339,7 +346,7 @@ def test_photo_editor_defaults_to_crop_rotate_and_collapses_adjustments():
 def test_add_sheet_has_three_choices():
     start = INDEX_HTML.index('id="add-action-sheet"')
     block = INDEX_HTML[start:INDEX_HTML.index("<!-- Modal", start)]
-    choices = re.findall(r"chooseAddAction\('(\w+)'\)", block)
+    choices = re.findall(r'data-action="chooseAddAction"\s+data-args=\'\["(\w+)"\]\'', block)
     assert choices == ["snap", "item", "place"], choices
     assert "Scan with Camera" in block and "Add Item Manually" in block and "New Space or Container" in block
 

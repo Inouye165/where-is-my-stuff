@@ -224,18 +224,28 @@ class ItemBundleService:
             import io
             from PIL import Image, ImageOps
 
+            Image.MAX_IMAGE_PIXELS = settings.MAX_IMAGE_PIXELS
             encoded: List[Tuple[str, str]] = []
             max_imgs = 4 if selected == "local" else 6
-            for p in image_paths[:max_imgs]:
+            selected_paths = image_paths[:max_imgs]
+            max_dim = (
+                min(1280, vision_service._effective_ollama_image_max_dim(len(selected_paths)))
+                if selected == "local"
+                else 1280
+            )
+            for p in selected_paths:
                 if not p or not p.exists():
                     continue
                 try:
                     with Image.open(p) as im:
+                        if im.width * im.height > settings.MAX_IMAGE_PIXELS:
+                            logger.warning("Skipping oversized image %s for bundle AI.", p.name)
+                            continue
                         im = ImageOps.exif_transpose(im)
                         if im.mode not in ("RGB", "L"):
                             im = im.convert("RGB")
-                        if im.width > 1280 or im.height > 1280:
-                            im.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+                        if im.width > max_dim or im.height > max_dim:
+                            im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
                         buf = io.BytesIO()
                         im.save(buf, format="JPEG", quality=82, optimize=True)
                         b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
@@ -284,28 +294,25 @@ class ItemBundleService:
 
         safe_model = _validate_model_name(vision_service._effective_ollama_model(model), "local")
         ollama_url = vision_service._effective_ollama_url()
-        msg: Dict[str, Any] = {"role": "user", "content": prompt}
-        if encoded_imgs:
-            msg["images"] = [b64 for b64, _ in encoded_imgs]
-        payload = {
-            "model": safe_model,
-            "messages": [msg],
-            "format": "json",
-            "stream": False,
-            "options": {"num_predict": 4096, "temperature": 0.1},
-        }
+        payload = vision_service._build_ollama_chat_payload(
+            model=safe_model,
+            prompt=prompt,
+            images=[b64 for b64, _ in encoded_imgs] if encoded_imgs else None,
+            num_predict=4096,
+            temperature=0.1,
+        )
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(f"{ollama_url}/api/chat", json=payload)
             if resp.status_code == 400 and encoded_imgs:
                 # Some Ollama builds/models reject multi-image or large multimodal payloads; retry text-only
                 logger.warning("Local model (%s) returned HTTP 400 with %d image(s); retrying text-only.", safe_model, len(encoded_imgs))
-                retry_payload = {
-                    "model": safe_model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "format": "json",
-                    "stream": False,
-                    "options": {"num_predict": 4096, "temperature": 0.1},
-                }
+                retry_payload = vision_service._build_ollama_chat_payload(
+                    model=safe_model,
+                    prompt=prompt,
+                    images=None,
+                    num_predict=4096,
+                    temperature=0.1,
+                )
                 resp = await client.post(f"{ollama_url}/api/chat", json=retry_payload)
         if resp.status_code != 200:
             err_detail = ""

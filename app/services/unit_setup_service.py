@@ -360,10 +360,33 @@ class UnitSetupService:
         if room_id is not None and location_repository.get_by_id(db, room_id) is None:
             raise NotFoundError(f"Room {room_id} no longer exists.")
 
-        count = data.compartment_count
-        cols = min(data.grid_cols, count) if count > 0 else None
-        rows = math.ceil(count / cols) if (count > 0 and cols) else None
         clean_label = (data.label or "").strip()[:40] or None
+        custom_slots = data.slots
+        if custom_slots is not None:
+            count = len(custom_slots)
+            if count > 0:
+                cols = data.grid_cols
+                max_row_needed = max((s.grid_row + s.grid_row_span - 1) for s in custom_slots)
+                rows = max(data.grid_rows or 1, max_row_needed)
+                if rows > 26 or cols > 26:
+                    raise BadRequestError("Grid dimensions cannot exceed 26 rows or 26 columns.")
+                occupied: set[tuple[int, int]] = set()
+                for s in custom_slots:
+                    if s.grid_row + s.grid_row_span - 1 > rows or s.grid_col + s.grid_col_span - 1 > cols:
+                        raise BadRequestError("A compartment extends outside the grid dimensions.")
+                    for rr in range(s.grid_row, s.grid_row + s.grid_row_span):
+                        for cc in range(s.grid_col, s.grid_col + s.grid_col_span):
+                            if (rr, cc) in occupied:
+                                raise BadRequestError("Compartments cannot overlap in the grid.")
+                            occupied.add((rr, cc))
+            else:
+                cols = None
+                rows = None
+        else:
+            count = data.compartment_count
+            cols = min(data.grid_cols, count) if count > 0 else None
+            rows = math.ceil(count / cols) if (count > 0 and cols) else None
+
         unit_loc_type = (
             "box"
             if count == 0 and (data.unit_kind or "").strip().lower() in ("box", "tote", "bin", "kit")
@@ -382,19 +405,41 @@ class UnitSetupService:
         db.add(unit)
         db.flush()
 
-        if count > 0 and cols:
-            label = data.compartment_label.strip() or "Drawer"
-            comp_type = (
-                data.compartment_type.value
-                if hasattr(data.compartment_type, "value")
-                else str(data.compartment_type)
+        label = data.compartment_label.strip() or "Drawer"
+        default_comp_type = (
+            data.compartment_type.value
+            if hasattr(data.compartment_type, "value")
+            else str(data.compartment_type)
+        )
+        if custom_slots is not None:
+            ordered_slots = sorted(
+                custom_slots,
+                key=lambda s: (s.grid_row, s.grid_col, s.grid_row_span, s.grid_col_span),
             )
+            for idx, s in enumerate(ordered_slots):
+                slot_type = (
+                    s.location_type.value
+                    if hasattr(s.location_type, "value")
+                    else str(s.location_type or default_comp_type)
+                )
+                slot_name = (s.name or "").strip() or f"{label} {idx + 1}"
+                child = Location(
+                    name=slot_name,
+                    location_type=slot_type,
+                    parent_id=unit.id,
+                    grid_row=s.grid_row,
+                    grid_col=s.grid_col,
+                    grid_row_span=s.grid_row_span,
+                    grid_col_span=s.grid_col_span,
+                )
+                db.add(child)
+        elif count > 0 and cols:
             for idx in range(count):
                 r = (idx // cols) + 1
                 c = (idx % cols) + 1
                 child = Location(
                     name=f"{label} {idx + 1}",
-                    location_type=comp_type,
+                    location_type=default_comp_type,
                     parent_id=unit.id,
                     grid_row=r,
                     grid_col=c,

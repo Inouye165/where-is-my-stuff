@@ -289,5 +289,9 @@ def test_ollama_http_400_with_images_retries_text_only(client, monkeypatch):
     assert body["name"] == "Recovered Sensor"
     assert body["quantity"] == 5
     assert len(calls) == 2
+    for payload in calls:
+        assert payload["think"] is False
+        assert payload["options"]["num_ctx"] >= 16384
+    assert len(calls) == 2
     assert "images" in calls[0]["messages"][0]
     assert "images" not in calls[1]["messages"][0]

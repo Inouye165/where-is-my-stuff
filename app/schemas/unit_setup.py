@@ -1,7 +1,7 @@
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 from app.schemas.common import LocationType, validate_name
-from app.schemas.location import LocationPhotoRead, LocationRead
+from app.schemas.location import GridSlotSpec, LocationPhotoRead, LocationRead
 
 UnitSetupStatus = Literal[
     "waiting_for_phone",
@@ -34,7 +34,9 @@ class UnitSetupCreateUnitRequest(BaseModel):
     compartment_count: int = Field(default=5, ge=0, le=50)
     compartment_label: str = Field(default="Drawer", min_length=1, max_length=40)
     compartment_type: LocationType = Field(default=LocationType.drawer)
-    grid_cols: int = Field(default=1, ge=1, le=10)
+    grid_rows: Optional[int] = Field(default=None, ge=1, le=26)
+    grid_cols: int = Field(default=1, ge=1, le=26)
+    slots: Optional[List[GridSlotSpec]] = Field(default=None, max_length=676)
     description: Optional[str] = Field(default=None, max_length=2000)
 
     @field_validator("name")

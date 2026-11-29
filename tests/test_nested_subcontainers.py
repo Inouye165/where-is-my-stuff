@@ -407,17 +407,17 @@ def test_frontend_four_level_hierarchy_and_subcontainer_views():
     // 3. Drawer 7 view renders the child Box card ('Voltage Regulators') AND loose item ('Loose Jumper Wire')
     views.renderDrawerView(51);
     const drawerHtml = elements['app-workspace'].innerHTML;
-    if (!drawerHtml.includes('Voltage Regulators') || !drawerHtml.includes('navToDrawer(88')) {{
+    if (!drawerHtml.includes('Voltage Regulators') || !drawerHtml.includes('data-action="navToDrawer"') || !drawerHtml.includes('data-args="[88,true]"')) {{
       throw new Error('Expected Drawer 7 view to render clickable Voltage Regulators box card');
     }}
-    if (!drawerHtml.includes('openGroupIntoBoxModal(51)')) {{
+    if (!drawerHtml.includes('openGroupIntoBoxModal') || !drawerHtml.includes('data-args="[&quot;openGroupIntoBoxModal&quot;,[51]]"')) {{
       throw new Error('Expected Drawer 7 view to expose Put items in a Box / Kit button when loose items exist');
     }}
 
     // 4. Box 88 view renders full 4-level breadcrumbs including clickable Drawer 7 parent
     views.renderDrawerView(88);
     const boxHtml = elements['app-workspace'].innerHTML;
-    if (!boxHtml.includes('navToDrawer(51') || !boxHtml.includes('L7824')) {{
+    if (!boxHtml.includes('data-action="navToDrawer"') || !boxHtml.includes('data-args="[51,true]"') || !boxHtml.includes('L7824')) {{
       throw new Error('Expected Box 88 view to include clickable Drawer 7 breadcrumb and box items');
     }}
 
@@ -436,22 +436,22 @@ def test_frontend_four_level_hierarchy_and_subcontainer_views():
     // 6. Drawer quick-add bar has Camera option right next to Add, and child Box is expandable inline!
     views.renderDrawerView(51);
     const dHtmlBefore = elements['app-workspace'].innerHTML;
-    if (!dHtmlBefore.includes('drawer-quick-add-bar') || !dHtmlBefore.includes('scanPhoneForLocation(51)')) {{
+    if (!dHtmlBefore.includes('drawer-quick-add-bar') || !dHtmlBefore.includes('data-action="scanPhoneForLocation"') || !dHtmlBefore.includes('data-args="[51]"')) {{
       throw new Error('Expected Phone Camera / Scan button next to Add in Drawer 7');
     }}
-    if (!dHtmlBefore.includes('toggleExpandSubBox(88)')) {{
+    if (!dHtmlBefore.includes('data-action="toggleExpandSubBox"') || !dHtmlBefore.includes('data-args="[88]"')) {{
       throw new Error('Expected Voltage Regulators box in Drawer 7 to be expandable inline');
     }}
     if (!dHtmlBefore.includes('/uploads/originals/vreg.jpg')) {{
       throw new Error('Expected expandable box header to display the main box image');
     }}
     // Toggle expand -> inline contents visible; toggle again -> collapsed
-    const initiallyExpanded = dHtmlBefore.includes('subbox-expand-body') && dHtmlBefore.includes('navToItem(501');
+    const initiallyExpanded = dHtmlBefore.includes('subbox-expand-body') && dHtmlBefore.includes('data-action="navToItem" data-args="[501,true]"');
     views.toggleExpandSubBox(88);
     const dHtmlAfterToggle = elements['app-workspace'].innerHTML;
-    const afterToggleExpanded = dHtmlAfterToggle.includes('subbox-expand-body') && dHtmlAfterToggle.includes('navToItem(501');
+    const afterToggleExpanded = dHtmlAfterToggle.includes('subbox-expand-body') && dHtmlAfterToggle.includes('data-action="navToItem" data-args="[501,true]"');
     if (initiallyExpanded === afterToggleExpanded) {{
-      throw new Error('Expected toggleExpandSubBox(88) to toggle inline visibility of box parts (subbox-expand-body / navToItem(501))');
+      throw new Error('Expected toggleExpandSubBox(88) to toggle inline visibility of box parts (subbox-expand-body / navToItem 501)');
     }}
 
     process.exit(0);

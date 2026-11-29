@@ -1,23 +1,32 @@
 /**
  * Guided Storage Unit Mobile & Tablet Setup Flow (/setup.html?token=...)
  * Features:
- *  - Step 1: Define storage unit (presets, count, columns, label, live diagram preview)
- *  - Step 2: Exterior photo
- *  - Step 3: Clean single-drawer focus (top-left -> right, top -> bottom) with continuous
- *            multi-photo live camera (Done / Retake / Shutter) & background uploads
+ *  - Step 1: Take exterior photo of the storage unit & name/type it
+ *  - Step 2: Describe diagram (5x1, 4x3, 3,2,2,2, etc.), adjust individual rows & slots with live visual grid
+ *  - Step 3: Fill drawers top-to-bottom, left-to-right with continuous multi-photo camera & background uploads
  *  - Step 4: Handoff to desktop for AI scan & item review
  */
 import { escapeHtml, pluralize, sanitizePhotoUrl } from './dom.js';
 import { compressImageFile } from './photo-compress.js';
 
 const UNIT_PRESETS = [
-  { kind: 'box', label: 'Box / Tote', defaultLabel: 'Box', defaultType: 'box', defaultCols: 1, defaultCount: 0 },
-  { kind: 'dresser', label: 'Dresser', defaultLabel: 'Drawer', defaultType: 'drawer', defaultCols: 1, defaultCount: 5 },
-  { kind: 'cabinet', label: 'Cabinet', defaultLabel: 'Drawer', defaultType: 'drawer', defaultCols: 1, defaultCount: 5 },
-  { kind: 'desk', label: 'Desk', defaultLabel: 'Drawer', defaultType: 'drawer', defaultCols: 1, defaultCount: 3 },
-  { kind: 'closet', label: 'Closet', defaultLabel: 'Section', defaultType: 'shelf', defaultCols: 1, defaultCount: 4 },
-  { kind: 'shelving', label: 'Shelving', defaultLabel: 'Shelf', defaultType: 'shelf', defaultCols: 1, defaultCount: 4 },
-  { kind: 'organizer', label: 'Organizer', defaultLabel: 'Bin', defaultType: 'bin', defaultCols: 4, defaultCount: 12 },
+  { kind: 'dresser', label: 'Dresser', defaultLabel: 'Drawer', defaultType: 'drawer', defaultRows: [1, 1, 1, 1, 1] },
+  { kind: 'desk', label: 'Desk', defaultLabel: 'Drawer', defaultType: 'drawer', defaultRows: [3, 2, 2] },
+  { kind: 'cabinet', label: 'Cabinet', defaultLabel: 'Drawer', defaultType: 'drawer', defaultRows: [1, 1, 1, 1, 1] },
+  { kind: 'organizer', label: 'Organizer', defaultLabel: 'Bin', defaultType: 'bin', defaultRows: [4, 4, 4] },
+  { kind: 'box', label: 'Box / Tote', defaultLabel: 'Box', defaultType: 'box', defaultRows: [] },
+  { kind: 'closet', label: 'Closet', defaultLabel: 'Section', defaultType: 'shelf', defaultRows: [1, 1, 1, 1] },
+  { kind: 'shelving', label: 'Shelving', defaultLabel: 'Shelf', defaultType: 'shelf', defaultRows: [1, 1, 1, 1] },
+];
+
+const DIAGRAM_QUICK_PRESETS = [
+  { label: '5×1', rows: [1, 1, 1, 1, 1] },
+  { label: '4×3', rows: [3, 3, 3, 3] },
+  { label: '3×2', rows: [2, 2, 2] },
+  { label: '4×4', rows: [4, 4, 4, 4] },
+  { label: '3, 2, 2, 2', rows: [3, 2, 2, 2] },
+  { label: '3 + 4×4', rows: [3, 4, 4, 4, 4] },
+  { label: 'Box (0)', rows: [] },
 ];
 
 const COMPARTMENT_LABELS = [
@@ -39,19 +48,148 @@ const canUseLiveCamera = Boolean(
 );
 
 let localUploadSeq = 1;
+let diagramSlotSeq = 1;
+
+function nextDiagramSlotKey() {
+  return `slot_${diagramSlotSeq++}`;
+}
+
+function makeSlotSpec(locationType = 'drawer', name = '', empty = false) {
+  return {
+    key: nextDiagramSlotKey(),
+    name,
+    location_type: locationType,
+    empty,
+  };
+}
+
+function buildRowsFromCounts(rowCounts, locationType = 'drawer') {
+  return rowCounts.map((count) => {
+    const safeCount = Math.max(1, Math.min(8, Number(count) || 1));
+    return {
+      cols: safeCount,
+      slots: Array.from({ length: safeCount }, () => makeSlotSpec(locationType, '', false)),
+    };
+  });
+}
+
+function gcd(a, b) {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return x || 1;
+}
+
+function lcm(a, b) {
+  return Math.round((a * b) / gcd(a, b));
+}
+
+function computeDiagramLayout(rowSpecs, defaultLabel = 'Drawer', defaultType = 'drawer') {
+  if (!Array.isArray(rowSpecs) || rowSpecs.length === 0) {
+    return {
+      gridRows: 0,
+      gridCols: 0,
+      lcmOverflow: false,
+      visualSlots: [],
+      apiSlots: [],
+      activeCount: 0,
+    };
+  }
+  let gridCols = 1;
+  for (const row of rowSpecs) {
+    gridCols = lcm(gridCols, Math.max(1, Number(row.cols) || 1));
+  }
+  const lcmOverflow = gridCols > 26;
+  const visualSlots = [];
+  const apiSlots = [];
+  let activeOrder = 0;
+
+  rowSpecs.forEach((row, rIdx) => {
+    const r = rIdx + 1;
+    const rowCols = Math.max(1, Number(row.cols) || 1);
+    const colSpan = lcmOverflow ? 1 : Math.max(1, Math.round(gridCols / rowCols));
+    row.slots.forEach((slot, cIdx) => {
+      const gridCol = (lcmOverflow ? cIdx + 1 : cIdx * colSpan + 1);
+      const isEmpty = Boolean(slot.empty);
+      const orderNum = isEmpty ? null : ++activeOrder;
+      const displayName = isEmpty
+        ? 'Empty'
+        : ((slot.name || '').trim() || `${defaultLabel} ${orderNum}`);
+      const slotType = slot.location_type || defaultType || 'drawer';
+      const entry = {
+        key: slot.key,
+        rowIdx: rIdx,
+        colIdx: cIdx,
+        grid_row: r,
+        grid_col: gridCol,
+        grid_row_span: 1,
+        grid_col_span: colSpan,
+        name: slot.name || '',
+        displayName,
+        location_type: slotType,
+        empty: isEmpty,
+        orderNum,
+      };
+      visualSlots.push(entry);
+      if (!isEmpty) {
+        apiSlots.push({
+          name: displayName,
+          location_type: slotType,
+          grid_row: r,
+          grid_col: gridCol,
+          grid_row_span: 1,
+          grid_col_span: colSpan,
+        });
+      }
+    });
+  });
+
+  return {
+    gridRows: rowSpecs.length,
+    gridCols,
+    lcmOverflow,
+    visualSlots,
+    apiSlots,
+    activeCount: activeOrder,
+  };
+}
+
+function parseDiagramDescription(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  if (/^(0|box|none|empty)$/i.test(text)) return [];
+  const gridMatch = text.match(/^(\d{1,2})\s*[x×*]\s*(\d{1,2})$/i);
+  if (gridMatch) {
+    const rows = Math.max(1, Math.min(12, Number(gridMatch[1])));
+    const cols = Math.max(1, Math.min(8, Number(gridMatch[2])));
+    return Array.from({ length: rows }, () => cols);
+  }
+  const parts = text.split(/[\s,;+/]+/).filter(Boolean);
+  if (parts.length > 0 && parts.every((p) => /^\d{1,2}$/.test(p))) {
+    return parts.slice(0, 12).map((p) => Math.max(1, Math.min(8, Number(p))));
+  }
+  return null;
+}
 
 const setupState = {
-  step: 1, // 1 = Define Unit, 2 = Exterior Photo, 3 = Drawer Photos, 4 = Done
+  step: 1, // 1 = Unit & Outside Photo, 2 = Diagram Builder, 3 = Drawer Photos, 4 = Done
   session: null,
   unitKind: 'dresser',
   unitName: '',
   unitLabel: '',
   unitDesc: '',
-  compartmentCount: 5,
   compartmentLabel: 'Drawer',
   compartmentType: 'drawer',
-  gridCols: 1,
+  diagramRowSpecs: buildRowsFromCounts([1, 1, 1, 1, 1], 'drawer'),
+  diagramDescribeText: '5x1',
+  selectedSlotKey: null,
   userEditedLayout: false,
+  pendingExteriorFile: null,
+  pendingExteriorPreview: '',
   existingContainerMode: false,
   labeledOnly: false,
   jumpPickerOpen: false,
@@ -221,42 +359,89 @@ function setFooterHtml(html) {
   }
 }
 
-function renderPreviewDiagram() {
-  const count = Math.max(0, Math.min(50, Number(setupState.compartmentCount) || 0));
-  if (count === 0) {
+function renderVisualDiagramGrid(layout, selectedKey = null) {
+  if (!setupState.diagramRowSpecs.length || layout.gridRows === 0) {
     return `
       <div class="setup-diagram-frame">
-        <div class="setup-preview-slot">Single Box / Container — snap exterior photo, then as many contents photos as you like</div>
+        <div class="setup-preview-slot is-empty-unit">
+          Single Box / Container — 0 compartments. Snap contents photos directly in the next step.
+        </div>
       </div>
     `;
   }
-  const cols = Math.max(1, Math.min(count, Number(setupState.gridCols) || 1));
-  const previewMax = Math.min(count, 24);
-  const cells = [];
-  for (let i = 1; i <= previewMax; i++) {
-    cells.push(`<div class="setup-preview-slot">${escapeHtml(setupState.compartmentLabel)} ${i}</div>`);
-  }
-  if (count > previewMax) {
-    cells.push(`<div class="setup-preview-slot">+${count - previewMax} more</div>`);
-  }
+
   return `
     <div class="setup-diagram-frame">
-      <div class="setup-diagram-grid" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr));">
-        ${cells.join('')}
+      ${layout.lcmOverflow ? `
+        <div class="setup-diagram-warning">
+          This mix of row widths needs more than 26 grid columns to align evenly. Try combinations like 1, 2, 3, 4, or 6 per row.
+        </div>
+      ` : ''}
+      <div
+        class="setup-diagram-grid setup-diagram-grid-interactive"
+        style="grid-template-columns: repeat(${Math.max(1, layout.lcmOverflow ? 6 : layout.gridCols)}, minmax(0, 1fr));"
+      >
+        ${layout.visualSlots.map((slot) => {
+          const isSelected = slot.key === selectedKey;
+          const styleAttr = layout.lcmOverflow
+            ? ''
+            : `grid-row: ${slot.grid_row}; grid-column: ${slot.grid_col} / span ${slot.grid_col_span};`;
+          return `
+            <button
+              type="button"
+              class="setup-preview-slot setup-preview-slot-btn ${isSelected ? 'is-selected' : ''} ${slot.empty ? 'is-empty-slot' : ''}"
+              style="${styleAttr}"
+              data-select-slot-key="${escapeHtml(slot.key)}"
+              aria-pressed="${isSelected ? 'true' : 'false'}"
+            >
+              ${slot.empty
+                ? `<span class="setup-slot-empty-tag">Empty</span>`
+                : `<span class="setup-slot-order">#${slot.orderNum}</span><span class="setup-slot-name">${escapeHtml(slot.displayName)}</span>`
+              }
+            </button>
+          `;
+        }).join('')}
+      </div>
+      <div class="setup-diagram-caption">
+        ${pluralize(layout.activeCount, setupState.compartmentLabel)} across ${pluralize(layout.gridRows, 'row')} · Tap any slot to customize
       </div>
     </div>
   `;
 }
 
-function renderStep1DefineUnit() {
+function renderStep1UnitAndPhoto() {
   const roomLabel = setupState.session?.room_name || 'Needs a home';
+  const extPreview = setupState.pendingExteriorPreview || '';
   return `
     <section class="setup-card">
       <h1 class="setup-heading">Set up storage unit</h1>
-      <p class="setup-sub">Adding to <strong>${escapeHtml(roomLabel)}</strong>. Name it and choose how it's divided.</p>
+      <p class="setup-sub">Adding to <strong>${escapeHtml(roomLabel)}</strong>. Snap a photo of the outside and give it a name.</p>
 
       <div class="setup-field">
-        <span class="setup-section-label">Storage Type</span>
+        <span class="setup-section-label">1. Photo of Storage Unit (Optional)</span>
+        ${extPreview ? `
+          <div class="setup-exterior-preview">
+            <img src="${escapeHtml(extPreview)}" alt="${escapeHtml(setupState.unitName || 'Storage unit')}">
+            <button type="button" id="setup-clear-ext-photo-btn" class="setup-ext-remove-btn" aria-label="Remove exterior photo">×</button>
+          </div>
+        ` : ''}
+        <div class="setup-camera-grid">
+          <label class="setup-capture-btn">
+            <input type="file" id="setup-exterior-camera" accept="image/*" capture="environment" style="display: none;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></svg>
+            <span>${extPreview ? 'Retake Photo' : 'Take Photo'}</span>
+          </label>
+
+          <label class="setup-library-btn">
+            <input type="file" id="setup-exterior-gallery" accept="image/*" style="display: none;">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" x2="12" y1="3" y2="15"></line></svg>
+            <span>Choose Photo</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="setup-field">
+        <span class="setup-section-label">2. Storage Type</span>
         <div class="setup-chips-grid">
           ${UNIT_PRESETS.map((p) => `
             <button
@@ -269,19 +454,19 @@ function renderStep1DefineUnit() {
       </div>
 
       <div class="setup-field">
-        <label class="setup-section-label" for="setup-unit-name">Storage Unit / Box Name *</label>
+        <label class="setup-section-label" for="setup-unit-name">3. Storage Unit / Box Name *</label>
         <input
           type="text"
           id="setup-unit-name"
           class="setup-input"
-          placeholder="e.g. Hardware Tote, 5 Drawer Cabinet"
+          placeholder="e.g. Oak Dresser, Desk, Hardware Organizer"
           value="${escapeHtml(setupState.unitName)}"
           maxlength="120"
           autocomplete="off"
         >
       </div>
 
-      <div class="setup-field">
+      <div class="setup-field" style="margin-bottom: 0;">
         <label class="setup-section-label" for="setup-unit-label">Physical Label / Code (Optional)</label>
         <input
           type="text"
@@ -293,95 +478,180 @@ function renderStep1DefineUnit() {
           autocomplete="off"
         >
       </div>
-
-      <div class="setup-two-col">
-        <div class="setup-field">
-          <span class="setup-section-label">How Many Compartments?</span>
-          <div class="setup-counter">
-            <button type="button" id="setup-count-dec" class="setup-counter-btn" aria-label="Decrease count" ${setupState.compartmentCount <= 0 ? 'disabled' : ''}>−</button>
-            <input
-              type="number"
-              id="setup-count-input"
-              class="setup-counter-input"
-              min="0"
-              max="50"
-              value="${Number(setupState.compartmentCount)}"
-            >
-            <button type="button" id="setup-count-inc" class="setup-counter-btn" aria-label="Increase count" ${setupState.compartmentCount >= 50 ? 'disabled' : ''}>+</button>
-          </div>
-        </div>
-
-        <div class="setup-field">
-          <span class="setup-section-label">Columns Across</span>
-          <div class="setup-pill-row">
-            ${[1, 2, 3, 4, 6].map((c) => `
-              <button
-                type="button"
-                class="setup-pill-btn ${Number(setupState.gridCols) === c ? 'is-active' : ''}"
-                data-grid-cols="${c}"
-              >${c} ${c === 1 ? 'col' : 'cols'}</button>
-            `).join('')}
-          </div>
-        </div>
-      </div>
-
-      <div class="setup-field">
-        <span class="setup-section-label">Compartment Label</span>
-        <div class="setup-pill-row">
-          ${COMPARTMENT_LABELS.map((item) => `
-            <button
-              type="button"
-              class="setup-pill-btn ${setupState.compartmentLabel === item.label ? 'is-active' : ''}"
-              data-comp-label="${escapeHtml(item.label)}"
-              data-comp-type="${escapeHtml(item.type)}"
-            >${escapeHtml(item.label)}</button>
-          `).join('')}
-        </div>
-      </div>
-
-      <div class="setup-field" style="margin-bottom: 0;">
-        <span class="setup-section-label">Layout Preview</span>
-        <div id="setup-preview-wrap">${renderPreviewDiagram()}</div>
-      </div>
     </section>
   `;
 }
 
-function renderStep2ExteriorPhoto() {
-  const unit = setupState.session?.unit;
-  const drawers = setupState.session?.drawers || [];
-  const unitName = unit?.name || setupState.session?.unit_name || 'Storage Unit';
-  const extPhoto = sanitizePhotoUrl(unit?.container_photo || '');
-  const hasDrawers = drawers.length > 0;
+function findSlotByKey(key) {
+  if (!key) return null;
+  for (let rIdx = 0; rIdx < setupState.diagramRowSpecs.length; rIdx++) {
+    const row = setupState.diagramRowSpecs[rIdx];
+    for (let cIdx = 0; cIdx < row.slots.length; cIdx++) {
+      if (row.slots[cIdx].key === key) {
+        return { row, rowIdx: rIdx, slot: row.slots[cIdx], colIdx: cIdx };
+      }
+    }
+  }
+  return null;
+}
+
+function renderSlotInspectorCard(layout) {
+  const found = findSlotByKey(setupState.selectedSlotKey);
+  if (!found) {
+    return `
+      <div class="setup-slot-inspector is-idle">
+        <span class="setup-slot-inspector-hint">Tap any compartment in the grid to rename it, change its type, or mark it as an empty space.</span>
+      </div>
+    `;
+  }
+  const visual = layout.visualSlots.find((s) => s.key === found.slot.key);
+  const coordLabel = visual && !visual.empty ? `#${visual.orderNum} · Row ${found.rowIdx + 1}` : `Row ${found.rowIdx + 1}`;
+  return `
+    <div class="setup-slot-inspector">
+      <div class="setup-slot-inspector-head">
+        <span class="setup-slot-inspector-title">Selected: ${escapeHtml(coordLabel)}</span>
+        <button type="button" id="setup-deselect-slot-btn" class="setup-mini-action-btn">Done</button>
+      </div>
+      <div class="setup-slot-inspector-body">
+        <input
+          type="text"
+          id="setup-slot-name-input"
+          class="setup-input"
+          placeholder="${escapeHtml(visual?.displayName || 'Custom drawer name')}"
+          value="${escapeHtml(found.slot.name || '')}"
+          maxlength="120"
+          ${found.slot.empty ? 'disabled' : ''}
+        >
+        <div class="setup-pill-row">
+          ${COMPARTMENT_LABELS.map((item) => `
+            <button
+              type="button"
+              class="setup-pill-btn ${found.slot.location_type === item.type ? 'is-active' : ''}"
+              data-slot-type="${escapeHtml(item.type)}"
+              ${found.slot.empty ? 'disabled' : ''}
+            >${escapeHtml(item.label)}</button>
+          `).join('')}
+        </div>
+        <button
+          type="button"
+          id="setup-toggle-slot-empty-btn"
+          class="setup-btn setup-btn-secondary setup-btn-xs"
+        >
+          ${found.slot.empty ? 'Restore Compartment' : 'Mark as Empty Space (No Drawer)'}
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function renderStep2DiagramBuilder() {
+  const unitName = (setupState.unitName || '').trim() || 'Storage Unit';
+  const layout = computeDiagramLayout(
+    setupState.diagramRowSpecs,
+    setupState.compartmentLabel,
+    setupState.compartmentType
+  );
+  const extPreview = setupState.pendingExteriorPreview || '';
 
   return `
-    <section class="setup-card">
-      <h1 class="setup-heading">Photo of ${escapeHtml(unitName)}</h1>
-      <p class="setup-sub">Take an exterior photo so it's easy to spot at a glance, or skip ahead.</p>
-
-      ${extPhoto ? `
-        <div class="setup-exterior-preview">
-          <img src="${escapeHtml(extPhoto)}" alt="${escapeHtml(unitName)}">
+    <section class="setup-card setup-builder-card">
+      <div class="setup-builder-header">
+        <div>
+          <h1 class="setup-heading">Diagram for ${escapeHtml(unitName)}</h1>
+          <p class="setup-sub">Describe the layout (e.g. <code>5x1</code>, <code>4x3</code>, or <code>3,2,2,2</code>), then adjust any row or slot.</p>
         </div>
-      ` : ''}
-
-      <div class="setup-camera-grid">
-        <label class="setup-capture-btn">
-          <input type="file" id="setup-exterior-camera" accept="image/*" capture="environment" style="display: none;">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></svg>
-          <span>${setupState.uploadingExterior ? 'Uploading…' : (extPhoto ? 'Retake Photo' : 'Take Photo')}</span>
-        </label>
-
-        <label class="setup-library-btn">
-          <input type="file" id="setup-exterior-gallery" accept="image/*" style="display: none;">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" x2="12" y1="3" y2="15"></line></svg>
-          <span>Choose Photo</span>
-        </label>
+        ${extPreview ? `
+          <div class="setup-builder-ref-photo" title="Reference exterior photo">
+            <img src="${escapeHtml(extPreview)}" alt="${escapeHtml(unitName)}">
+          </div>
+        ` : ''}
       </div>
 
-      ${!hasDrawers ? `
-        <p class="setup-sub" style="margin-bottom: 0;">Next, take as many photos of the contents inside this box/container as you like.</p>
-      ` : ''}
+      <div class="setup-describe-bar">
+        <form id="setup-describe-form" class="setup-describe-form">
+          <input
+            type="text"
+            id="setup-describe-input"
+            class="setup-input"
+            placeholder="e.g. 5x1, 4x3, or 3, 2, 2, 2"
+            value="${escapeHtml(setupState.diagramDescribeText)}"
+            autocomplete="off"
+          >
+          <button type="submit" class="setup-btn setup-btn-primary setup-btn-sm" style="flex: 0 0 auto;">Apply</button>
+        </form>
+        <div class="setup-pill-row" style="margin-top: 0.5rem;">
+          ${DIAGRAM_QUICK_PRESETS.map((p, idx) => `
+            <button
+              type="button"
+              class="setup-pill-btn"
+              data-quick-diagram-idx="${idx}"
+            >${escapeHtml(p.label)}</button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="setup-builder-workspace">
+        <div class="setup-builder-visual">
+          <div class="setup-section-label">Live Grid Preview (Fill order: top → bottom, left → right)</div>
+          <div id="setup-diagram-visual-wrap">
+            ${renderVisualDiagramGrid(layout, setupState.selectedSlotKey)}
+          </div>
+          <div id="setup-slot-inspector-wrap">
+            ${renderSlotInspectorCard(layout)}
+          </div>
+        </div>
+
+        <div class="setup-builder-controls">
+          <div class="setup-field">
+            <span class="setup-section-label">Default Label</span>
+            <div class="setup-pill-row">
+              ${COMPARTMENT_LABELS.map((item) => `
+                <button
+                  type="button"
+                  class="setup-pill-btn ${setupState.compartmentLabel === item.label ? 'is-active' : ''}"
+                  data-comp-label="${escapeHtml(item.label)}"
+                  data-comp-type="${escapeHtml(item.type)}"
+                >${escapeHtml(item.label)}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="setup-rows-editor">
+            <div class="setup-rows-editor-head">
+              <span class="setup-section-label" style="margin: 0;">Rows (${setupState.diagramRowSpecs.length})</span>
+              <button type="button" id="setup-add-row-btn" class="setup-mini-action-btn" ${setupState.diagramRowSpecs.length >= 12 ? 'disabled' : ''}>+ Add Row</button>
+            </div>
+            ${setupState.diagramRowSpecs.length === 0 ? `
+              <p class="setup-sub" style="margin: 0.4rem 0 0;">0 rows (single box/container). Tap <strong>+ Add Row</strong> to add drawers.</p>
+            ` : `
+              <div class="setup-rows-list">
+                ${setupState.diagramRowSpecs.map((row, rIdx) => `
+                  <div class="setup-row-control">
+                    <span class="setup-row-label">Row ${rIdx + 1}</span>
+                    <div class="setup-row-count-pills">
+                      ${[1, 2, 3, 4, 5, 6].map((cnt) => `
+                        <button
+                          type="button"
+                          class="setup-row-cnt-btn ${row.cols === cnt ? 'is-active' : ''}"
+                          data-row-idx="${rIdx}"
+                          data-row-cols="${cnt}"
+                        >${cnt}</button>
+                      `).join('')}
+                    </div>
+                    <button
+                      type="button"
+                      class="setup-row-remove-btn"
+                      data-remove-row-idx="${rIdx}"
+                      aria-label="Remove Row ${rIdx + 1}"
+                      title="Remove row"
+                    >×</button>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      </div>
     </section>
   `;
 }
@@ -390,6 +660,7 @@ function renderJumpPickerPanel(unit, allDrawers, drawers, activeIdx) {
   const labeledCount = allDrawers.filter(isCustomDrawerName).length;
   const showFilterBar = labeledCount > 0 && labeledCount < allDrawers.length;
   const cols = Math.max(1, Number(unit?.grid_cols) || 1);
+  const hasGridCoords = !setupState.labeledOnly && drawers.some((d) => Number(d.grid_row) >= 1 && Number(d.grid_col) >= 1);
 
   return `
     <div class="setup-jump-drawer-panel" role="region" aria-label="Jump to drawer">
@@ -408,15 +679,19 @@ function renderJumpPickerPanel(unit, allDrawers, drawers, activeIdx) {
         </div>
       ` : ''}
       <div class="setup-jump-scroll">
-        <div class="setup-diagram-grid" style="grid-template-columns: repeat(${Math.min(cols, 4)}, minmax(0, 1fr));">
+        <div class="setup-diagram-grid" style="grid-template-columns: repeat(${hasGridCoords ? cols : Math.min(cols, 4)}, minmax(0, 1fr));">
           ${drawers.map((d, idx) => {
             const isActive = idx === activeIdx;
             const totalCount = getDrawerTotalPhotoCount(d);
             const hasPhotos = totalCount > 0;
+            const gridStyle = hasGridCoords && Number(d.grid_row) >= 1 && Number(d.grid_col) >= 1
+              ? `grid-row: ${Number(d.grid_row)}; grid-column: ${Number(d.grid_col)} / span ${Math.max(1, Number(d.grid_col_span) || 1)};`
+              : '';
             return `
               <button
                 type="button"
                 class="setup-drawer-slot ${isActive ? 'is-active' : ''} ${hasPhotos ? 'has-photos' : ''}"
+                style="${gridStyle}"
                 data-drawer-idx="${idx}"
               >
                 <span class="setup-drawer-slot-name">${d.coord ? `<span class="setup-slot-coord">${escapeHtml(d.coord)}</span> ` : ''}${escapeHtml(d.name)}</span>
@@ -673,20 +948,26 @@ function renderFooterForStep() {
   }
   if (setupState.step === 1) {
     setFooterHtml(`
-      <button type="button" id="setup-create-unit-btn" class="setup-btn setup-btn-primary" ${setupState.creatingUnit ? 'disabled' : ''}>
-        ${setupState.creatingUnit ? 'Creating…' : 'Create & Continue →'}
+      <button type="button" id="setup-step1-next-btn" class="setup-btn setup-btn-primary">
+        Next: Design Diagram →
       </button>
     `);
   } else if (setupState.step === 2) {
-    const drawers = setupState.session?.drawers || [];
-    const hasDrawers = drawers.length > 0;
-    const hasExtPhoto = Boolean(setupState.session?.unit?.container_photo);
+    const layout = computeDiagramLayout(
+      setupState.diagramRowSpecs,
+      setupState.compartmentLabel,
+      setupState.compartmentType
+    );
     setFooterHtml(`
-      <button type="button" id="setup-step2-next-btn" class="setup-btn ${hasExtPhoto ? 'setup-btn-primary' : 'setup-btn-secondary'}">
-        ${hasDrawers
-          ? (hasExtPhoto ? `Start ${pluralize(drawers.length, 'Drawer')} →` : 'Skip Exterior Photo →')
-          : (hasExtPhoto ? 'Add Contents Photos →' : 'Skip Exterior Photo →')
-        }
+      <button type="button" id="setup-step2-back-btn" class="setup-btn setup-btn-secondary" ${setupState.creatingUnit ? 'disabled' : ''}>
+        ← Back
+      </button>
+      <button type="button" id="setup-create-unit-btn" class="setup-btn setup-btn-primary" ${(setupState.creatingUnit || layout.lcmOverflow) ? 'disabled' : ''}>
+        ${setupState.creatingUnit
+          ? 'Creating…'
+          : (layout.activeCount > 0
+            ? `Fill ${pluralize(layout.activeCount, setupState.compartmentLabel)} →`
+            : 'Create & Add Contents Photos →')}
       </button>
     `);
   } else if (setupState.step === 3) {
@@ -1096,10 +1377,10 @@ function renderMain(main) {
   }
 
   if (setupState.step === 1) {
-    main.innerHTML = renderStep1DefineUnit();
+    main.innerHTML = renderStep1UnitAndPhoto();
     bindStep1Handlers();
   } else if (setupState.step === 2) {
-    main.innerHTML = renderStep2ExteriorPhoto();
+    main.innerHTML = renderStep2DiagramBuilder();
     bindStep2Handlers();
   } else if (setupState.step === 3) {
     main.innerHTML = renderStep3DrawerPhotos();
@@ -1112,9 +1393,34 @@ function renderMain(main) {
   bindFooterHandlers();
 }
 
-function updatePreviewInPlace() {
-  const wrap = document.getElementById('setup-preview-wrap');
-  if (wrap) wrap.innerHTML = renderPreviewDiagram();
+function updateDiagramVisualInPlace() {
+  const layout = computeDiagramLayout(
+    setupState.diagramRowSpecs,
+    setupState.compartmentLabel,
+    setupState.compartmentType
+  );
+  const visualWrap = document.getElementById('setup-diagram-visual-wrap');
+  if (visualWrap) {
+    visualWrap.innerHTML = renderVisualDiagramGrid(layout, setupState.selectedSlotKey);
+    bindDiagramSlotSelection();
+  }
+  const createBtn = document.getElementById('setup-create-unit-btn');
+  if (createBtn && !setupState.creatingUnit) {
+    createBtn.disabled = Boolean(layout.lcmOverflow);
+    createBtn.textContent = layout.activeCount > 0
+      ? `Fill ${pluralize(layout.activeCount, setupState.compartmentLabel)} →`
+      : 'Create & Add Contents Photos →';
+  }
+}
+
+function bindDiagramSlotSelection() {
+  document.querySelectorAll('[data-select-slot-key]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-select-slot-key');
+      setupState.selectedSlotKey = setupState.selectedSlotKey === key ? null : key;
+      render();
+    });
+  });
 }
 
 function bindStep1Handlers() {
@@ -1131,6 +1437,32 @@ function bindStep1Handlers() {
     });
   }
 
+  const handleExtPick = (e) => {
+    const file = e.target?.files?.[0];
+    if (e.target) e.target.value = '';
+    if (!file) return;
+    if (setupState.pendingExteriorPreview && setupState.pendingExteriorPreview.startsWith('blob:')) {
+      try { URL.revokeObjectURL(setupState.pendingExteriorPreview); } catch {}
+    }
+    setupState.pendingExteriorFile = file;
+    try {
+      setupState.pendingExteriorPreview = URL.createObjectURL(file);
+    } catch {
+      setupState.pendingExteriorPreview = '';
+    }
+    render();
+  };
+  document.getElementById('setup-exterior-camera')?.addEventListener('change', handleExtPick);
+  document.getElementById('setup-exterior-gallery')?.addEventListener('change', handleExtPick);
+  document.getElementById('setup-clear-ext-photo-btn')?.addEventListener('click', () => {
+    if (setupState.pendingExteriorPreview && setupState.pendingExteriorPreview.startsWith('blob:')) {
+      try { URL.revokeObjectURL(setupState.pendingExteriorPreview); } catch {}
+    }
+    setupState.pendingExteriorFile = null;
+    setupState.pendingExteriorPreview = '';
+    render();
+  });
+
   document.querySelectorAll('[data-preset-kind]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const kind = btn.getAttribute('data-preset-kind');
@@ -1138,45 +1470,19 @@ function bindStep1Handlers() {
       if (!preset) return;
       setupState.unitKind = preset.kind;
       if (!setupState.userEditedLayout) {
-        setupState.compartmentCount = preset.defaultCount;
         setupState.compartmentLabel = preset.defaultLabel;
         setupState.compartmentType = preset.defaultType;
-        setupState.gridCols = preset.defaultCols;
+        setupState.diagramRowSpecs = buildRowsFromCounts(preset.defaultRows, preset.defaultType);
+        setupState.diagramDescribeText = preset.defaultRows.length === 0
+          ? '0'
+          : (preset.defaultRows.every((c) => c === preset.defaultRows[0])
+            ? `${preset.defaultRows.length}x${preset.defaultRows[0]}`
+            : preset.defaultRows.join(','));
+        setupState.selectedSlotKey = null;
       }
       render();
     });
   });
-
-  const decBtn = document.getElementById('setup-count-dec');
-  const incBtn = document.getElementById('setup-count-inc');
-  const countInput = document.getElementById('setup-count-input');
-  const setCount = (val) => {
-    setupState.userEditedLayout = true;
-    setupState.compartmentCount = Math.max(0, Math.min(50, Number(val) || 0));
-    render();
-  };
-  decBtn?.addEventListener('click', () => setCount(setupState.compartmentCount - 1));
-  incBtn?.addEventListener('click', () => setCount(setupState.compartmentCount + 1));
-  countInput?.addEventListener('change', (e) => setCount(e.target.value));
-
-  document.querySelectorAll('[data-grid-cols]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      setupState.userEditedLayout = true;
-      setupState.gridCols = Number(btn.getAttribute('data-grid-cols')) || 1;
-      render();
-    });
-  });
-
-  document.querySelectorAll('[data-comp-label]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      setupState.userEditedLayout = true;
-      setupState.compartmentLabel = btn.getAttribute('data-comp-label') || 'Drawer';
-      setupState.compartmentType = btn.getAttribute('data-comp-type') || 'drawer';
-      render();
-    });
-  });
-
-  updatePreviewInPlace();
 }
 
 async function uploadPhotoToLocation(locationId, file, photoType = 'container') {
@@ -1200,26 +1506,128 @@ async function refreshSession() {
 }
 
 function bindStep2Handlers() {
-  const handleExtPick = async (e) => {
-    const file = e.target?.files?.[0];
-    if (e.target) e.target.value = '';
-    const unitId = setupState.session?.unit_id;
-    if (!file || !unitId || setupState.uploadingExterior) return;
-    setupState.uploadingExterior = true;
-    render();
-    try {
-      await uploadPhotoToLocation(unitId, file, 'container');
-      await refreshSession();
-      showSetupToast('Outside photo sent to computer');
-    } catch (err) {
-      showSetupToast(err.message || 'Could not upload photo', true);
-    } finally {
-      setupState.uploadingExterior = false;
-      render();
+  const describeInput = document.getElementById('setup-describe-input');
+  describeInput?.addEventListener('input', (e) => {
+    setupState.diagramDescribeText = e.target.value;
+  });
+
+  document.getElementById('setup-describe-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const parsed = parseDiagramDescription(setupState.diagramDescribeText);
+    if (parsed === null) {
+      showSetupToast('Try formats like 5x1, 4x3, or 3, 2, 2, 2', true);
+      return;
     }
-  };
-  document.getElementById('setup-exterior-camera')?.addEventListener('change', handleExtPick);
-  document.getElementById('setup-exterior-gallery')?.addEventListener('change', handleExtPick);
+    setupState.userEditedLayout = true;
+    setupState.diagramRowSpecs = buildRowsFromCounts(parsed, setupState.compartmentType);
+    setupState.selectedSlotKey = null;
+    render();
+  });
+
+  document.querySelectorAll('[data-quick-diagram-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-quick-diagram-idx'));
+      const preset = DIAGRAM_QUICK_PRESETS[idx];
+      if (!preset) return;
+      setupState.userEditedLayout = true;
+      setupState.diagramRowSpecs = buildRowsFromCounts(preset.rows, setupState.compartmentType);
+      setupState.diagramDescribeText = preset.label.replace('×', 'x');
+      setupState.selectedSlotKey = null;
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-comp-label]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setupState.userEditedLayout = true;
+      const nextLabel = btn.getAttribute('data-comp-label') || 'Drawer';
+      const nextType = btn.getAttribute('data-comp-type') || 'drawer';
+      setupState.compartmentLabel = nextLabel;
+      setupState.compartmentType = nextType;
+      setupState.diagramRowSpecs.forEach((row) => {
+        row.slots.forEach((s) => {
+          s.location_type = nextType;
+        });
+      });
+      render();
+    });
+  });
+
+  document.getElementById('setup-add-row-btn')?.addEventListener('click', () => {
+    if (setupState.diagramRowSpecs.length >= 12) return;
+    setupState.userEditedLayout = true;
+    const lastCols = setupState.diagramRowSpecs.length > 0
+      ? setupState.diagramRowSpecs[setupState.diagramRowSpecs.length - 1].cols
+      : 1;
+    setupState.diagramRowSpecs.push({
+      cols: lastCols,
+      slots: Array.from({ length: lastCols }, () => makeSlotSpec(setupState.compartmentType, '', false)),
+    });
+    render();
+  });
+
+  document.querySelectorAll('[data-row-idx][data-row-cols]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rIdx = Number(btn.getAttribute('data-row-idx'));
+      const nextCols = Math.max(1, Math.min(8, Number(btn.getAttribute('data-row-cols')) || 1));
+      const row = setupState.diagramRowSpecs[rIdx];
+      if (!row || row.cols === nextCols) return;
+      setupState.userEditedLayout = true;
+      const kept = row.slots.slice(0, nextCols);
+      while (kept.length < nextCols) {
+        kept.push(makeSlotSpec(setupState.compartmentType, '', false));
+      }
+      row.cols = nextCols;
+      row.slots = kept;
+      if (setupState.selectedSlotKey && !findSlotByKey(setupState.selectedSlotKey)) {
+        setupState.selectedSlotKey = null;
+      }
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-remove-row-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rIdx = Number(btn.getAttribute('data-remove-row-idx'));
+      if (rIdx < 0 || rIdx >= setupState.diagramRowSpecs.length) return;
+      setupState.userEditedLayout = true;
+      setupState.diagramRowSpecs.splice(rIdx, 1);
+      if (setupState.selectedSlotKey && !findSlotByKey(setupState.selectedSlotKey)) {
+        setupState.selectedSlotKey = null;
+      }
+      render();
+    });
+  });
+
+  bindDiagramSlotSelection();
+
+  document.getElementById('setup-deselect-slot-btn')?.addEventListener('click', () => {
+    setupState.selectedSlotKey = null;
+    render();
+  });
+
+  document.getElementById('setup-slot-name-input')?.addEventListener('input', (e) => {
+    const found = findSlotByKey(setupState.selectedSlotKey);
+    if (!found) return;
+    found.slot.name = e.target.value;
+    updateDiagramVisualInPlace();
+  });
+
+  document.querySelectorAll('[data-slot-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const found = findSlotByKey(setupState.selectedSlotKey);
+      if (!found) return;
+      found.slot.location_type = btn.getAttribute('data-slot-type') || 'drawer';
+      render();
+    });
+  });
+
+  document.getElementById('setup-toggle-slot-empty-btn')?.addEventListener('click', () => {
+    const found = findSlotByKey(setupState.selectedSlotKey);
+    if (!found) return;
+    found.slot.empty = !found.slot.empty;
+    render();
+  });
 }
 
 async function selectDrawerIndex(nextIdx) {
@@ -1387,11 +1795,39 @@ async function finishToComputer() {
 }
 
 function bindFooterHandlers() {
-  document.getElementById('setup-create-unit-btn')?.addEventListener('click', async () => {
+  document.getElementById('setup-step1-next-btn')?.addEventListener('click', () => {
     const cleanName = (setupState.unitName || '').trim();
     if (!cleanName) {
       showSetupToast('Please enter a name for this storage unit', true);
       document.getElementById('setup-unit-name')?.focus();
+      return;
+    }
+    setupState.step = 2;
+    render();
+  });
+
+  document.getElementById('setup-step2-back-btn')?.addEventListener('click', () => {
+    if (setupState.creatingUnit) return;
+    setupState.step = 1;
+    render();
+  });
+
+  document.getElementById('setup-create-unit-btn')?.addEventListener('click', async () => {
+    const cleanName = (setupState.unitName || '').trim();
+    if (!cleanName) {
+      showSetupToast('Please enter a name for this storage unit', true);
+      setupState.step = 1;
+      render();
+      document.getElementById('setup-unit-name')?.focus();
+      return;
+    }
+    const layout = computeDiagramLayout(
+      setupState.diagramRowSpecs,
+      setupState.compartmentLabel,
+      setupState.compartmentType
+    );
+    if (layout.lcmOverflow) {
+      showSetupToast('Adjust row widths so they align within 26 columns', true);
       return;
     }
     if (setupState.creatingUnit) return;
@@ -1405,14 +1841,32 @@ function bindFooterHandlers() {
           name: cleanName,
           label: (setupState.unitLabel || '').trim().slice(0, 40) || null,
           unit_kind: setupState.unitKind,
-          compartment_count: Number(setupState.compartmentCount) || 0,
+          compartment_count: layout.apiSlots.length,
           compartment_label: setupState.compartmentLabel,
           compartment_type: setupState.compartmentType,
-          grid_cols: Math.max(1, Number(setupState.gridCols) || 1),
+          grid_rows: layout.gridRows > 0 ? layout.gridRows : null,
+          grid_cols: layout.gridCols > 0 ? layout.gridCols : 1,
+          slots: layout.apiSlots,
         }),
       });
       setupState.session = created;
-      setupState.step = 2;
+
+      if (setupState.pendingExteriorFile && created?.unit_id) {
+        try {
+          await uploadPhotoToLocation(created.unit_id, setupState.pendingExteriorFile, 'container');
+          if (setupState.pendingExteriorPreview && setupState.pendingExteriorPreview.startsWith('blob:')) {
+            try { URL.revokeObjectURL(setupState.pendingExteriorPreview); } catch {}
+          }
+          setupState.pendingExteriorFile = null;
+          setupState.pendingExteriorPreview = '';
+          await refreshSession();
+        } catch {
+          showSetupToast('Unit created, but exterior photo upload failed', true);
+        }
+      }
+
+      setupState.step = 3;
+      setupState.currentDrawerIdx = 0;
       showSetupToast(`Created "${cleanName}"`);
     } catch (err) {
       showSetupToast(err.message || 'Could not create unit', true);
@@ -1420,12 +1874,6 @@ function bindFooterHandlers() {
       setupState.creatingUnit = false;
       render();
     }
-  });
-
-  document.getElementById('setup-step2-next-btn')?.addEventListener('click', () => {
-    setupState.step = 3;
-    setupState.currentDrawerIdx = 0;
-    render();
   });
 
   document.getElementById('setup-prev-drawer-btn')?.addEventListener('click', () => {

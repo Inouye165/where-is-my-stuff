@@ -438,7 +438,8 @@ def test_label_scan_frontend_csp_syntax_and_sw(client):
         assert not inline_script_re.findall(html), f"Inline script found in {html_name}"
 
     assert 'id="label-scan-modal"' in (static_dir / "index.html").read_text(encoding="utf-8")
-    assert "openLabelScanModal(" in (js_dir / "views.js").read_text(encoding="utf-8")
+    assert "openLabelScanModal" in (js_dir / "unit-view.js").read_text(encoding="utf-8")
+    assert "export * from './unit-view.js'" in (js_dir / "views.js").read_text(encoding="utf-8")
 
     # CSP header on /label-capture.html matches strict capture.html policy
     resp = client.get("/label-capture.html")
@@ -552,3 +553,32 @@ def test_label_scan_non_uniform_row_boundaries(client):
     assert unavail.status_code == 503
     assert mock_vlm.await_count == 1
     assert "Ollama" in unavail.text
+
+
+@pytest.mark.asyncio
+async def test_label_scan_local_ollama_payload_sets_num_ctx_and_think_false():
+    from unittest.mock import MagicMock
+    from app.services.label_scan_service import _call_vision_label_batch
+
+    captured_payloads = []
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {
+        "message": {
+            "content": '{"labels": [{"coord": "A1", "status": "confident", "proposed_name": "M3 Screws", "extra_notes": "", "raw_text": "M3 Screws", "reason": ""}]}'
+        }
+    }
+
+    async def fake_post(self, url, **kwargs):
+        captured_payloads.append(kwargs.get("json"))
+        return fake_resp
+
+    tile = _make_sticker_image(200, 100, ["M3 Screws"])
+    with patch("httpx.AsyncClient.post", new=fake_post):
+        by_coord, engine = await _call_vision_label_batch([("A1", tile)], provider="local", model="qwen3-vl:8b-instruct")
+
+    assert engine == "ollama:qwen3-vl:8b-instruct"
+    assert by_coord["A1"]["proposed_name"] == "M3 Screws"
+    assert len(captured_payloads) == 1
+    assert captured_payloads[0]["think"] is False
+    assert captured_payloads[0]["options"]["num_ctx"] >= 16384

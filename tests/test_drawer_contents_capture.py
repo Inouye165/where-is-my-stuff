@@ -208,7 +208,9 @@ def test_existing_unit_capture_pin_auth_and_frontend_syntax(client, monkeypatch)
     # Frontend JS syntax + entry points check
     js_dir = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
     mobile_js = (js_dir / "mobile-unit-setup.js").read_text(encoding="utf-8")
-    assert "openExistingUnitCaptureWizard(" in (js_dir / "views.js").read_text(encoding="utf-8")
+    unit_view_src = (js_dir / "unit-view.js").read_text(encoding="utf-8")
+    assert "openExistingUnitCaptureWizard" in unit_view_src
+    assert "export * from './unit-view.js'" in (js_dir / "views.js").read_text(encoding="utf-8")
     assert "usw-scan-autoinsert-btn" in (js_dir / "unit-setup-wizard.js").read_text(encoding="utf-8")
     assert "setup-coord-badge" in mobile_js
     assert "live-cam-retake-btn" in mobile_js
