@@ -8,8 +8,10 @@ from app.core.security import (
     SESSION_SCOPE_UNIT_SETUP,
     is_auth_enabled,
     is_effective_https,
+    resolve_client_ip,
     set_session_cookie,
 )
+from app.services.auth_session_service import auth_session_service
 from app.schemas.unit_setup import (
     UnitSetupActiveSessionResponse,
     UnitSetupCreateUnitRequest,
@@ -100,12 +102,22 @@ def connect_unit_setup_phone(
         host_header=request.headers.get("host"),
     )
     if is_auth_enabled():
+        headers = Headers(scope=request.scope)
         client_host = request.client.host if request.client else None
-        set_session_cookie(
+        ttl = max(300, status_resp.expires_in_seconds)
+        token_val = set_session_cookie(
             response,
-            is_https=is_effective_https(request.url.scheme, Headers(scope=request.scope), client_host),
-            ttl_seconds=max(300, status_resp.expires_in_seconds),
+            is_https=is_effective_https(request.url.scheme, headers, client_host),
+            ttl_seconds=ttl,
             scope=SESSION_SCOPE_UNIT_SETUP,
+        )
+        auth_session_service.record_session(
+            db,
+            token=token_val,
+            scope=SESSION_SCOPE_UNIT_SETUP,
+            ttl_seconds=ttl,
+            client_ip=resolve_client_ip(client_host, headers),
+            user_agent=headers.get("user-agent"),
         )
     return status_resp
 

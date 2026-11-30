@@ -176,6 +176,14 @@ def _migration_011_placement_spot(conn: Connection) -> None:
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_placement ON items (placement)"))
 
 
+def _migration_012_auth_sessions_and_users(conn: Connection) -> None:
+    Base.metadata.create_all(bind=conn)
+    conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"))
+    conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_auth_sessions_token_hash ON auth_sessions (token_hash)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_auth_sessions_expires_at ON auth_sessions (expires_at)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_auth_sessions_revoked_at ON auth_sessions (revoked_at)"))
+
+
 MIGRATIONS: List[MigrationStep] = [
     (1, "001_initial_schema", _migration_001_initial_schema),
     (2, "002_performance_indexes", _migration_002_performance_indexes),
@@ -188,6 +196,7 @@ MIGRATIONS: List[MigrationStep] = [
     (9, "009_label_scan_sessions", _migration_009_label_scan_sessions),
     (10, "010_photo_path_indexes", _migration_010_photo_path_indexes),
     (11, "011_placement_spot", _migration_011_placement_spot),
+    (12, "012_auth_sessions_and_users", _migration_012_auth_sessions_and_users),
 ]
 
 

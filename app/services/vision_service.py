@@ -403,17 +403,18 @@ class VisionService:
         ollama_available = False
         installed_models: List[str] = []
 
-        try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
-                resp = await client.get(f"{ollama_url}/api/tags")
-                if resp.status_code == 200:
-                    ollama_available = True
-                    data = resp.json()
-                    installed_models = [
-                        m.get("name", "") for m in data.get("models", []) if isinstance(m, dict) and m.get("name")
-                    ]
-        except Exception:
-            ollama_available = False
+        if settings.ALLOW_LOCAL_OLLAMA:
+            try:
+                async with httpx.AsyncClient(timeout=2.0) as client:
+                    resp = await client.get(f"{ollama_url}/api/tags")
+                    if resp.status_code == 200:
+                        ollama_available = True
+                        data = resp.json()
+                        installed_models = [
+                            m.get("name", "") for m in data.get("models", []) if isinstance(m, dict) and m.get("name")
+                        ]
+            except Exception:
+                ollama_available = False
 
         gemini_available = bool(self._effective_gemini_key())
         openai_available = bool(self._effective_openai_key())
@@ -471,6 +472,15 @@ class VisionService:
         expected_count: Optional[int] = None,
         context_hint: Optional[str] = None,
     ) -> VisionAnalysisResponse:
+        if not settings.ALLOW_LOCAL_OLLAMA:
+            return VisionAnalysisResponse(
+                status="fallback",
+                items=[],
+                has_vision_api=False,
+                provider_used="local",
+                model_used=model,
+                message="Local Ollama vision is disabled on this server.",
+            )
         ollama_url = self._effective_ollama_url()
         img_list = self._normalize_image_inputs(images_or_b64)
         payload = self._build_ollama_chat_payload(
@@ -859,7 +869,7 @@ class VisionService:
                 logger.warning("Vision search query extraction (openai) failed: %s", exc)
 
         selected_provider = (os.environ.get("VISION_PROVIDER") or settings.VISION_PROVIDER or "local").strip().lower()
-        if selected_provider in ("", "local", "auto"):
+        if settings.ALLOW_LOCAL_OLLAMA and selected_provider in ("", "local", "auto"):
             try:
                 safe_model = _validate_model_name(self._effective_ollama_model(), "local")
                 ollama_url = self._effective_ollama_url()
@@ -1053,6 +1063,14 @@ class VisionService:
                     )
                 raw_content = resp.json()["choices"][0]["message"]["content"]
             else:
+                if not settings.ALLOW_LOCAL_OLLAMA:
+                    return VisionAnalysisResponse(
+                        status="fallback",
+                        items=[],
+                        has_vision_api=False,
+                        provider_used="local",
+                        message="Local Ollama AI is disabled on this server.",
+                    )
                 safe_model = _validate_model_name(self._effective_ollama_model(model), "local")
                 ollama_url = self._effective_ollama_url()
                 payload = self._build_ollama_chat_payload(

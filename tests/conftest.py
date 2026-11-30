@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import shutil
 import tempfile
 from fastapi.testclient import TestClient
@@ -11,6 +12,7 @@ from app.core.config import settings
 from app.core.database import Base, get_db
 from app.core.rate_limit import rate_limiter
 from app.db.migrations import run_migrations
+from app.services.auth_session_service import reset_revocation_cache
 import app.main as main_module
 from app.main import app
 
@@ -36,6 +38,22 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_
 
 @pytest.fixture(scope="session", autouse=True)
 def setup_test_directories():
+    for env_key in (
+        "PUBLIC_BASE_URL",
+        "CORS_ALLOWED_ORIGINS",
+        "ALLOWED_HOSTS",
+        "WIMS_AUTH_MODE",
+        "ALLOW_SELF_REGISTRATION",
+        "WIMS_ACCESS_PIN",
+        "WIMS_AUTH_BYPASS_LOCALHOST",
+        "WIMS_SESSION_SECRET",
+        "TRUST_LOCAL_PROXY_HEADERS",
+        "SCANNER_ENABLED",
+        "ALLOW_LOCAL_OLLAMA",
+        "MAX_TOTAL_UPLOADS_MB",
+        "VISION_PROVIDER",
+    ):
+        os.environ.pop(env_key, None)
     temp_dir = tempfile.mkdtemp()
     root = Path(temp_dir)
     settings.DATA_DIR = root
@@ -45,6 +63,19 @@ def setup_test_directories():
     settings.ATTACHMENTS_DIR = settings.UPLOAD_DIR / "attachments"
     settings.BACKUP_DIR = root / "backups"
     settings.LOG_DIR = root / "logs"
+    settings.ALLOWED_HOSTS = ["testserver"]
+    settings.CORS_ALLOWED_ORIGINS = []
+    settings.PUBLIC_BASE_URL = None
+    settings.WIMS_AUTH_MODE = "pin"
+    settings.ALLOW_SELF_REGISTRATION = False
+    settings.WIMS_ACCESS_PIN = None
+    settings.WIMS_AUTH_BYPASS_LOCALHOST = False
+    settings.WIMS_SESSION_SECRET = None
+    settings.TRUST_LOCAL_PROXY_HEADERS = True
+    settings.SCANNER_ENABLED = True
+    settings.ALLOW_LOCAL_OLLAMA = True
+    settings.MAX_TOTAL_UPLOADS_MB = 0
+    settings.RATE_LIMIT_ENABLED = True
     settings.init_directories()
     from app.core.logging_config import configure_logging
     configure_logging()
@@ -62,12 +93,14 @@ def setup_test_directories():
 @pytest.fixture()
 def db_session():
     rate_limiter.reset()
+    reset_revocation_cache()
     run_migrations(test_engine)
     session = TestingSessionLocal()
     try:
         yield session
     finally:
         rate_limiter.reset()
+        reset_revocation_cache()
         session.close()
         with test_engine.begin() as conn:
             conn.execute(text("DROP TABLE IF EXISTS schema_migrations"))

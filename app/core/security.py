@@ -1,12 +1,16 @@
+from dataclasses import dataclass
 import hashlib
 import hmac
 import re
 import secrets
 import time
 from typing import Optional
+from urllib.parse import urlsplit
 from starlette.datastructures import Headers
 from starlette.responses import Response
 from app.core.config import settings
+from app.core.network import _parse_host_header, is_allowed_local_host
+from app.services.auth_session_service import is_token_revoked
 
 SESSION_COOKIE_NAME = "wims_session"
 SESSION_SCOPE_FULL = "full"
@@ -39,11 +43,23 @@ _PUBLIC_API_PATHS = {
     "/api/v1/auth/status",
     "/api/v1/auth/login",
     "/api/v1/auth/logout",
+    "/api/v1/auth/register",
 }
 
 
+@dataclass(frozen=True)
+class SessionIdentity:
+    scope: str
+    user_id: Optional[int]
+    role: str
+
+
+def is_accounts_mode() -> bool:
+    return (settings.WIMS_AUTH_MODE or "pin").strip().lower() == "accounts"
+
+
 def is_auth_enabled() -> bool:
-    return bool((settings.WIMS_ACCESS_PIN or "").strip())
+    return is_accounts_mode() or bool((settings.WIMS_ACCESS_PIN or "").strip())
 
 
 def verify_pin(candidate: Optional[str]) -> bool:
@@ -64,27 +80,48 @@ def create_session_token(
     ttl_seconds: Optional[int] = None,
     *,
     scope: str = SESSION_SCOPE_FULL,
+    user_id: Optional[int] = None,
+    role: str = "admin",
 ) -> str:
     ttl = max(60, int(ttl_seconds if ttl_seconds is not None else settings.WIMS_SESSION_TTL_SECONDS))
     exp = int(time.time()) + ttl
     nonce = secrets.token_hex(12)
-    payload = f"setup.{exp}.{nonce}" if scope == SESSION_SCOPE_UNIT_SETUP else f"{exp}.{nonce}"
+    if scope == SESSION_SCOPE_UNIT_SETUP:
+        payload = f"setup.{exp}.{nonce}"
+    elif user_id is not None:
+        clean_role = "admin" if role == "admin" else "member"
+        payload = f"u.{int(user_id)}.{clean_role}.{exp}.{nonce}"
+    else:
+        payload = f"{exp}.{nonce}"
     sig = hmac.new(_signing_key(), payload.encode("ascii"), hashlib.sha256).hexdigest()
     return f"{payload}.{sig}"
 
 
-def get_session_token_scope(token: Optional[str]) -> Optional[str]:
+def get_session_identity(token: Optional[str]) -> Optional[SessionIdentity]:
     if not token or not is_auth_enabled():
         return None
-    parts = token.strip().split(".")
+    clean = token.strip()
+    if is_token_revoked(clean):
+        return None
+    parts = clean.split(".")
     if len(parts) == 3:
         scope = SESSION_SCOPE_FULL
+        user_id: Optional[int] = None
+        role = "admin"
         exp_str, nonce, sig = parts
         signed_payload = f"{exp_str}.{nonce}"
     elif len(parts) == 4 and parts[0] == "setup":
         scope = SESSION_SCOPE_UNIT_SETUP
+        user_id = None
+        role = "unit_setup"
         exp_str, nonce, sig = parts[1], parts[2], parts[3]
         signed_payload = f"setup.{exp_str}.{nonce}"
+    elif len(parts) == 6 and parts[0] == "u" and parts[1].isdigit():
+        scope = SESSION_SCOPE_FULL
+        user_id = int(parts[1])
+        role = "admin" if parts[2] == "admin" else "member"
+        exp_str, nonce, sig = parts[3], parts[4], parts[5]
+        signed_payload = f"u.{user_id}.{parts[2]}.{exp_str}.{nonce}"
     else:
         return None
     if not exp_str.isdigit() or not nonce or not sig:
@@ -94,7 +131,12 @@ def get_session_token_scope(token: Optional[str]) -> Optional[str]:
     expected = hmac.new(_signing_key(), signed_payload.encode("ascii"), hashlib.sha256).hexdigest()
     if not secrets.compare_digest(sig, expected):
         return None
-    return scope
+    return SessionIdentity(scope=scope, user_id=user_id, role=role)
+
+
+def get_session_token_scope(token: Optional[str]) -> Optional[str]:
+    ident = get_session_identity(token)
+    return ident.scope if ident is not None else None
 
 
 def verify_session_token(token: Optional[str]) -> bool:
@@ -168,41 +210,105 @@ def is_allowed_for_unit_setup_scope(method: str, path: str) -> bool:
     return False
 
 
-def is_request_authenticated(headers: Headers, client_host: Optional[str]) -> bool:
+def get_request_identity(headers: Headers, client_host: Optional[str]) -> Optional[SessionIdentity]:
     if not is_auth_enabled():
-        return True
+        return SessionIdentity(scope=SESSION_SCOPE_FULL, user_id=None, role="admin")
     if (
         settings.WIMS_AUTH_BYPASS_LOCALHOST
         and is_localhost_client(client_host)
         and not has_proxy_forwarding_headers(headers)
     ):
-        return True
+        return SessionIdentity(scope=SESSION_SCOPE_FULL, user_id=None, role="admin")
 
-    auth_header = (headers.get("authorization") or "").strip()
-    if auth_header.lower().startswith("bearer "):
-        if verify_pin(auth_header[7:]):
-            return True
+    if not is_accounts_mode():
+        auth_header = (headers.get("authorization") or "").strip()
+        if auth_header.lower().startswith("bearer ") and verify_pin(auth_header[7:]):
+            return SessionIdentity(scope=SESSION_SCOPE_FULL, user_id=None, role="admin")
 
-    x_token = headers.get("x-wims-token")
-    if x_token and verify_pin(x_token):
-        return True
+        x_token = headers.get("x-wims-token")
+        if x_token and verify_pin(x_token):
+            return SessionIdentity(scope=SESSION_SCOPE_FULL, user_id=None, role="admin")
 
     cookie_val = extract_cookie(headers.get("cookie") or "", SESSION_COOKIE_NAME)
-    return verify_session_token(cookie_val)
+    return get_session_identity(cookie_val)
+
+
+def is_request_authenticated(headers: Headers, client_host: Optional[str]) -> bool:
+    ident = get_request_identity(headers, client_host)
+    return ident is not None and ident.scope == SESSION_SCOPE_FULL
 
 
 def is_request_authorized(headers: Headers, client_host: Optional[str], method: str, path: str) -> bool:
-    if is_request_authenticated(headers, client_host):
+    ident = get_request_identity(headers, client_host)
+    if ident is None:
+        return False
+    if ident.scope == SESSION_SCOPE_FULL:
         return True
-    cookie_val = extract_cookie(headers.get("cookie") or "", SESSION_COOKIE_NAME)
-    if get_session_token_scope(cookie_val) == SESSION_SCOPE_UNIT_SETUP:
+    if ident.scope == SESSION_SCOPE_UNIT_SETUP:
         return is_allowed_for_unit_setup_scope(method, path)
     return False
+
+
+def is_allowed_request_host(host_header: Optional[str], client_host: Optional[str]) -> bool:
+    parsed = _parse_host_header(host_header)
+    if parsed is None:
+        return False
+    hostname, _port = parsed
+    clean = hostname.strip().strip("[]").rstrip(".").lower()
+    if not clean:
+        return False
+    if client_host == "testclient" and clean == "testserver":
+        return True
+    allowed_extra = {h.strip().strip("[]").rstrip(".").lower() for h in settings.ALLOWED_HOSTS if h.strip()}
+    if clean in allowed_extra:
+        return True
+    return is_allowed_local_host(clean)
+
+
+def is_same_origin_mutation(headers: Headers, scheme: str, client_host: Optional[str]) -> bool:
+    sec_fetch_site = (headers.get("sec-fetch-site") or "").strip().lower()
+    origin = (headers.get("origin") or "").strip()
+    allowed_cors = {o.rstrip("/").lower() for o in settings.CORS_ALLOWED_ORIGINS if o.strip()}
+
+    if origin:
+        if origin.lower() == "null":
+            return False
+        if origin.rstrip("/").lower() in allowed_cors:
+            return True
+        try:
+            parsed_origin = urlsplit(origin)
+            origin_port = parsed_origin.port
+        except ValueError:
+            return False
+        if parsed_origin.scheme.lower() not in ("http", "https") or not parsed_origin.hostname:
+            return False
+        origin_host = parsed_origin.hostname.strip().strip("[]").rstrip(".").lower()
+
+        parsed_host = _parse_host_header(headers.get("host"))
+        if parsed_host is None:
+            return False
+        req_host_raw, req_port = parsed_host
+        req_host = req_host_raw.strip().strip("[]").rstrip(".").lower()
+        if origin_host != req_host:
+            return False
+        if req_port is not None:
+            eff_origin_port = origin_port if origin_port is not None else (443 if parsed_origin.scheme.lower() == "https" else 80)
+            if eff_origin_port != req_port:
+                return False
+
+    if sec_fetch_site == "cross-site":
+        if origin and origin.rstrip("/").lower() in allowed_cors:
+            return True
+        return False
+
+    return True
 
 
 def is_public_or_qr_scoped_path(method: str, path: str) -> bool:
     if method.upper() == "OPTIONS":
         return True
+    if path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+        return False
     if not path.startswith("/api/") and not path.startswith("/uploads/"):
         return True
     if path in _PUBLIC_API_PATHS:
@@ -222,9 +328,11 @@ def set_session_cookie(
     is_https: bool,
     ttl_seconds: Optional[int] = None,
     scope: str = SESSION_SCOPE_FULL,
-) -> None:
+    user_id: Optional[int] = None,
+    role: str = "admin",
+) -> str:
     ttl = max(60, int(ttl_seconds if ttl_seconds is not None else settings.WIMS_SESSION_TTL_SECONDS))
-    token = create_session_token(ttl_seconds=ttl, scope=scope)
+    token = create_session_token(ttl_seconds=ttl, scope=scope, user_id=user_id, role=role)
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
@@ -234,6 +342,7 @@ def set_session_cookie(
         secure=is_https,
         path="/",
     )
+    return token
 
 
 def clear_session_cookie(response: Response) -> None:

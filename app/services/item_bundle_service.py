@@ -25,7 +25,7 @@ from app.schemas.item import (
     ItemFromBundleCreate,
     ItemPhotoAttachmentCreate,
 )
-from app.services.image_lookup_service import _is_global_ip, verify_response_peer_is_public
+from app.services.image_lookup_service import _is_global_ip, new_public_http_transport, verify_response_peer_is_public
 from app.services.inventory_service import inventory_service
 from app.services.photo_service import ALLOWED_EXTENSIONS, photo_service
 from app.services.vision_service import _extract_json_object, _validate_model_name, vision_service
@@ -68,6 +68,8 @@ def _is_safe_public_url(raw_url: str) -> bool:
     except ValueError:
         return False
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return False
+    if parsed.port is not None and parsed.port not in (80, 443):
         return False
     if parsed.username is not None or parsed.password is not None:
         return False
@@ -162,6 +164,7 @@ class ItemBundleService:
             async with httpx.AsyncClient(
                 timeout=10.0,
                 follow_redirects=False,
+                transport=new_public_http_transport(),
                 headers={"User-Agent": _USER_AGENT, "Accept-Language": "en-US,en;q=0.9"},
             ) as client:
                 current = url
@@ -292,6 +295,8 @@ class ItemBundleService:
             raw_content = resp.json()["choices"][0]["message"]["content"]
             return _extract_json_object(raw_content), "openai", safe_model
 
+        if not settings.ALLOW_LOCAL_OLLAMA:
+            raise BadRequestError("Local Ollama AI is disabled on this server.")
         safe_model = _validate_model_name(vision_service._effective_ollama_model(model), "local")
         ollama_url = vision_service._effective_ollama_url()
         payload = vision_service._build_ollama_chat_payload(
@@ -490,7 +495,7 @@ class ItemBundleService:
                     provider=provider,
                     model=model,
                 )
-            except Exception as exc:
+            except (ValueError, RuntimeError) as exc:
                 logger.warning("Item bundle AI analysis failed: %s", exc)
                 fallback_desc = format_bundle_description(
                     specs=None,
@@ -506,6 +511,23 @@ class ItemBundleService:
                     saved_documents=saved_documents,
                     warnings=warnings,
                     message=f"Files and links staged, but AI scan failed ({exc}). You can review and fill fields manually.",
+                )
+            except Exception as exc:
+                logger.warning("Item bundle AI analysis failed: %s", exc)
+                fallback_desc = format_bundle_description(
+                    specs=None,
+                    use_case=None,
+                    setup_info=pasted_text.strip() if pasted_text and pasted_text.strip() else None,
+                    reference_links=reference_links,
+                )
+                return ItemBundleAnalysisResponse(
+                    status="fallback",
+                    reference_links=reference_links,
+                    description=fallback_desc,
+                    saved_images=saved_images,
+                    saved_documents=saved_documents,
+                    warnings=warnings,
+                    message="Files and links staged, but AI scan failed. Check server logs or fill fields manually.",
                 )
 
             qty_raw = parsed.get("quantity")

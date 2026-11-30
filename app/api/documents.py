@@ -1,8 +1,9 @@
 import anyio
 from fastapi import APIRouter, Body, Depends, Query, Response, status
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.core.database import get_db
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import AppError, NotFoundError
 from app.schemas.document import (
     AttachmentRotateRequest,
     AttachmentTypesetRequest,
@@ -32,6 +33,12 @@ router = APIRouter(tags=["Documents"])
 
 @router.get("/documents/scanners", response_model=ScannerListResponse)
 async def list_scanners() -> ScannerListResponse:
+    if not settings.SCANNER_ENABLED:
+        raise AppError(
+            "Hardware scanner access is disabled on this server.",
+            status_code=403,
+            error_code="scanner_disabled",
+        )
     data = await anyio.to_thread.run_sync(scanner_service.list_scanners)
     return ScannerListResponse(**data)
 
@@ -40,6 +47,12 @@ async def list_scanners() -> ScannerListResponse:
 async def scan_document_page(
     payload: ScannerScanRequest = Body(default_factory=ScannerScanRequest),
 ) -> ScannerScanResponse:
+    if not settings.SCANNER_ENABLED:
+        raise AppError(
+            "Hardware scanner access is disabled on this server.",
+            status_code=403,
+            error_code="scanner_disabled",
+        )
     data = await anyio.to_thread.run_sync(
         lambda: scanner_service.scan_page(
             device_id=payload.device_id,

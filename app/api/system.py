@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.logging_config import log_security_event
 from app.db.backup import backup_service
 from app.db.migrations import get_current_schema_version
 from app.schemas.system import (
@@ -87,6 +88,7 @@ def trigger_hot_backup(
         if include_uploads
         else backup_service.create_hot_backup()
     )
+    log_security_event("backup_created", filename=meta.get("filename"), include_uploads=include_uploads)
     return BackupResponse(**meta)
 
 
@@ -105,6 +107,7 @@ def list_system_backups() -> BackupStatusResponse:
 @router.get("/system/backups/{filename}")
 def download_system_backup(filename: str) -> FileResponse:
     file_path = backup_service.resolve_backup_file(filename)
+    log_security_event("backup_downloaded", filename=file_path.name)
     media_type = "application/zip" if file_path.suffix.lower() == ".zip" else "application/octet-stream"
     return FileResponse(
         path=file_path,

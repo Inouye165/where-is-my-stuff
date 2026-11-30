@@ -1,9 +1,11 @@
 from contextvars import ContextVar
+import json
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
 import threading
+from typing import Any
 from app.core.config import settings
 
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
@@ -67,10 +69,30 @@ def configure_logging() -> logging.Logger:
     logger.addHandler(console_handler)
     logger.addHandler(file_handler)
     logger._wims_configured = True  # type: ignore[attr-defined]
+
+    sec_logger = logging.getLogger("wims.security")
+    sec_logger.setLevel(level)
+    sec_logger.propagate = False
+    for h in (console_handler, file_handler):
+        if h not in sec_logger.handlers:
+            sec_logger.addHandler(h)
+
     return logger
 
 
 logger = configure_logging()
+security_logger = logging.getLogger("wims.security")
+
+
+def log_security_event(event: str, **fields: Any) -> None:
+    payload: dict[str, Any] = {
+        "event": event,
+        "request_id": request_id_ctx.get("-"),
+    }
+    for k, v in fields.items():
+        if v is not None:
+            payload[k] = v
+    security_logger.info(json.dumps(payload, separators=(",", ":"), default=str))
 
 
 def install_global_exception_logging() -> None:

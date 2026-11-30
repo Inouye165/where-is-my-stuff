@@ -7,20 +7,29 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.config import settings
 from app.core.exceptions import _error_payload
-from app.core.logging_config import logger, request_id_ctx
+from app.core.logging_config import log_security_event, logger, request_id_ctx
 from app.core.rate_limit import match_rate_limit_bucket, rate_limiter
 from app.core.security import (
+    SESSION_SCOPE_FULL,
+    get_request_identity,
     has_pin_header_credentials,
+    is_allowed_request_host,
     is_auth_enabled,
     is_public_or_qr_scoped_path,
     is_request_authenticated,
     is_request_authorized,
+    is_same_origin_mutation,
     resolve_client_ip,
 )
 
 SAFE_REQUEST_ID_RE = re.compile(r"^[a-zA-Z0-9._\-]{1,64}$")
-_DOWNLOAD_ONLY_ATTACHMENT_EXTS = (".zip", ".doc", ".docx", ".xls", ".xlsx")
+_SESSION_TOKEN_LOG_RE = re.compile(r"((?:/|-)sessions/)(?!active(?:/|$))[A-Za-z0-9_\-]+")
+_DOWNLOAD_ONLY_ATTACHMENT_EXTS = (".zip", ".doc", ".docx", ".xls", ".xlsx", ".svg")
 _EMBEDDABLE_DOC_EXTS = (".pdf", ".txt", ".md", ".csv", ".json")
+
+
+def redact_log_path(path: str) -> str:
+    return _SESSION_TOKEN_LOG_RE.sub(r"\1<redacted>", path)
 
 
 class SecurityAndRateLimitMiddleware:
@@ -40,6 +49,36 @@ class SecurityAndRateLimitMiddleware:
         client_ip = str(client_tuple[0]) if client_tuple and client_tuple[0] else "unknown"
         headers = Headers(scope=scope)
         effective_ip = resolve_client_ip(client_ip, headers)
+        upper_method = method.upper()
+
+        if (
+            (
+                path.startswith("/api/")
+                and not (upper_method == "GET" and path == "/api/v1/locations/network-info")
+            )
+            or path.startswith("/uploads/")
+            or upper_method in ("POST", "PUT", "PATCH", "DELETE")
+        ):
+            host_header = headers.get("host")
+            if host_header is not None and not is_allowed_request_host(host_header, client_ip):
+                log_security_event("invalid_host", client_ip=effective_ip, path=redact_log_path(path))
+                resp = JSONResponse(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    content=_error_payload("invalid_host", "Untrusted Host header."),
+                )
+                await resp(scope, receive, send)
+                return
+
+        if upper_method in ("POST", "PUT", "PATCH", "DELETE"):
+            scheme = str(scope.get("scheme", "http"))
+            if not is_same_origin_mutation(headers, scheme, client_ip):
+                log_security_event("csrf_rejected", client_ip=effective_ip, method=upper_method, path=redact_log_path(path))
+                resp = JSONResponse(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    content=_error_payload("csrf_rejected", "Cross-origin state-changing request rejected."),
+                )
+                await resp(scope, receive, send)
+                return
 
         if settings.RATE_LIMIT_ENABLED:
             bucket_info = match_rate_limit_bucket(method, path)
@@ -47,6 +86,7 @@ class SecurityAndRateLimitMiddleware:
                 bucket, limit = bucket_info
                 allowed, retry_after = rate_limiter.check(effective_ip, bucket, limit)
                 if not allowed:
+                    log_security_event("rate_limited", client_ip=effective_ip, bucket=bucket, path=redact_log_path(path))
                     resp = JSONResponse(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                         content=_error_payload(
@@ -64,6 +104,7 @@ class SecurityAndRateLimitMiddleware:
                     effective_ip, "auth_header", settings.RATE_LIMIT_AUTH_PER_MIN
                 )
                 if blocked:
+                    log_security_event("auth_header_rate_limited", client_ip=effective_ip, path=redact_log_path(path))
                     resp = JSONResponse(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                         content=_error_payload(
@@ -79,6 +120,7 @@ class SecurityAndRateLimitMiddleware:
                         effective_ip, "auth_header", settings.RATE_LIMIT_AUTH_PER_MIN
                     )
                     if not allowed:
+                        log_security_event("auth_header_rate_limited", client_ip=effective_ip, path=redact_log_path(path))
                         resp = JSONResponse(
                             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                             content=_error_payload(
@@ -90,6 +132,7 @@ class SecurityAndRateLimitMiddleware:
                         await resp(scope, receive, send)
                         return
                     if not is_public_or_qr_scoped_path(method, path):
+                        log_security_event("auth_unauthorized", client_ip=effective_ip, path=redact_log_path(path))
                         resp = JSONResponse(
                             status_code=status.HTTP_401_UNAUTHORIZED,
                             content=_error_payload("unauthorized", "Authentication required."),
@@ -100,12 +143,30 @@ class SecurityAndRateLimitMiddleware:
             if not is_public_or_qr_scoped_path(method, path) and not is_request_authorized(
                 headers, client_ip, method, path
             ):
+                log_security_event("auth_unauthorized", client_ip=effective_ip, path=redact_log_path(path))
                 resp = JSONResponse(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     content=_error_payload("unauthorized", "Authentication required."),
                 )
                 await resp(scope, receive, send)
                 return
+
+            if path.startswith("/api/v1/system/"):
+                ident = get_request_identity(headers, client_ip)
+                if ident is None or ident.scope != SESSION_SCOPE_FULL or ident.role != "admin":
+                    log_security_event(
+                        "rbac_forbidden",
+                        client_ip=effective_ip,
+                        user_id=ident.user_id if ident else None,
+                        role=ident.role if ident else None,
+                        path=redact_log_path(path),
+                    )
+                    resp = JSONResponse(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        content=_error_payload("forbidden", "Administrator privileges required."),
+                    )
+                    await resp(scope, receive, send)
+                    return
 
         await self.app(scope, receive, send)
 
@@ -180,6 +241,6 @@ class RequestContextMiddleware:
         finally:
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             if raw_path.startswith("/api/"):
-                logger.info("%s %s -> %d (%.2fms)", method, raw_path, status_code, elapsed_ms)
+                logger.info("%s %s -> %d (%.2fms)", method, redact_log_path(raw_path), status_code, elapsed_ms)
             request_id_ctx.reset(token)
 

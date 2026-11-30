@@ -130,8 +130,9 @@ class ScannerService:
         )
         if proc.returncode != 0:
             err_detail = (proc.stderr or proc.stdout or "Unknown scanner error").strip()
+            logger.warning("PowerShell WIA scanner error (rc=%s): %s", proc.returncode, err_detail[:500])
             raise AppError(
-                f"Scanner operation failed: {err_detail[:280]}",
+                "Scanner operation failed. Check server logs for details.",
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 error_code="scanner_error",
             )
@@ -141,8 +142,9 @@ class ScannerService:
         try:
             return json.loads(raw_out)
         except json.JSONDecodeError as exc:
+            logger.warning("Unexpected scanner JSON output: %s", exc)
             raise AppError(
-                f"Unexpected scanner response format: {exc}",
+                "Unexpected scanner response format.",
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 error_code="scanner_error",
             ) from exc

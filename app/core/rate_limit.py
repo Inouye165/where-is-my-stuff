@@ -103,7 +103,10 @@ class SlidingWindowRateLimiter:
 
 
 def match_rate_limit_bucket(method: str, path: str) -> Optional[Tuple[str, int]]:
-    if method.upper() != "POST":
+    upper = method.upper()
+    if upper == "GET" and path == "/api/v1/documents/scanners":
+        return ("system", settings.RATE_LIMIT_SYSTEM_PER_MIN)
+    if upper != "POST":
         return None
     if path == "/api/v1/auth/login":
         return ("auth", settings.RATE_LIMIT_AUTH_PER_MIN)

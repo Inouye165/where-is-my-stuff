@@ -62,6 +62,26 @@ class PhotoService:
                 else:
                     self._inflight_refs.pop(url, None)
 
+    @staticmethod
+    def _current_uploads_bytes() -> int:
+        upload_root = settings.UPLOAD_DIR
+        if not upload_root.exists():
+            return 0
+        total = 0
+        for p in upload_root.rglob("*"):
+            if p.is_file():
+                with suppress(OSError):
+                    total += p.stat().st_size
+        return total
+
+    def _enforce_upload_quota(self, incoming_bytes: int) -> None:
+        cap_mb = int(getattr(settings, "MAX_TOTAL_UPLOADS_MB", 0) or 0)
+        if cap_mb <= 0:
+            return
+        max_total = cap_mb * 1024 * 1024
+        if self._current_uploads_bytes() + max(0, int(incoming_bytes)) > max_total:
+            raise PayloadTooLargeError("Storage upload quota exceeded.")
+
     def _read_upload_bounded(self, file: UploadFile) -> bytes:
         max_bytes = int(settings.MAX_IMAGE_UPLOAD_SIZE_MB) * 1024 * 1024
         chunks: list[bytes] = []
@@ -110,6 +130,7 @@ class PhotoService:
             )
 
         raw_bytes = self._read_upload_bounded(file)
+        self._enforce_upload_quota(len(raw_bytes))
 
         try:
             with Image.open(io.BytesIO(raw_bytes)) as verify_img:
@@ -122,7 +143,8 @@ class PhotoService:
         except BadRequestError:
             raise
         except Exception as exc:
-            raise BadRequestError(f"Failed to validate image content: {exc}") from exc
+            logger.warning("Failed to validate uploaded image content: %s", exc)
+            raise BadRequestError("Uploaded file is not a valid or readable image.") from exc
 
         unique_id = uuid.uuid4().hex
         save_ext = ".png" if ext in (".tif", ".tiff") else ext
@@ -182,7 +204,8 @@ class PhotoService:
             tmp_thumb.unlink(missing_ok=True)
             orig_path.unlink(missing_ok=True)
             thumb_path.unlink(missing_ok=True)
-            raise BadRequestError(f"Failed to process image: {exc}") from exc
+            logger.warning("Failed to process uploaded image: %s", exc)
+            raise BadRequestError("Failed to process image file.") from exc
 
         return {
             "original_path": f"/uploads/originals/{orig_filename}",
@@ -550,6 +573,7 @@ class PhotoService:
         raw = self._read_upload_bounded(file)
         if not raw:
             raise BadRequestError("Uploaded file is empty.")
+        self._enforce_upload_quota(len(raw))
         self._validate_document_bytes(ext, raw)
 
         settings.ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -566,7 +590,8 @@ class PhotoService:
         except Exception as exc:
             tmp_path.unlink(missing_ok=True)
             target_path.unlink(missing_ok=True)
-            raise BadRequestError(f"Failed to save attachment: {exc}") from exc
+            logger.warning("Failed to save uploaded attachment: %s", exc)
+            raise BadRequestError("Failed to save uploaded attachment.") from exc
         attachment_type = "pdf" if ext == ".pdf" else ("chart" if ext in {".svg", ".csv"} else "document")
         return {
             "file_path": f"/uploads/attachments/{stored_name}",
@@ -624,7 +649,8 @@ class PhotoService:
             except Exception as exc:
                 tmp_path.unlink(missing_ok=True)
                 target_path.unlink(missing_ok=True)
-                raise BadRequestError(f"Failed to generate PDF: {exc}") from exc
+                logger.warning("Failed to generate PDF from photos: %s", exc)
+                raise BadRequestError("Failed to generate PDF.") from exc
         finally:
             for im in pages:
                 with suppress(Exception):

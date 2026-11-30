@@ -82,7 +82,16 @@ class Settings(BaseModel):
     CORS_ALLOWED_ORIGINS: List[str] = Field(
         default_factory=lambda: _parse_origins(os.getenv("CORS_ALLOWED_ORIGINS", ""))
     )
+    ALLOWED_HOSTS: List[str] = Field(
+        default_factory=lambda: _parse_origins(os.getenv("ALLOWED_HOSTS", ""))
+    )
     PUBLIC_BASE_URL: Optional[str] = Field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL") or None)
+    WIMS_AUTH_MODE: str = Field(
+        default_factory=lambda: (os.getenv("WIMS_AUTH_MODE", "pin") or "pin").strip().lower()
+    )
+    ALLOW_SELF_REGISTRATION: bool = Field(
+        default_factory=lambda: _env_bool("ALLOW_SELF_REGISTRATION", False)
+    )
     WIMS_ACCESS_PIN: Optional[str] = Field(
         default_factory=lambda: (os.getenv("WIMS_ACCESS_PIN") or "").strip() or None
     )
@@ -97,6 +106,15 @@ class Settings(BaseModel):
     )
     TRUST_LOCAL_PROXY_HEADERS: bool = Field(
         default_factory=lambda: _env_bool("TRUST_LOCAL_PROXY_HEADERS", True)
+    )
+    SCANNER_ENABLED: bool = Field(
+        default_factory=lambda: _env_bool("SCANNER_ENABLED", True)
+    )
+    ALLOW_LOCAL_OLLAMA: bool = Field(
+        default_factory=lambda: _env_bool("ALLOW_LOCAL_OLLAMA", True)
+    )
+    MAX_TOTAL_UPLOADS_MB: int = Field(
+        default_factory=lambda: _env_int("MAX_TOTAL_UPLOADS_MB", 0)
     )
     RATE_LIMIT_ENABLED: bool = Field(
         default_factory=lambda: _env_bool("RATE_LIMIT_ENABLED", True)

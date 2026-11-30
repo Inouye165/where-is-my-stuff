@@ -9,6 +9,8 @@ from urllib.parse import urljoin, urlparse
 
 from fastapi import UploadFile
 import anyio
+from anyio.abc import SocketAttribute
+import httpcore
 import httpx
 
 from app.core.database import session_scope
@@ -79,10 +81,73 @@ async def _reject_oversized_response(response: httpx.Response) -> None:
         raise httpx.TransportError(f"Declared image size {declared} exceeds {_MAX_IMAGE_BYTES} bytes.")
 
 
+def _resolve_public_ip_for_host(host: str, port: int) -> str:
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError, OSError) as exc:
+        raise httpcore.ConnectError(f"Could not resolve host securely: {host}") from exc
+    if not infos:
+        raise httpcore.ConnectError(f"Host resolved to no addresses: {host}")
+    chosen_ip: Optional[str] = None
+    for info in infos:
+        raw_ip = str(info[4][0]).split("%", 1)[0]
+        try:
+            ip = ipaddress.ip_address(raw_ip)
+        except ValueError as exc:
+            raise httpcore.ConnectError(f"Invalid resolved address for {host}") from exc
+        if not _is_global_ip(ip):
+            raise httpcore.ConnectError(f"Refusing connection to non-public address for {host}")
+        if chosen_ip is None:
+            chosen_ip = str(ip)
+    if not chosen_ip:
+        raise httpcore.ConnectError(f"No valid public IP resolved for {host}")
+    return chosen_ip
+
+
+class PinnedPublicNetworkBackend(httpcore.AsyncNetworkBackend):
+    """Resolves DNS once, enforces public-IP-only checks on all results, and pins the TCP target IP."""
+
+    def __init__(self, inner: Optional[httpcore.AsyncNetworkBackend] = None) -> None:
+        self._inner = inner or httpcore.AnyIOBackend()
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: Optional[float] = None,
+        local_address: Optional[str] = None,
+        socket_options: Any = None,
+    ) -> httpcore.AsyncNetworkStream:
+        pinned_ip = await anyio.to_thread.run_sync(_resolve_public_ip_for_host, host, port)
+        return await self._inner.connect_tcp(
+            pinned_ip,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+    async def connect_unix_socket(
+        self, path: str, timeout: Optional[float] = None, socket_options: Any = None
+    ) -> httpcore.AsyncNetworkStream:
+        raise httpcore.ConnectError("Unix socket connections are not allowed.")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def new_public_http_transport() -> httpx.AsyncHTTPTransport:
+    transport = httpx.AsyncHTTPTransport()
+    if hasattr(transport, "_pool") and hasattr(transport._pool, "_network_backend"):
+        transport._pool._network_backend = PinnedPublicNetworkBackend(transport._pool._network_backend)
+    return transport
+
+
 def _new_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
         timeout=10.0,
         headers={"User-Agent": _USER_AGENT},
+        transport=new_public_http_transport(),
         event_hooks={"response": [_reject_oversized_response]},
     )
 
@@ -117,17 +182,22 @@ async def _is_fetchable_url(url: str) -> bool:
 def verify_response_peer_is_public(resp: httpx.Response) -> bool:
     """Verify the actual connected socket peer IP (when exposed by httpx) is globally routable."""
     extensions = getattr(resp, "extensions", None)
-    if not isinstance(extensions, Mapping):
+    if not isinstance(extensions, Mapping) or "network_stream" not in extensions:
         return True
     stream = extensions.get("network_stream")
     if stream is None:
-        return True
+        return False
     get_extra = getattr(stream, "get_extra_info", None)
-    if not callable(get_extra):
-        return True
-    peer = get_extra("peername")
+    peer = None
+    if callable(get_extra):
+        peer = get_extra("server_addr") or get_extra("peername")
+    if peer is None:
+        inner = getattr(stream, "_stream", None)
+        extra_fn = getattr(inner, "extra", None)
+        if callable(extra_fn):
+            peer = extra_fn(SocketAttribute.remote_address, None)
     if not isinstance(peer, tuple) or not peer:
-        return True
+        return False
     raw_ip = str(peer[0]).split("%", 1)[0]
     try:
         ip = ipaddress.ip_address(raw_ip)

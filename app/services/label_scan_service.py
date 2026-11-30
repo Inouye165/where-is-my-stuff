@@ -481,6 +481,8 @@ async def _call_vision_label_batch(
             parsed = _extract_json_object(raw_text)
             engine_label = f"openai:{safe_model}"
         else:
+            if not settings.ALLOW_LOCAL_OLLAMA:
+                return {}, "unavailable"
             safe_model = _validate_model_name(vision_service._effective_ollama_model(model), "local")
             ollama_url = vision_service._effective_ollama_url()
             payload = vision_service._build_ollama_chat_payload(

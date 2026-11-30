@@ -18,6 +18,7 @@ from app.core.network import get_lan_ip, validate_http_url
 from app.core.security import is_auth_enabled
 from app.db.backup import backup_service
 from app.db.migrations import run_migrations
+from app.services.auth_session_service import load_revocations_from_engine
 from app.services.unit_setup_service import unit_setup_service
 
 
@@ -66,6 +67,7 @@ def create_app() -> FastAPI:
         uploads_mount.directory = str(settings.UPLOAD_DIR)
         uploads_mount.all_directories = [str(settings.UPLOAD_DIR)]
         version = run_migrations(engine)
+        load_revocations_from_engine(engine)
         logger.info(
             "WIMS startup complete (schema_version=%d, host=%s, port=%d)",
             version,
