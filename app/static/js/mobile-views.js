@@ -562,6 +562,7 @@ function renderMobileSearchResultCard(item) {
   const roomDisplay = hier.room ? toSentenceCase(hier.room.name) : UNASSIGNED_ROOM_LABEL;
   const hasUnit = Boolean(hier.unit);
   const targetDrawerId = Number(hier.drawer?.id || item.location_id || 0);
+  const effectivePlacement = (item.placement || hier.placement || '').trim();
 
   return `
     <article class="m-search-card">
@@ -585,12 +586,25 @@ function renderMobileSearchResultCard(item) {
             <span>${escapeHtml(toSentenceCase(hier.unit.name))}</span>
             ${lucideIcon('crosshair', 'm-search-locate-icon', 14)}
           </button>
+        ` : (hier.drawer ? `
+          <button
+            type="button"
+            class="m-search-container-btn"
+            data-action="navToDrawer"
+            ${dataArgsAttr([Number(hier.drawer.id), true])}
+          >
+            ${lucideIcon('package', '', 14)}
+            <span>${escapeHtml(hier.drawer.name)}</span>
+          </button>
         ` : `
           <span class="m-search-container-muted">
             ${lucideIcon('package', '', 14)}
             <span>No container</span>
           </span>
-        `}
+        `)}
+        ${effectivePlacement ? `
+          <span class="placement-pill">📍 ${escapeHtml(effectivePlacement)}</span>
+        ` : ''}
       </div>
     </article>
   `;
@@ -997,6 +1011,7 @@ export function renderMobileDrawerView(drawerId) {
     ? formatSlotCoord(drawer.grid_row, drawer.grid_col, drawer.grid_row_span, drawer.grid_col_span)
     : '';
   const photos = getDrawerPhotosList(drawer);
+  const spotPhoto = sanitizePhotoUrl(drawer.context_photo || '');
   const childBoxes = (drawer.children || []).filter(c => !isUnknownPlaceholder(c));
   const items = state.items.filter(i => Number(i.location_id) === safeDrawerId);
 
@@ -1018,6 +1033,7 @@ export function renderMobileDrawerView(drawerId) {
           ${drawer.label ? `<span class="box-label-badge">${escapeHtml(drawer.label)}</span>` : ''}
         </div>
         <p class="m-page-sub">${escapeHtml(countParts.join(' · '))}</p>
+        ${drawer.placement ? `<div style="margin-top: 0.35rem;"><span class="placement-pill">📍 ${escapeHtml(drawer.placement)}</span></div>` : ''}
         ${hasUnitPill ? `
           <div>
             <button
@@ -1047,6 +1063,20 @@ export function renderMobileDrawerView(drawerId) {
               </div>
             `).join('')}
           </div>
+        </section>
+      ` : ''}
+
+      ${spotPhoto ? `
+        <section class="m-card">
+          <div class="m-section-eyebrow">Where It Sits</div>
+          <button
+            type="button"
+            class="m-unit-photo-btn"
+            data-action="openLightbox"
+            ${dataArgsAttr([spotPhoto, `${drawer.name} — Where it sits`])}
+          >
+            <img src="${escapeHtml(spotPhoto)}" alt="Where ${escapeHtml(drawer.name)} sits">
+          </button>
         </section>
       ` : ''}
 
@@ -1344,6 +1374,14 @@ export function renderLimitedItemView(itemId) {
       value: sub.name,
       action: 'navToDrawer',
       args: [Number(sub.id), true]
+    });
+  }
+  const effectivePlacement = (item.placement || hier.placement || '').trim();
+  if (effectivePlacement) {
+    locationRows.push({
+      label: 'Spot',
+      value: effectivePlacement,
+      action: ''
     });
   }
 

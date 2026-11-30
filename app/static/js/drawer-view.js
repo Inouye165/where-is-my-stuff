@@ -76,6 +76,9 @@ export function renderDrawerCard(drawer) {
   const isSpotlight = drawer.id === state.spotlightDrawerId;
   const isBoxType = ['box', 'kit'].includes(getLocType(drawer));
   const photos = isBoxType ? getDrawerPhotosList(drawer) : getSlotPhotos(drawer);
+  const spotPhoto = sanitizePhotoUrl(drawer.context_photo || '');
+  const containerPhoto = sanitizePhotoUrl(drawer.container_photo || '');
+  const showDistinctSpotThumb = Boolean(spotPhoto && spotPhoto !== containerPhoto);
 
   let badgeLabel = '';
   if (childBoxes.length > 0 && count > 0) {
@@ -95,12 +98,20 @@ export function renderDrawerCard(drawer) {
       <div class="drawer-card-top">
         <div style="display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; flex: 1;">
           <h4 class="drawer-card-title">${isBoxType ? '📦 ' : ''}${escapeHtml(toSentenceCase(drawer.name))}</h4>
+          ${drawer.placement ? `<span class="placement-pill">📍 ${escapeHtml(drawer.placement)}</span>` : ''}
           ${isSpotlight ? `<span class="spotlight-badge">Inside here</span>` : ''}
         </div>
         ${badgeLabel ? `<span class="drawer-badge-count">${escapeHtml(badgeLabel)}</span>` : ''}
       </div>
 
       ${renderSlotCarouselHtml(photos)}
+
+      ${showDistinctSpotThumb ? `
+        <div class="drawer-card-spot-row">
+          <img class="drawer-card-spot-thumb" src="${escapeHtml(spotPhoto)}" alt="Where ${escapeHtml(drawer.name)} sits" loading="lazy">
+          <span class="drawer-card-spot-label">Where it sits</span>
+        </div>
+      ` : ''}
 
       ${previews.length > 0 ? `
         <ul class="drawer-item-snippets">
@@ -134,16 +145,18 @@ export async function saveDrawerLabel(drawerId) {
   const safeId = Number(drawerId);
   const nameEl = document.getElementById(`drawer-label-input-${safeId}`);
   const labelCodeEl = document.getElementById(`drawer-label-code-input-${safeId}`);
+  const placementEl = document.getElementById(`drawer-placement-input-${safeId}`);
   const descEl = document.getElementById(`drawer-desc-input-${safeId}`);
   const name = (nameEl?.value || '').trim();
   const label = labelCodeEl ? ((labelCodeEl.value || '').trim() || null) : undefined;
+  const placement = placementEl ? ((placementEl.value || '').trim().slice(0, 200) || null) : undefined;
   const description = (descEl?.value || '').trim() || null;
   if (!name) {
     showToast('Label cannot be empty.', 'error');
     nameEl?.focus();
     return;
   }
-  const ok = await updateCompartmentLabel(safeId, { name, label, description });
+  const ok = await updateCompartmentLabel(safeId, { name, label, description, placement });
   if (ok) {
     drawerLabelEditId = null;
     if (state.currentView === 'drawer' && Number(state.currentLocationId) === safeId) {
@@ -158,7 +171,7 @@ export function scanPhoneForLocation(locationId) {
   openLocationPhoneCaptureModal({
     locationId,
     locationName: loc ? loc.name : 'Drawer',
-    defaultMode: isBoxAlready ? 'separate' : 'box',
+    defaultMode: 'separate',
     onDone: async ({ photos, shouldScan, saveMode, userPickedMode }) => {
       await loadAllData();
       if (shouldScan && photos && photos.length > 0) {
@@ -178,7 +191,7 @@ export function scanPhoneForLocation(locationId) {
           photoIds: finalPhotoIds,
           sessionPhotoIds: finalPhotoIds,
           photoUrl: coverPath,
-          saveMode: isBoxAlready ? 'separate' : (saveMode || 'box'),
+          saveMode: isBoxAlready ? 'separate' : (saveMode || 'separate'),
           userPickedMode: Boolean(userPickedMode),
           autoScan: true,
         });
@@ -1364,6 +1377,7 @@ export function renderExpandableSubBoxCard(box) {
           <div class="subbox-expand-title-row">
             ${box.label ? `<span class="box-label-badge">${escapeHtml(box.label)}</span>` : ''}
             <h4 class="subbox-expand-title">${escapeHtml(box.name)}</h4>
+            ${box.placement ? `<span class="placement-pill">📍 ${escapeHtml(box.placement)}</span>` : ''}
             <span class="drawer-badge-count">${escapeHtml(pluralize(partCount, 'item'))}</span>
           </div>
         </div>
@@ -1566,6 +1580,13 @@ export function renderDrawerView(drawerId, options = {}) {
                 class="unit-more-item"
                 role="menuitem"
                 data-action="runDrawerMoreAction"
+                ${dataArgsAttr(['openQuickPhotoModal', [{ kind: 'spot', id: safeDrawerId, title: 'Photo of where it sits' }]])}
+              >${lucideIcon('camera', '', 14)} ${spotPhoto ? 'Change photo of where it sits' : 'Add photo of where it sits'}</button>
+              <button
+                type="button"
+                class="unit-more-item"
+                role="menuitem"
+                data-action="runDrawerMoreAction"
                 ${dataArgsAttr(['scanCompartmentPhotosWithAi', [safeDrawerId]])}
               >${lucideIcon('camera', '', 14)} AI scan ${escapeHtml(compNoun)} photos</button>
               <button
@@ -1654,6 +1675,15 @@ export function renderDrawerView(drawerId, options = {}) {
               >
               <input
                 type="text"
+                id="drawer-placement-input-${safeDrawerId}"
+                value="${escapeHtml(drawer.placement || '')}"
+                placeholder="Spot / placement (e.g. On the desk, Under the desk)"
+                maxlength="200"
+                data-keydown-action="handleDrawerLabelKeydown"
+                ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-keydown-args')}
+              >
+              <input
+                type="text"
                 id="drawer-desc-input-${safeDrawerId}"
                 value="${escapeHtml(drawer.description || '')}"
                 placeholder="Optional notes"
@@ -1681,10 +1711,41 @@ export function renderDrawerView(drawerId, options = {}) {
             </div>
             <p class="drawer-title-subtitle">
               ${parentContainerName ? escapeHtml(parentContainerName) : escapeHtml(compNounCap)}
+              ${drawer.placement ? ` · <span class="placement-pill">📍 ${escapeHtml(drawer.placement)}</span>` : ''}
               · ${escapeHtml(pluralize(totalSubtreeCount, 'item'))}${drawer.description ? ` · ${escapeHtml(drawer.description)}` : ''}
             </p>
           `}
         </div>
+        ${isBoxLoc ? `
+          <div class="drawer-spot-photo-card">
+            ${spotPhoto ? `
+              <button
+                type="button"
+                class="drawer-spot-photo-thumb-btn"
+                aria-label="View photo of where ${escapeHtml(drawer.name)} sits"
+                data-action="openLightbox"
+                ${dataArgsAttr([spotPhoto, `${drawer.name} — Where it sits`])}
+              >
+                <img src="${escapeHtml(spotPhoto)}" alt="Where ${escapeHtml(drawer.name)} sits">
+                <span class="drawer-spot-photo-caption">Where it sits</span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-xs"
+                data-action="openQuickPhotoModal"
+                ${dataArgsAttr([{ kind: 'spot', id: safeDrawerId, title: 'Change photo of where it sits' }])}
+              >Change</button>
+            ` : `
+              <button
+                type="button"
+                class="btn btn-secondary btn-xs"
+                data-action="openQuickPhotoModal"
+                ${dataArgsAttr([{ kind: 'spot', id: safeDrawerId, title: 'Photo of where it sits' }])}
+                title="Add an optional photo showing where this box sits in the room"
+              >${lucideIcon('camera', '', 13)} + Spot photo</button>
+            `}
+          </div>
+        ` : ''}
         <input type="file" id="drawer-direct-upload-${safeDrawerId}" accept="image/*" multiple style="display: none;" data-change-action="handleDrawerDirectPhotoUpload" ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-change-args')}>
         <input type="file" id="compartment-upload-scan-${safeDrawerId}" accept="image/*,application/pdf,.pdf" multiple style="display: none;" data-change-action="handleCompartmentUploadAndScan" ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-change-args')}>
         <input type="file" id="compartment-upload-pdf-${safeDrawerId}" accept="application/pdf,.pdf" style="display: none;" data-change-action="handleCompartmentUploadPdf" ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-change-args')}>
@@ -1915,7 +1976,7 @@ export function renderDrawerView(drawerId, options = {}) {
               <button type="button" class="btn btn-secondary btn-xs" data-action="triggerCompartmentUploadPdf" ${dataArgsAttr([safeDrawerId])}>
                 ${lucideIcon('fileText', '', 13)} Import PDF
               </button>
-              <button type="button" class="btn btn-secondary btn-xs" data-action="openItemBundleModal" ${dataArgsAttr([safeDrawerId])} title="Add PDF, images, links &amp; text and let AI autofill">
+              <button type="button" class="btn btn-secondary btn-xs" data-action="openItemBundleModal" ${dataArgsAttr([safeDrawerId])} title="Add multiple items (1 photo each) or 1 detailed item with PDFs, links &amp; AI">
                 ${lucideIcon('plus', '', 13)} Smart Import
               </button>
               <button type="button" class="btn btn-primary btn-xs" data-action="triggerCompartmentUploadAndScan" ${dataArgsAttr([safeDrawerId])}>

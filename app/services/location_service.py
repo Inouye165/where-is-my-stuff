@@ -61,7 +61,16 @@ class LocationHierarchySnapshot:
         visited: Set[int] = set()
         while curr and curr.id not in visited:
             visited.add(curr.id)
-            crumbs.insert(0, Breadcrumb(id=curr.id, name=curr.name, label=curr.label, location_type=curr.location_type))
+            crumbs.insert(
+                0,
+                Breadcrumb(
+                    id=curr.id,
+                    name=curr.name,
+                    label=curr.label,
+                    placement=curr.placement,
+                    location_type=curr.location_type,
+                ),
+            )
             curr = self.loc_by_id.get(curr.parent_id) if curr.parent_id else None
 
         self._crumbs_cache[loc_id] = crumbs
@@ -113,6 +122,7 @@ class LocationHierarchySnapshot:
             id=loc.id,
             name=loc.name,
             label=loc.label,
+            placement=loc.placement,
             description=loc.description,
             location_type=loc.location_type,
             parent_id=loc.parent_id,
@@ -289,9 +299,11 @@ class LocationService:
         photo_service.register_pending_reference(db, data.container_photo)
         photo_service.register_pending_reference(db, data.context_photo)
         clean_label = (data.label or "").strip()[:40] or None
+        clean_placement = (data.placement or "").strip()[:200] or None
         loc = Location(
             name=data.name.strip(),
             label=clean_label,
+            placement=clean_placement,
             description=data.description,
             location_type=loc_type_val,
             parent_id=data.parent_id,
@@ -409,6 +421,8 @@ class LocationService:
                 setattr(loc, key, value.strip())
             elif key == "label":
                 setattr(loc, key, (value or "").strip()[:40] or None)
+            elif key == "placement":
+                setattr(loc, key, (value or "").strip()[:200] or None)
             elif key == "location_type" and value is not None:
                 setattr(loc, key, value.value if hasattr(value, "value") else str(value))
             else:

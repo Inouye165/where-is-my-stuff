@@ -26,6 +26,7 @@ class Item(Base):
     location_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("locations.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    placement: Mapped[Optional[str]] = mapped_column(String(200), nullable=True, index=True)
 
     status: Mapped[str] = mapped_column(String(32), default="stored", nullable=False, index=True)
     status_note: Mapped[Optional[str]] = mapped_column(String(250), nullable=True)

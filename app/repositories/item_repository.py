@@ -183,6 +183,7 @@ class ItemRepository:
                     Item.category.ilike(pat, escape="\\"),
                     Item.tags.ilike(pat, escape="\\"),
                     Item.serial_or_part_number.ilike(pat, escape="\\"),
+                    Item.placement.ilike(pat, escape="\\"),
                 )
             )
 

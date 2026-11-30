@@ -113,4 +113,34 @@
 - [x] Migrate remaining inline `onclick=` / `onchange=` attributes in `index.html`, `views.js`, and `modals.js` to delegated `data-action` handlers via `events.js` so the main SPA can drop `'unsafe-inline'` from `script-src` CSP completely.
 - [x] Split large frontend feature renderers (`app/static/js/views.js` and `app/static/js/modals.js`) into focused per-view modules (`home-view.js`, `unit-view.js`, `drawer-view.js`, `item-detail-view.js`) once the inline event migration completes.
 
+## Phase 9: Security Audit & Hardening (Tailscale + Public Foundation)
+
+### Tier 1 — Remote Tailscale Hardening (Completed)
+- [x] **F-02 — Fix Unit-Setup Auth Bypass:** Require auth on `GET /api/v1/unit-setup/sessions/active` and scope `POST /api/v1/unit-setup/sessions/{token}/connect` cookies strictly to unit-setup photo/rename endpoints.
+- [x] **F-03 — Close PIN Header Brute-Force Bypass:** Enforce `RATE_LIMIT_AUTH_PER_MIN` on failed `Authorization: Bearer` and `X-WIMS-Token` attempts across all endpoints.
+- [x] **F-05 — Safe Local Proxy / Tailscale Serve Handling:** Ignore `WIMS_AUTH_BYPASS_LOCALHOST` when proxy headers are present, preserve `Secure` session cookies behind loopback TLS termination (`TRUST_LOCAL_PROXY_HEADERS`), and resolve forwarded client IPs for rate limiting.
+- [x] **F-01 / F-08 — Localhost Bind, NTFS ACLs & Tailscale Serve:** Configure `.env` with `HOST="127.0.0.1"`, `HTTPS_ENABLED="false"`, `PUBLIC_BASE_URL`, `WIMS_ACCESS_PIN`, and `WIMS_SESSION_SECRET`; restrict NTFS permissions on `.env` and `data/`; enable `tailscale serve --bg --https=443 http://127.0.0.1:8000` (tailnet-only HTTPS, Funnel off).
+
+### Manual & Optional Host / Tailscale Tasks (User Action Required)
+- [ ] **Windows Firewall Cleanup (Elevated PowerShell):** Disable broad `Allow 8000` and `python.exe` inbound firewall rules (`Disable-NetFirewallRule -DisplayName "Allow 8000"`; `Get-NetFirewallRule -DisplayName "python.exe" | Disable-NetFirewallRule`) and optionally scope `Tailscale-In`.
+- [ ] **Tailscale Admin Console Least-Privilege `grants`:** Replace the default `* -> *:*` policy with `grants` permitting only authorized devices (`iphone-15-pro-max`, `rons-computer`) to reach `desktop-0un2h9u` on `tcp:443`, and remove unused offline Linux nodes (`raspberrypi`, `rover-2`, `rpi5-nas`) if no longer needed.
+- [ ] **Verify Remote Cellular Workflow:** Test `https://desktop-0un2h9u.tail721af9.ts.net` from iPhone over cellular (Wi-Fi off) to confirm trusted TLS, PIN unlock, and camera upload.
+- [ ] **Verify Home Router WAN Exposure:** Confirm router Port Forwarding, DMZ, and UPnP do not expose host ports to the public internet.
+- [ ] **Optional — Strong Passphrase for `WIMS_ACCESS_PIN`:** Replace the 4-digit PIN (`6611`) with a 16+ character random passphrase stored in a password manager before sharing or wider exposure.
+- [ ] **Optional — Upgrade Host Python Runtime:** Upgrade Python `3.11.5` on the host machine to the latest `3.11.x` / `3.12.x` / `3.13.x` security patch release.
+
+### Tier 2 — Foundation Hardening
+- [ ] **F-04 — CSRF / Origin & Host DNS-Rebinding Protection:** Enforce `Host` validation (`is_allowed_request_host` / `ALLOWED_HOSTS`) and `Origin` / `Sec-Fetch-Site` same-origin checks on state-changing mutations.
+- [ ] **F-06 — Fix SSRF Peer-IP Check & Pre-Connect IP Pinning:** Fix `verify_response_peer_is_public` (`server_addr` + fail-closed), add `PinnedPublicNetworkBackend` pre-connect DNS pinning, and restrict bundle URL fetching to ports `80`/`443`.
+- [ ] **F-07 — Hardware Scanner Hardening:** Add `SCANNER_ENABLED` opt-in gate, rate-limit `GET /api/v1/documents/scanners`, and sanitize PowerShell error output.
+- [ ] **F-09 — Docs Auth Gate, Log Redaction & Storage Hygiene:** Gate `/docs`, `/redoc`, `/openapi.json` when auth is enabled, redact `/sessions/<token>` in request logs, force `Content-Disposition: attachment` on `.svg` uploads, sanitize client error details, and enforce `MAX_TOTAL_UPLOADS_MB` quota.
+- [ ] **F-10 — Toolchain, Lockfile & CI:** Upgrade `pip` and `setuptools`, generate `requirements.lock`, and add `.github/workflows/ci.yml` (`pytest`, `ruff`, `pip-audit`).
+
+### Tier 3 — Public Internet Release Foundation & Cloud Readiness
+- [ ] **Server-Side Revocable Sessions:** Persist `auth_sessions` (`v12` migration) with immediate server-side revocation on logout, `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{id}`, and `POST /api/v1/auth/sessions/revoke-all`.
+- [ ] **Opt-In Multi-User Accounts & Admin RBAC:** Add `users` table (`v12`), salted `scrypt` password hashing, `WIMS_AUTH_MODE="accounts"`, registration controls (`ALLOW_SELF_REGISTRATION`), `GET /api/v1/auth/me`, and `admin` role enforcement on `/api/v1/system/*`.
+- [ ] **Host-Local AI Guard & Security Audit Logging:** Add `ALLOW_LOCAL_OLLAMA` toggle, structured JSON security audit logging (`wims.security`), and `SECURITY_PUBLIC_LAUNCH.md` runbook.
+- [ ] **Future External Cloud Infrastructure (Deferred Until Public SaaS Launch):** Full per-tenant `owner_id` isolation across locations/items/uploads with signed object-storage URLs, managed PostgreSQL + Redis rate limiting/sessions, external OIDC/passkey IdP + WAF, and scheduled offsite encrypted backup restore drills.
+
+
 

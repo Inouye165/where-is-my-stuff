@@ -178,3 +178,130 @@ def test_per_ip_sliding_window_rate_limits(client, monkeypatch):
             headers=headers,
         )
         assert blocked_vis.status_code == 429
+
+
+def test_unit_setup_active_requires_auth_and_setup_cookie_is_narrowly_scoped(client, monkeypatch):
+    from app.core.config import settings
+
+    room = client.post("/api/v1/locations", json={"name": "Test Garage", "location_type": "room"})
+    assert room.status_code == 201
+    room_id = room.json()["id"]
+
+    monkeypatch.setattr(settings, "WIMS_ACCESS_PIN", "test-strong-pin-12345")
+    monkeypatch.setattr(settings, "WIMS_AUTH_BYPASS_LOCALHOST", False)
+
+    auth_headers = {"Authorization": "Bearer test-strong-pin-12345"}
+    sess = client.post("/api/v1/unit-setup/sessions", json={"room_id": room_id}, headers=auth_headers)
+    assert sess.status_code == 201
+    token = sess.json()["token"]
+
+    # Unauthenticated client must NOT see /sessions/active or /active
+    client.cookies.clear()
+    assert client.get("/api/v1/unit-setup/sessions/active").status_code == 401
+    assert client.get("/api/v1/unit-setup/active").status_code == 401
+
+    # Connecting with the valid QR token grants a narrowly scoped setup cookie
+    conn = client.post(f"/api/v1/unit-setup/sessions/{token}/connect")
+    assert conn.status_code == 200
+    assert "wims_session=setup." in conn.headers.get("set-cookie", "").lower()
+
+    # Allowed unit-setup operations succeed with the setup-scoped cookie
+    created_unit = client.post(
+        f"/api/v1/unit-setup/sessions/{token}/unit",
+        json={"name": "Rack A", "compartment_count": 2, "grid_cols": 1},
+    )
+    assert created_unit.status_code == 201
+    drawer_id = created_unit.json()["drawers"][0]["id"]
+
+    photo_res = client.post(
+        f"/api/v1/locations/{drawer_id}/photos",
+        files={"file": ("drawer.jpg", _make_jpeg_bytes(), "image/jpeg")},
+    )
+    assert photo_res.status_code == 201
+    photo_id = photo_res.json()["id"]
+    photo_url = photo_res.json()["photo_path"]
+
+    assert client.get(photo_url).status_code == 200
+    assert client.patch(f"/api/v1/locations/{drawer_id}", json={"name": "Drawer A1"}).status_code == 200
+    assert client.delete(f"/api/v1/locations/{drawer_id}/photos/{photo_id}").status_code == 204
+
+    # Restricted endpoints must remain DENIED (401) with a setup-scoped cookie
+    assert client.get("/api/v1/items").status_code == 401
+    assert client.post("/api/v1/items", json={"name": "Bolt", "location_id": drawer_id}).status_code == 401
+    assert client.get("/api/v1/system/backups").status_code == 401
+    assert client.post("/api/v1/system/backup").status_code == 401
+    assert client.delete(f"/api/v1/locations/{drawer_id}").status_code == 401
+    assert client.get("/api/v1/locations/tree").status_code == 401
+    assert client.get("/api/v1/unit-setup/sessions/active").status_code == 401
+    assert client.post("/api/v1/unit-setup/sessions", json={}).status_code == 401
+
+    auth_status = client.get("/api/v1/auth/status")
+    assert auth_status.status_code == 200
+    assert auth_status.json()["authenticated"] is False
+
+
+def test_bearer_and_x_wims_token_brute_force_is_rate_limited(client, monkeypatch):
+    from app.core.config import settings
+    from app.core.rate_limit import rate_limiter
+
+    monkeypatch.setattr(settings, "WIMS_ACCESS_PIN", "secret-pin-9999")
+    monkeypatch.setattr(settings, "WIMS_AUTH_BYPASS_LOCALHOST", False)
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "RATE_LIMIT_AUTH_PER_MIN", 2)
+
+    rate_limiter.reset()
+    assert client.get("/api/v1/items", headers={"Authorization": "Bearer wrong1"}).status_code == 401
+    assert client.get("/api/v1/items", headers={"Authorization": "Bearer wrong2"}).status_code == 401
+    blocked_bearer = client.get("/api/v1/items", headers={"Authorization": "Bearer wrong3"})
+    assert blocked_bearer.status_code == 429
+    assert blocked_bearer.headers.get("Retry-After") is not None
+    assert blocked_bearer.json()["error"]["code"] == "rate_limited"
+
+    rate_limiter.reset()
+    assert client.get("/api/v1/items", headers={"X-WIMS-Token": "wrong1"}).status_code == 401
+    assert client.get("/api/v1/items", headers={"X-WIMS-Token": "wrong2"}).status_code == 401
+    blocked_xtoken = client.get("/api/v1/items", headers={"X-WIMS-Token": "wrong3"})
+    assert blocked_xtoken.status_code == 429
+    assert blocked_xtoken.headers.get("Retry-After") is not None
+
+    rate_limiter.reset()
+    assert client.get("/api/v1/auth/status", headers={"Authorization": "Bearer wrong1"}).status_code == 200
+    assert client.get("/api/v1/auth/status", headers={"Authorization": "Bearer wrong2"}).status_code == 200
+    assert client.get("/api/v1/auth/status", headers={"Authorization": "Bearer wrong3"}).status_code == 429
+
+    rate_limiter.reset()
+    for _ in range(5):
+        ok = client.get("/api/v1/items", headers={"Authorization": "Bearer secret-pin-9999"})
+        assert ok.status_code == 200
+
+
+def test_proxy_headers_prevent_localhost_bypass_enable_secure_cookie_and_split_rate_limit_ip(client, monkeypatch):
+    from fastapi.testclient import TestClient
+    from starlette.datastructures import Headers
+    from app.core.config import settings
+    from app.core.security import is_effective_https, is_request_authenticated, resolve_client_ip
+    from app.main import app
+
+    monkeypatch.setattr(settings, "WIMS_ACCESS_PIN", "secret-pin-9999")
+    monkeypatch.setattr(settings, "WIMS_AUTH_BYPASS_LOCALHOST", True)
+
+    assert is_request_authenticated(Headers({}), "127.0.0.1") is True
+    assert is_request_authenticated(Headers({"x-forwarded-for": "100.87.1.74"}), "127.0.0.1") is False
+    assert is_request_authenticated(Headers({"tailscale-user-login": "user@example.com"}), "127.0.0.1") is False
+
+    monkeypatch.setattr(settings, "WIMS_AUTH_BYPASS_LOCALHOST", False)
+    monkeypatch.setattr(settings, "TRUST_LOCAL_PROXY_HEADERS", True)
+
+    with TestClient(app, client=("127.0.0.1", 50000)) as loopback_client:
+        login_proxied = loopback_client.post(
+            "/api/v1/auth/login",
+            json={"pin": "secret-pin-9999"},
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "100.87.1.74"},
+        )
+        assert login_proxied.status_code == 200
+        assert "secure" in login_proxied.headers.get("set-cookie", "").lower()
+
+    assert is_effective_https("http", Headers({"x-forwarded-proto": "https"}), "127.0.0.1") is True
+    assert is_effective_https("http", Headers({"x-forwarded-proto": "https"}), "10.0.0.50") is False
+    assert resolve_client_ip("127.0.0.1", Headers({"x-forwarded-for": "100.87.1.74"})) == "100.87.1.74"
+    assert resolve_client_ip("10.0.0.50", Headers({"x-forwarded-for": "1.2.3.4"})) == "10.0.0.50"

@@ -636,11 +636,15 @@ export function renderHomeSearchPanel() {
         if (isUnknownPlaceholder(loc)) return null;
         const nameLow = (loc.name || '').toLowerCase();
         const labelLow = (loc.label || '').toLowerCase();
+        const placementLow = (loc.placement || '').toLowerCase();
         const coord = (Number(loc.grid_row) >= 1 && Number(loc.grid_col) >= 1)
           ? formatSlotCoord(loc.grid_row, loc.grid_col, loc.grid_row_span || 1, loc.grid_col_span || 1).toLowerCase()
           : '';
         const matched = locWords.every(tok =>
-          nameLow.includes(tok) || (labelLow && labelLow.includes(tok)) || (coord && coord.includes(tok))
+          nameLow.includes(tok)
+          || (labelLow && labelLow.includes(tok))
+          || (placementLow && placementLow.includes(tok))
+          || (coord && coord.includes(tok))
         );
         if (!matched) return null;
         let score = 0;
@@ -701,7 +705,7 @@ export function renderHomeSearchPanel() {
             </span>
             <span class="search-result-info">
               <span class="search-result-name">${escapeHtml(item.name)}</span>
-              <span class="search-result-place">${escapeHtml(hier.searchPath)}</span>
+              <span class="search-result-place">${escapeHtml(hier.searchPath)}${(item.placement || hier.placement) ? ` · 📍 ${escapeHtml(item.placement || hier.placement)}` : ''}</span>
             </span>
           </button>
         `;
@@ -724,7 +728,7 @@ export function renderHomeSearchPanel() {
               <span class="search-result-thumb">${lucideIcon(getRoomIconName(loc), '', 20)}</span>
               <span class="search-result-info">
                 <span class="search-result-name">${loc.label ? `<span class="box-label-badge">${escapeHtml(loc.label)}</span> ` : ''}${escapeHtml(loc.name)}</span>
-                <span class="search-result-place">${escapeHtml(placeStr)}</span>
+                <span class="search-result-place">${escapeHtml(placeStr)}${loc.placement ? ` · 📍 ${escapeHtml(loc.placement)}` : ''}</span>
               </span>
               <span class="drawer-badge-count">${pluralize(loc.total_item_count || 0, 'item')}</span>
             </button>

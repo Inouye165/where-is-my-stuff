@@ -1052,7 +1052,7 @@ export function renderItemView(itemId) {
                 <span class="empty-photo-muted">No location</span>
               </div>
             `}
-            <span class="detail-photo-caption">Where in ${escapeHtml(hier.unit ? hier.unit.name : 'container')}</span>
+            <span class="detail-photo-caption">${escapeHtml(hier.unit ? `Where in ${hier.unit.name}` : (spotPhoto ? 'Where it sits' : 'Where in container'))}</span>
           </div>
         </div>
 
@@ -1256,6 +1256,16 @@ export function renderItemView(itemId) {
               <span class="step-arrow" aria-hidden="true">→</span>
             </button>
           `).join('')}
+
+          ${(item.placement || hier.placement) ? `
+            <div class="location-step-item">
+              <span class="step-emoji" aria-hidden="true">📍</span>
+              <div class="step-content">
+                <span class="step-level-tag">Spot in space</span>
+                <span class="step-level-val" style="color: var(--accent-text);">${escapeHtml(item.placement || hier.placement)}</span>
+              </div>
+            </div>
+          ` : ''}
         </div>
       </section>
 

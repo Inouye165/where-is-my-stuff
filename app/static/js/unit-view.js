@@ -20,7 +20,7 @@ import { renderMobileFindView, renderMobileStorageUnitView, shouldUseMobileCompa
 import { openEditStorageModal } from './item-storage-modals.js';
 import { openQuickPhotoModal } from './utility-modals.js';
 import { requestPhotoForInput } from './phone-capture.js';
-import { locateDrawerInUnit, navToHome, navToRoom } from './router.js';
+import { locateDrawerInUnit, navToDrawer, navToHome, navToRoom } from './router.js';
 import {
   getLocType,
   getQuickMoveRoomChoices,
@@ -67,8 +67,9 @@ export function renderRoomView(roomId) {
   const safeRoomId = Number(room.id);
   const children = room.children || [];
   const subRooms = children.filter(c => getLocType(c) === 'room' || getLocType(c) === 'site');
+  const isLooseBoxType = (c) => ['box', 'kit', 'bin', 'drawer', 'compartment', 'cubby'].includes(getLocType(c));
   const containers = children.filter(
-    c => !subRooms.includes(c) && (getLocType(c) === 'container' || (c.children && c.children.length > 0))
+    c => !subRooms.includes(c) && (getLocType(c) === 'container' || (!isLooseBoxType(c) && c.children && c.children.length > 0))
   );
   const looseBins = children.filter(c => !subRooms.includes(c) && !containers.includes(c));
   const directItems = state.items.filter(i => i.location_id === room.id);
@@ -91,6 +92,9 @@ export function renderRoomView(roomId) {
           <button type="button" class="btn btn-secondary btn-sm" data-action="openAddItemModal" ${dataArgsAttr([safeRoomId])}>${lucideIcon('package', '', 15)} Add item</button>
           <button type="button" class="btn btn-primary btn-sm" data-action="openUnitSetupWizard" ${dataArgsAttr([safeRoomId])}>+ Add container</button>
           ${renderHeaderMoreMenu('More space actions', [
+      menuItem('package', '+ Add box', 'openAddStorageModal', [safeRoomId, 'box', { lockType: true }]),
+      menuItem('camera', 'Scan box', 'openRapidEntryModal', [safeRoomId, { saveMode: 'box' }]),
+      MENU_DIVIDER,
       menuItem('smartphone', 'Add photos via Phone (QR)', 'scanPhoneForLocation', [safeRoomId]),
       menuItem('camera', roomPhoto ? 'Change space photo' : 'Add space photo', 'openQuickPhotoModal', [{ kind: 'spot', id: safeRoomId, title: 'Add space photo' }]),
       roomPhoto ? menuItem('scissors', 'Crop photo', 'editExistingPhoto', [{ kind: 'spot', id: safeRoomId, photoUrl: roomPhoto, title: 'Edit space photo' }]) : '',
@@ -165,16 +169,26 @@ export function renderRoomView(roomId) {
         </div>
       ` : ''}
 
-      ${looseBins.length > 0 ? `
+      ${(subRooms.length > 0 || containers.length > 0 || looseBins.length > 0 || directItems.length > 0) ? `
         <div class="home-section-hdr">
           <div class="home-section-title-wrap">
-            <h2 class="home-section-title">Bins &amp; shelves</h2>
-            <span class="home-section-sub">${escapeHtml(pluralize(looseBins.length, 'spot'))}</span>
+            <h2 class="home-section-title">Loose boxes</h2>
+            <span class="home-section-sub">${looseBins.length > 0 ? escapeHtml(`${pluralize(looseBins.length, 'box', 'boxes')} sitting out in ${room.name}`) : 'Boxes & bins not inside a dresser or cabinet'}</span>
+          </div>
+          <div class="home-section-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-action="openAddStorageModal" ${dataArgsAttr([safeRoomId, 'box', { lockType: true }])}>+ Add box</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="openRapidEntryModal" ${dataArgsAttr([safeRoomId, { saveMode: 'box' }])}>${lucideIcon('camera', '', 15)} Scan box</button>
           </div>
         </div>
-        <div class="drawers-grid">
-          ${looseBins.map(b => renderDrawerCard(b)).join('')}
-        </div>
+        ${looseBins.length > 0 ? `
+          <div class="drawers-grid">
+            ${looseBins.map(b => renderDrawerCard(b)).join('')}
+          </div>
+        ` : `
+          <div class="loose-boxes-empty-bar">
+            <span>No loose boxes in ${escapeHtml(room.name)} yet — add or scan a box sitting on a desk, floor, or beside furniture.</span>
+          </div>
+        `}
       ` : ''}
 
       ${directItems.length > 0 ? `
@@ -192,9 +206,11 @@ export function renderRoomView(roomId) {
       ${subRooms.length === 0 && containers.length === 0 && looseBins.length === 0 && directItems.length === 0 ? `
         <div class="empty-state">
           <h3 class="empty-state-title">${escapeHtml(room.name)} is empty</h3>
-          <p class="empty-state-desc">Add a container (like a shelf, bin, or drawer unit) or move an existing container into this space.</p>
+          <p class="empty-state-desc">Add a container (like a shelf, dresser, or cabinet), drop a loose box in the room, or log an item.</p>
           <div style="display: flex; gap: 0.6rem; flex-wrap: wrap; justify-content: center;">
             <button type="button" class="btn btn-primary btn-sm" data-action="openUnitSetupWizard" ${dataArgsAttr([safeRoomId])}>+ Add container</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="openAddStorageModal" ${dataArgsAttr([safeRoomId, 'box', { lockType: true }])}>+ Add box</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="openRapidEntryModal" ${dataArgsAttr([safeRoomId, { saveMode: 'box' }])}>${lucideIcon('camera', '', 15)} Scan box</button>
             ${unassignedCount > 0 ? `
               <button type="button" class="btn btn-secondary btn-sm" data-action="navToNeedsHome" ${dataArgsAttr([true])}>
                 Place from Needs a home (${unassignedCount})
@@ -241,8 +257,10 @@ function renderContainerCard(container) {
         </div>
 
         <div class="container-card-counts">
-          <span><strong>${drawerCount}</strong> ${drawerCount === 1 ? 'drawer' : 'drawers'}</span>
-          <span>·</span>
+          ${drawerCount > 0 ? `
+            <span><strong>${drawerCount}</strong> ${drawerCount === 1 ? 'drawer' : 'drawers'}</span>
+            <span>·</span>
+          ` : ''}
           <span><strong>${itemCount}</strong> ${itemCount === 1 ? 'item' : 'items'}</span>
         </div>
 
@@ -262,7 +280,20 @@ function renderContainerCard(container) {
             `).join('')}
             ${drawerCount > 3 ? `<span class="room-container-more">+${drawerCount - 3}</span>` : ''}
           </div>
-        ` : ''}
+        ` : (drawerCount === 0 ? `
+          <div class="room-tile-chips">
+            <button
+              type="button"
+              class="room-container-chip"
+              data-action="convertContainerToLooseBox"
+              ${dataArgsAttr([safeId])}
+              data-stop-propagation
+              title="Move this container to Loose boxes"
+            >
+              Move to Loose boxes
+            </button>
+          </div>
+        ` : '')}
       </div>
     </div>
   `;
@@ -444,6 +475,26 @@ export async function detachLocationFromSpace(locationId) {
   }
 }
 
+export async function convertContainerToLooseBox(unitId) {
+  closeUnitMoreMenu(false);
+  const safeId = Number(unitId);
+  if (!safeId) return;
+  const unit = state.locationMap.get(safeId);
+  if (!unit) return;
+  try {
+    await apiPatch(`/api/v1/locations/${safeId}`, { location_type: 'box' }, 'Could not move to Loose boxes.');
+    showToast(`Moved "${unit.name}" to Loose boxes.`);
+    await loadAllData();
+    if (unit.parent_id && state.locationMap.get(Number(unit.parent_id))) {
+      navToRoom(Number(unit.parent_id), true);
+    } else {
+      navToDrawer(safeId, true);
+    }
+  } catch (err) {
+    showToast(err.message || 'Could not move to Loose boxes.', 'error');
+  }
+}
+
 export async function deleteContainerFromMenu(unitId) {
   closeUnitMoreMenu(false);
   const unit = state.locationMap.get(unitId);
@@ -559,6 +610,7 @@ export function renderStorageUnitView(unitId) {
       menuItem('pencil', 'Rename or edit', 'openEditStorageModal', [safeUnitId]),
       menuItem('printer', 'Print QR label', 'openPrintQrModal', [safeUnitId]),
       menuItem('arrowRight', isUnassigned ? 'Attach to a space' : 'Move to another space', 'openMoveContainerModal', [safeUnitId]),
+      (drawers.length === 0 && !hasGrid) ? menuItem('package', 'Move to Loose boxes', 'convertContainerToLooseBox', [safeUnitId]) : '',
       !isUnassigned ? menuItem('inbox', 'Detach from space (Loose boxes)', 'detachLocationFromSpace', [safeUnitId]) : '',
       MENU_DIVIDER,
       menuItem('x', 'Delete container', 'deleteContainerFromMenu', [safeUnitId], true),

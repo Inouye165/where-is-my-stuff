@@ -18,9 +18,9 @@ This codebase is maintained with direct, pragmatic human engineering standards.
 - **Framework**: FastAPI (async REST API + static UI mounting)
 - **Validation & Serialization**: Pydantic v2
 - **ORM / Persistence**: SQLAlchemy 2.0 (Declarative Dataclass / modern mapped columns)
-- **Database Engine**: SQLite with `PRAGMA foreign_keys = ON;` and `PRAGMA journal_mode = WAL;`. Must remain fully compatible with PostgreSQL.
+- **Database Engine**: SQLite with `PRAGMA foreign_keys = ON;`, `PRAGMA journal_mode = WAL;`, `PRAGMA synchronous = NORMAL;`, and `PRAGMA busy_timeout = 5000;`. Must remain fully compatible with PostgreSQL.
 - **Testing**: `pytest`, `httpx` (async test client), `pytest-asyncio`
-- **Image Processing**: `Pillow` (for resizing, orientation correction via EXIF, and WebP thumbnail generation)
+- **Image, Document & Media Processing**: `Pillow` (resizing, EXIF orientation, WebP thumbnails), `opencv-python-headless`, `rapidocr-onnxruntime`, `reportlab`, `pypdf`, `qrcode[pil]`, `cryptography` (local LAN TLS)
 
 ---
 
@@ -28,49 +28,75 @@ This codebase is maintained with direct, pragmatic human engineering standards.
 ```
 d:\inventory\
 ├── app\
-│   ├── api\               # REST API routers (v1 endpoints)
+│   ├── api\               # 9 versioned FastAPI routers (/api/v1/...)
+│   │   ├── auth.py
+│   │   ├── documents.py
 │   │   ├── items.py
+│   │   ├── label_scan.py
 │   │   ├── locations.py
 │   │   ├── photos.py
-│   │   └── search.py
-│   ├── core\              # App configuration, database connection, lifecycle
+│   │   ├── search.py
+│   │   ├── system.py
+│   │   └── unit_setup.py
+│   ├── core\              # App config, DB, middleware, auth, rate limits, TLS (9 modules)
 │   │   ├── config.py
-│   │   └── database.py
-│   ├── models\            # SQLAlchemy database models
+│   │   ├── database.py
+│   │   ├── exceptions.py
+│   │   ├── logging_config.py
+│   │   ├── middleware.py
+│   │   ├── network.py
+│   │   ├── rate_limit.py
+│   │   ├── security.py
+│   │   └── tls.py
+│   ├── db\                # Schema migrations & online SQLite backups
+│   │   ├── backup.py
+│   │   └── migrations.py
+│   ├── models\            # SQLAlchemy 2.0 ORM models (4 files)
+│   │   ├── audit.py
 │   │   ├── item.py
 │   │   ├── location.py
-│   │   └── audit.py
-│   ├── schemas\           # Pydantic request/response models
-│   │   ├── item.py
-│   │   ├── location.py
-│   │   └── search.py
-│   ├── services\          # Business logic (search, storage, audit logging)
-│   │   ├── inventory_service.py
-│   │   ├── location_service.py
-│   │   └── photo_service.py
-│   ├── static\            # Mobile-friendly web frontend assets
-│   │   ├── css\
-│   │   ├── js\
-│   │   └── index.html
+│   │   └── session.py
+│   ├── repositories\      # Parameterized SQLAlchemy data access
+│   │   ├── item_repository.py
+│   │   └── location_repository.py
+│   ├── schemas\           # Pydantic v2 request/response models (10 files)
+│   ├── services\          # Business logic, vision, OCR, PDF & storage (17 modules)
+│   ├── static\            # Zero-build ES module SPA & mobile handoff pages
+│   │   ├── css\           # app.css, unit-setup.css
+│   │   ├── icons\
+│   │   ├── js\            # 37 ES modules
+│   │   ├── index.html
+│   │   ├── capture.html
+│   │   ├── setup.html
+│   │   ├── label-capture.html
+│   │   ├── manifest.webmanifest
+│   │   └── sw.js
 │   └── main.py            # App factory & ASGI entry point
 ├── data\                  # Local data storage (ignored by git except .gitkeep)
 │   ├── inventory.db
+│   ├── backups\
+│   ├── certs\
 │   └── uploads\
 │       ├── originals\
-│       └── thumbnails\
-├── tests\                 # Test suite (TDD + Regression)
+│       ├── thumbnails\
+│       └── attachments\
+├── logs\                  # Rotating server logs
+├── tests\                 # Isolated pytest + Node ESM test suite (39 test_*.py files)
 │   ├── conftest.py        # Fixtures, test DB session, test client
-│   ├── test_models.py
-│   ├── test_locations_api.py
-│   ├── test_items_api.py
-│   ├── test_photos_api.py
-│   ├── test_search_api.py
-│   └── test_regression.py # Regression checks for fixed bugs and edge cases
+│   ├── http_mocks.py
+│   └── test_*.py
+├── .env.example
 ├── AGENTS.md
+├── ARCHITECTURE.md
+├── CODE_AUDIT.md
+├── README.md
 ├── TODO.md
 ├── VISION.md
+├── inventory.ps1          # Windows PowerShell foreground launcher
+├── pyproject.toml
+├── pytest.ini
 ├── requirements.txt
-└── run.py                 # Runner script for network binding (0.0.0.0)
+└── run.py                 # Dual HTTP/HTTPS network runner (0.0.0.0)
 ```
 
 ---
@@ -98,10 +124,13 @@ All tests must execute against an isolated in-memory or temporary test SQLite da
   ```python
   @event.listens_for(Engine, "connect")
   def set_sqlite_pragma(dbapi_connection, connection_record):
-      cursor = dbapi_connection.cursor()
-      cursor.execute("PRAGMA foreign_keys=ON")
-      cursor.execute("PRAGMA journal_mode=WAL")
-      cursor.close()
+      if isinstance(dbapi_connection, sqlite3.Connection):
+          cursor = dbapi_connection.cursor()
+          cursor.execute("PRAGMA foreign_keys=ON")
+          cursor.execute("PRAGMA journal_mode=WAL")
+          cursor.execute("PRAGMA synchronous=NORMAL")
+          cursor.execute("PRAGMA busy_timeout=5000")
+          cursor.close()
   ```
 - Use async sessions or clean dependency-injected session management (`get_db`).
 - Every mutation must commit or rollback cleanly.
@@ -124,7 +153,7 @@ All tests must execute against an isolated in-memory or temporary test SQLite da
 
 ### 5. Network & Binding Invariants
 - The development and production runners must bind to `0.0.0.0` so any device on the local LAN (e.g. phone scanning or inspecting storage) can connect without proxy reconfiguration.
-- Port default: `8000`.
+- Port defaults: `8000` (HTTP) and `8443` (optional companion HTTPS when `HTTPS_ENABLED=true`).
 
 ---
 

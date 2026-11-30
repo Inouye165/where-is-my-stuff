@@ -171,7 +171,7 @@ export async function openOrCreateGridCompartment(unitId, row, col) {
   }
 }
 
-export async function updateCompartmentLabel(locationId, { name, label, description } = {}) {
+export async function updateCompartmentLabel(locationId, { name, label, description, placement } = {}) {
   const safeId = Number(locationId);
   const trimmedName = String(name || '').trim();
   if (!safeId || !trimmedName) {
@@ -181,6 +181,9 @@ export async function updateCompartmentLabel(locationId, { name, label, descript
   const payload = { name: trimmedName };
   if (label !== undefined) {
     payload.label = String(label || '').trim().slice(0, 40) || null;
+  }
+  if (placement !== undefined) {
+    payload.placement = String(placement || '').trim().slice(0, 200) || null;
   }
   if (description !== undefined) {
     payload.description = String(description || '').trim() || null;

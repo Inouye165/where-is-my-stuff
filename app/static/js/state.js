@@ -286,6 +286,7 @@ export function getLocationHierarchy(locationId) {
       unitName: 'No container',
       drawerName: 'Unassigned',
       boxName: null,
+      placement: null,
       humanPath: UNASSIGNED_ROOM_LABEL,
       searchPath: UNASSIGNED_ROOM_LABEL,
       isNeedsHome: true
@@ -331,6 +332,7 @@ export function getLocationHierarchy(locationId) {
   const segments = isNeedsHome
     ? [UNASSIGNED_ROOM_LABEL, ...trail.map(n => n.name)]
     : trail.map(n => n.name);
+  const placement = trail.slice().reverse().find(n => n.placement && String(n.placement).trim())?.placement || null;
 
   return {
     room,
@@ -343,6 +345,7 @@ export function getLocationHierarchy(locationId) {
     unitName,
     drawerName,
     boxName,
+    placement,
     humanPath: segments.length > 0 ? segments.join(' › ') : UNASSIGNED_ROOM_LABEL,
     searchPath: segments.length > 0 ? segments.join(' > ') : UNASSIGNED_ROOM_LABEL,
     isNeedsHome
@@ -496,7 +499,7 @@ export function populateStorageParentDropdown(kind, selectedParentId = null, exc
       opt.textContent = formatHumanPath(room.full_path);
       parentSelect.appendChild(opt);
     }
-  } else if (kind === 'unit') {
+  } else if (kind === 'unit' || kind === 'box') {
     const noneOpt = document.createElement('option');
     noneOpt.value = '';
     noneOpt.textContent = 'Decide later (Needs a home)';

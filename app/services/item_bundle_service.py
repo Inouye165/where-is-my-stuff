@@ -303,9 +303,24 @@ class ItemBundleService:
         )
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(f"{ollama_url}/api/chat", json=payload)
-            if resp.status_code == 400 and encoded_imgs:
-                # Some Ollama builds/models reject multi-image or large multimodal payloads; retry text-only
-                logger.warning("Local model (%s) returned HTTP 400 with %d image(s); retrying text-only.", safe_model, len(encoded_imgs))
+            if resp.status_code == 400 and len(encoded_imgs) > 1:
+                # Some Ollama builds/models reject multi-image payloads; retry with the primary image first
+                logger.warning(
+                    "Local model (%s) returned HTTP 400 with %d image(s); retrying with primary image only.",
+                    safe_model,
+                    len(encoded_imgs),
+                )
+                single_img_payload = vision_service._build_ollama_chat_payload(
+                    model=safe_model,
+                    prompt=prompt,
+                    images=[encoded_imgs[0][0]],
+                    num_predict=4096,
+                    temperature=0.1,
+                )
+                resp = await client.post(f"{ollama_url}/api/chat", json=single_img_payload)
+            if resp.status_code == 400 and encoded_imgs and ("SOURCES:\n\n" in prompt):
+                # Only fall back to text-only when there is actual text/PDF/URL context to analyze
+                logger.warning("Local model (%s) returned HTTP 400 with image(s); retrying text-only.", safe_model)
                 retry_payload = vision_service._build_ollama_chat_payload(
                     model=safe_model,
                     prompt=prompt,
@@ -578,6 +593,7 @@ class ItemBundleService:
                 serial_or_part_number=data.serial_or_part_number,
                 item_photo=main_photo,
                 location_id=data.location_id,
+                placement=data.placement,
             ),
         )
 

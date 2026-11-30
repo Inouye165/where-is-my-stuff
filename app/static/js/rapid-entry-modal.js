@@ -14,7 +14,7 @@ import {
   withSubmitLock
 } from './dom.js';
 import { openDesktopFilePickerDirect, openLocationPhoneCaptureModal, requestPhotoForInput, registerDesktopPhotoHandler } from './phone-capture.js';
-import { compressImageFile } from './photo-compress.js';
+import { compressImageFile, uploadPhotoAndGetPath } from './photo-compress.js';
 import {
   formatHumanPath,
   getLocType,
@@ -33,6 +33,7 @@ const AI_SCAN_TIMEOUT_MS = 130000;
 // 4. SNAP & BATCH ENTRY MODAL (2-Step Progressive Disclosure)
 // ============================================================================
 let rapidSelectedFiles = [];
+let rapidAssortmentSpotPhotoFile = null;
 let rapidPdfFile = null;
 let rapidSourceAttachment = null;
 let rapidRemotePhotoPath = null;
@@ -224,6 +225,13 @@ function syncRapidLocationUI() {
     } else {
       existingBtn.style.display = 'none';
     }
+  }
+
+  const roomPlacementField = document.getElementById('rapid-room-placement-field');
+  if (roomPlacementField) {
+    const ltype = loc ? getLocType(loc) : '';
+    const isSpace = ltype === 'room' || ltype === 'site';
+    roomPlacementField.style.display = (isSpace && rapidSaveMode === 'separate') ? '' : 'none';
   }
 }
 
@@ -425,6 +433,8 @@ export function setRapidSaveMode(mode, explicit = true) {
   if (fieldsWrap) fieldsWrap.style.display = (rapidSaveMode === 'box' || rapidSaveMode === 'assortment') ? 'flex' : 'none';
   const labelWrap = document.getElementById('rapid-assortment-label-wrap');
   if (labelWrap) labelWrap.style.display = rapidSaveMode === 'box' ? 'flex' : 'none';
+  const placementWrap = document.getElementById('rapid-assortment-placement-wrap');
+  if (placementWrap) placementWrap.style.display = rapidSaveMode === 'box' ? 'flex' : 'none';
   if (nameLabel) {
     nameLabel.textContent = rapidSaveMode === 'box' ? 'Box / container / kit name' : 'Checklist item name';
   }
@@ -1161,6 +1171,15 @@ export async function openRapidEntryModal(defaultLocationId = null, options = {}
   if (assortmentNameInput) assortmentNameInput.value = options.initialBoxName ? String(options.initialBoxName) : '';
   const assortmentLabelInput = document.getElementById('rapid-assortment-label');
   if (assortmentLabelInput) assortmentLabelInput.value = options.initialBoxLabel ? String(options.initialBoxLabel) : '';
+  const assortmentPlacementInput = document.getElementById('rapid-assortment-placement');
+  if (assortmentPlacementInput) assortmentPlacementInput.value = options.initialBoxPlacement ? String(options.initialBoxPlacement) : '';
+  rapidAssortmentSpotPhotoFile = null;
+  const spotPhotoInput = document.getElementById('rapid-assortment-spot-photo');
+  if (spotPhotoInput) spotPhotoInput.value = '';
+  const spotPhotoLabel = document.getElementById('rapid-assortment-spot-photo-label');
+  if (spotPhotoLabel) spotPhotoLabel.textContent = 'Photo of where it sits (optional)';
+  const roomPlacementInput = document.getElementById('rapid-room-placement');
+  if (roomPlacementInput) roomPlacementInput.value = options.initialPlacement ? String(options.initialPlacement) : '';
 
   const resultsBox = document.getElementById('rapid-ai-results');
   if (resultsBox) {
@@ -1288,6 +1307,14 @@ export function startRapidPhoneCapture() {
       }
     },
   });
+}
+
+export function handleRapidSpotPhotoSelected(e) {
+  const file = e?.target?.files?.[0] || null;
+  rapidAssortmentSpotPhotoFile = file;
+  const label = document.getElementById('rapid-assortment-spot-photo-label');
+  if (label) label.textContent = file ? file.name : 'Photo of where it sits (optional)';
+  if (file) markModalDirty('drawer-rapid-entry-modal');
 }
 
 export function handleRapidPhotoSelected(e) {
@@ -1651,6 +1678,8 @@ export async function submitRapidEntry() {
   const category = (document.getElementById('rapid-category-input')?.value || '').trim() || null;
   const assortmentName = (document.getElementById('rapid-assortment-name')?.value || '').trim() || null;
   const assortmentLabel = (document.getElementById('rapid-assortment-label')?.value || '').trim().slice(0, 40) || null;
+  const assortmentPlacement = (document.getElementById('rapid-assortment-placement')?.value || '').trim().slice(0, 200) || null;
+  const roomPlacement = (document.getElementById('rapid-room-placement')?.value || '').trim().slice(0, 200) || null;
 
   if (!checkedParts.length && !text && !rapidSelectedFiles.length && !rapidRemotePhotoPath && !rapidPhotoId) {
     showToast('Scan a photo or add at least one item to save.', 'error');
@@ -1716,7 +1745,14 @@ export async function submitRapidEntry() {
         }
       }
 
-      const structuredItems = regularParts.map(it => {
+      const targetLoc = state.locationMap.get(locId);
+      const targetIsSpace = Boolean(targetLoc && ['room', 'site'].includes(getLocType(targetLoc)));
+      const effectiveRoomPlacement = (rapidSaveMode === 'separate' && targetIsSpace && roomPlacement) ? roomPlacement : null;
+      const parsedTextEntries = (effectiveRoomPlacement && text) ? parseManualPartEntries(text) : [];
+      const combinedParts = parsedTextEntries.length > 0 ? [...regularParts, ...parsedTextEntries] : regularParts;
+      const effectiveText = parsedTextEntries.length > 0 ? '' : text;
+
+      const structuredItems = combinedParts.map(it => {
         const candidateName = String(it.name || '').trim().slice(0, 160);
         const candidatePart = (it.part_number && String(it.part_number).trim().slice(0, 120)) || null;
         const cropPhoto = sanitizePhotoUrl(it.crop_photo_path || '') || null;
@@ -1733,6 +1769,7 @@ export async function submitRapidEntry() {
           item_photo: itemPhoto,
           location_id: locId,
         };
+        if (effectiveRoomPlacement) itemPayload.placement = effectiveRoomPlacement;
         if (Array.isArray(it.tags) && it.tags.length) {
           const tagStr = it.tags.map(t => String(t || '').trim()).filter(Boolean).join(', ').slice(0, 300);
           if (tagStr) itemPayload.tags = tagStr;
@@ -1742,14 +1779,14 @@ export async function submitRapidEntry() {
         return itemPayload;
       });
 
-      if (structuredItems.length > 0 || text) {
+      if (structuredItems.length > 0 || effectiveText) {
         const bulkPayload = {
           location_id: locId,
           save_mode: rapidSaveMode,
           category: category ? category.slice(0, 80) : null,
         };
         if (structuredItems.length > 0) bulkPayload.items = structuredItems;
-        if (text) bulkPayload.raw_lines = text;
+        if (effectiveText) bulkPayload.raw_lines = effectiveText;
         if (rapidSourceAttachment && rapidSourceAttachment.path) {
           bulkPayload.source_attachment_path = rapidSourceAttachment.path;
           bulkPayload.source_attachment_filename = rapidSourceAttachment.filename || null;
@@ -1760,6 +1797,12 @@ export async function submitRapidEntry() {
           bulkPayload.assortment_photo = defaultPhotoUrl;
           if (rapidSaveMode === 'box') {
             if (assortmentLabel) bulkPayload.assortment_label = assortmentLabel;
+            if (assortmentPlacement) bulkPayload.assortment_placement = assortmentPlacement;
+            if (rapidAssortmentSpotPhotoFile) {
+              const spotPath = await uploadPhotoAndGetPath(rapidAssortmentSpotPhotoFile);
+              if (spotPath) bulkPayload.assortment_context_photo = spotPath;
+              rapidAssortmentSpotPhotoFile = null;
+            }
             if (rapidSessionUploadedPhotoIds.length > 0) {
               bulkPayload.source_photo_ids = rapidSessionUploadedPhotoIds;
             }

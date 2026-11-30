@@ -60,6 +60,30 @@ class SlidingWindowRateLimiter:
             dq.append(now)
             return True, 0
 
+    def is_limited(
+        self,
+        client_ip: str,
+        bucket: str,
+        limit: int,
+        window_seconds: float = 60.0,
+    ) -> Tuple[bool, int]:
+        if limit <= 0:
+            return False, 0
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        key = (client_ip or "unknown", bucket)
+
+        with self._lock:
+            dq = self._hits.get(key)
+            if not dq:
+                return False, 0
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if len(dq) >= limit:
+                retry_after = max(1, math.ceil(dq[0] + window_seconds - now))
+                return True, retry_after
+            return False, 0
+
     def _prune_stale_locked(self, cutoff: float) -> None:
         stale_keys = [
             k for k, dq in self._hits.items()

@@ -51,12 +51,14 @@ export function openConvertItemToBoxModal(itemId) {
   const idEl = document.getElementById('convert-box-item-id');
   const nameEl = document.getElementById('convert-box-name-input');
   const labelEl = document.getElementById('convert-box-label-input');
+  const placementEl = document.getElementById('convert-box-placement-input');
   const keepEl = document.getElementById('convert-box-keep-item');
   const previewEl = document.getElementById('convert-box-preview');
 
   if (idEl) idEl.value = String(item.id);
   if (nameEl) nameEl.value = item.name || '';
   if (labelEl) labelEl.value = '';
+  if (placementEl) placementEl.value = item.placement || '';
   if (keepEl) keepEl.checked = false;
 
   if (previewEl) {
@@ -85,6 +87,8 @@ export async function submitConvertItemToBox(e) {
   const itemId = parseInt(document.getElementById('convert-box-item-id')?.value || '0', 10);
   const boxName = (document.getElementById('convert-box-name-input')?.value || '').trim();
   const boxLabel = (document.getElementById('convert-box-label-input')?.value || '').trim() || null;
+  const placementEl = document.getElementById('convert-box-placement-input');
+  const boxPlacement = placementEl ? (placementEl.value.trim().slice(0, 200) || null) : undefined;
   const keepInside = Boolean(document.getElementById('convert-box-keep-item')?.checked);
 
   if (!itemId || !boxName) {
@@ -94,9 +98,11 @@ export async function submitConvertItemToBox(e) {
 
   return withSubmitLock('convert-box-submit-btn', 'Converting...', async () => {
     try {
+      const reqBody = { box_name: boxName, box_label: boxLabel, keep_item_inside: keepInside };
+      if (boxPlacement !== undefined) reqBody.box_placement = boxPlacement;
       const box = await apiPost(
         `/api/v1/items/${itemId}/convert-to-box`,
-        { box_name: boxName, box_label: boxLabel, keep_item_inside: keepInside },
+        reqBody,
         'Could not convert item to box.'
       );
       const wasItemView = state.currentView === 'item' && Number(state.currentLocationId) === itemId;
@@ -133,10 +139,12 @@ export function openMoveBoxModal(boxId) {
   const titleEl = document.getElementById('move-box-title');
   const pathEl = document.getElementById('move-box-current-path');
   const selectEl = document.getElementById('move-box-dest-select');
+  const placementEl = document.getElementById('move-box-placement-input');
 
   if (idInput) idInput.value = String(box.id);
   if (titleEl) titleEl.textContent = `Move "${box.name}"`;
   if (pathEl) pathEl.textContent = formatHumanPath(box.full_path || box.name);
+  if (placementEl) placementEl.value = box.placement || '';
 
   if (selectEl) {
     const candidates = Array.from(state.locationMap.values())
@@ -160,6 +168,8 @@ export async function submitMoveBox() {
   const boxId = parseInt(document.getElementById('move-box-id')?.value || '0', 10);
   const rawDest = document.getElementById('move-box-dest-select')?.value;
   const parentId = rawDest ? parseInt(rawDest, 10) : null;
+  const placementEl = document.getElementById('move-box-placement-input');
+  const placement = placementEl ? (placementEl.value.trim().slice(0, 200) || null) : undefined;
   if (!boxId) return;
 
   const box = state.locationMap.get(boxId);
@@ -167,7 +177,9 @@ export async function submitMoveBox() {
 
   return withSubmitLock('move-box-save-btn', 'Moving...', async () => {
     try {
-      await apiPatch(`/api/v1/locations/${boxId}`, { parent_id: parentId }, 'Could not move box.');
+      const patchBody = { parent_id: parentId };
+      if (placement !== undefined) patchBody.placement = placement;
+      await apiPatch(`/api/v1/locations/${boxId}`, patchBody, 'Could not move box.');
       closeModal('move-box-modal', true);
       showToast(`Moved "${box?.name || 'Box'}" to ${destLoc ? destLoc.name : 'Needs a home'}.`);
       await loadAllData();

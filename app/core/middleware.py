@@ -10,9 +10,12 @@ from app.core.exceptions import _error_payload
 from app.core.logging_config import logger, request_id_ctx
 from app.core.rate_limit import match_rate_limit_bucket, rate_limiter
 from app.core.security import (
+    has_pin_header_credentials,
     is_auth_enabled,
     is_public_or_qr_scoped_path,
     is_request_authenticated,
+    is_request_authorized,
+    resolve_client_ip,
 )
 
 SAFE_REQUEST_ID_RE = re.compile(r"^[a-zA-Z0-9._\-]{1,64}$")
@@ -35,12 +38,14 @@ class SecurityAndRateLimitMiddleware:
         path = str(scope.get("path", ""))
         client_tuple = scope.get("client")
         client_ip = str(client_tuple[0]) if client_tuple and client_tuple[0] else "unknown"
+        headers = Headers(scope=scope)
+        effective_ip = resolve_client_ip(client_ip, headers)
 
         if settings.RATE_LIMIT_ENABLED:
             bucket_info = match_rate_limit_bucket(method, path)
             if bucket_info is not None:
                 bucket, limit = bucket_info
-                allowed, retry_after = rate_limiter.check(client_ip, bucket, limit)
+                allowed, retry_after = rate_limiter.check(effective_ip, bucket, limit)
                 if not allowed:
                     resp = JSONResponse(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -53,9 +58,48 @@ class SecurityAndRateLimitMiddleware:
                     await resp(scope, receive, send)
                     return
 
-        if is_auth_enabled() and not is_public_or_qr_scoped_path(method, path):
-            headers = Headers(scope=scope)
-            if not is_request_authenticated(headers, client_ip):
+        if is_auth_enabled():
+            if settings.RATE_LIMIT_ENABLED and has_pin_header_credentials(headers):
+                blocked, retry_after = rate_limiter.is_limited(
+                    effective_ip, "auth_header", settings.RATE_LIMIT_AUTH_PER_MIN
+                )
+                if blocked:
+                    resp = JSONResponse(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        content=_error_payload(
+                            "rate_limited",
+                            "Too many requests. Please slow down and try again.",
+                        ),
+                        headers={"Retry-After": str(retry_after)},
+                    )
+                    await resp(scope, receive, send)
+                    return
+                if not is_request_authenticated(headers, client_ip):
+                    allowed, retry_after = rate_limiter.check(
+                        effective_ip, "auth_header", settings.RATE_LIMIT_AUTH_PER_MIN
+                    )
+                    if not allowed:
+                        resp = JSONResponse(
+                            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            content=_error_payload(
+                                "rate_limited",
+                                "Too many requests. Please slow down and try again.",
+                            ),
+                            headers={"Retry-After": str(retry_after)},
+                        )
+                        await resp(scope, receive, send)
+                        return
+                    if not is_public_or_qr_scoped_path(method, path):
+                        resp = JSONResponse(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            content=_error_payload("unauthorized", "Authentication required."),
+                        )
+                        await resp(scope, receive, send)
+                        return
+
+            if not is_public_or_qr_scoped_path(method, path) and not is_request_authorized(
+                headers, client_ip, method, path
+            ):
                 resp = JSONResponse(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     content=_error_payload("unauthorized", "Authentication required."),

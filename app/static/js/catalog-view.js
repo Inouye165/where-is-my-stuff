@@ -23,12 +23,14 @@ export function renderCatalogView() {
     const q = state.itemsSearchQuery.toLowerCase();
     filtered = filtered.filter(item => {
       const hier = getLocationHierarchy(item.location_id);
+      const effectivePlacement = (item.placement || hier.placement || '').toLowerCase();
       return (
         (item.name && item.name.toLowerCase().includes(q)) ||
         (item.serial_or_part_number && item.serial_or_part_number.toLowerCase().includes(q)) ||
         (item.category && item.category.toLowerCase().includes(q)) ||
         (item.tags && item.tags.toLowerCase().includes(q)) ||
         (item.description && item.description.toLowerCase().includes(q)) ||
+        (effectivePlacement && effectivePlacement.includes(q)) ||
         hier.humanPath.toLowerCase().includes(q)
       );
     });
@@ -191,6 +193,7 @@ export function renderItemCard(item) {
     : '';
 
   const hier = getLocationHierarchy(item.location_id);
+  const effectivePlacement = (item.placement || hier.placement || '').trim();
   const parentLine = hier.room
     ? `${hier.roomName}${hier.unit ? ' · ' + hier.unitName : ''}`
     : hier.unit
@@ -224,6 +227,7 @@ export function renderItemCard(item) {
       >
         <span class="item-card-loc-parent">${escapeHtml(parentLine)}</span>
         <span class="item-card-loc-bin">↳ ${escapeHtml(hier.drawerName)}</span>
+        ${effectivePlacement ? `<span class="placement-pill">📍 ${escapeHtml(effectivePlacement)}</span>` : ''}
       </div>
 
       <div class="item-card-footer">

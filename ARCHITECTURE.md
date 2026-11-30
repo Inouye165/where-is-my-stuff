@@ -24,7 +24,7 @@ d:\inventory\
 │   │   ├── system.py                # /health probe (cached disk check), backups list/create/download, orphan crop cleanup
 │   │   └── unit_setup.py            # Guided mobile container setup sessions
 │   ├── core\                        # Cross-cutting infrastructure (9 modules)
-│   │   ├── config.py                # Pydantic Settings + .env loader
+│   │   ├── config.py                # Pydantic settings + .env loader
 │   │   ├── database.py              # Engine, SessionLocal, session_scope, SQLite PRAGMA hook
 │   │   ├── exceptions.py            # AppError hierarchy & structured JSON error envelope handlers
 │   │   ├── logging_config.py        # Request-ID context filter + rotating logs under logs/
@@ -44,7 +44,7 @@ d:\inventory\
 │   ├── repositories\                # Parameterized SQLAlchemy data access (2 files)
 │   │   ├── item_repository.py       # Filtered/sorted queries, selectinload audits+attachments, escaped ILIKE, ref counts
 │   │   └── location_repository.py   # Ordered fetch, grouped item counts, recursive ancestor/descendant CTEs
-│   ├── schemas\                     # Pydantic v2 contracts (auth, common, document, item, label_scan, location, search, system, unit_setup)
+│   ├── schemas\                     # Pydantic v2 contracts (audit, auth, common, document, item, label_scan, location, search, system, unit_setup)
 │   ├── services\                    # Business & media orchestration (17 modules)
 │   │   ├── capture_session_service.py
 │   │   ├── document_enhance_service.py
@@ -65,7 +65,7 @@ d:\inventory\
 │   │   └── vision_service.py
 │   ├── static\                      # Zero-build ES6 SPA & mobile handoff pages
 │   │   ├── css\                     # app.css, unit-setup.css
-│   │   ├── js\                      # 28 ES modules (see Section 5)
+│   │   ├── js\                      # 37 ES modules (see Section 5)
 │   │   ├── index.html               # Primary SPA shell
 │   │   ├── capture.html             # Mobile QR photo upload page
 │   │   ├── setup.html               # Guided mobile container setup page
@@ -79,7 +79,7 @@ d:\inventory\
 ├── .env.example
 ├── inventory.ps1                    # Windows PowerShell foreground launcher (-Open, -NoOllama)
 ├── pyproject.toml                   # Project metadata, ruff & mypy config
-├── requirements.txt                 # Pinned runtime & test dependencies
+├── requirements.txt                 # Runtime & test dependencies
 └── run.py                           # Dual HTTP (0.0.0.0:8000) / optional HTTPS (8443) Uvicorn runner
 ```
 
@@ -121,5 +121,5 @@ All 37 ES modules under `app/static/js/`:
 
 - **Authentication & Rate Limiting:** Optional `WIMS_ACCESS_PIN` with HMAC-signed HTTP-only session cookies, optional localhost bypass, and per-IP sliding-window rate limits covering auth, uploads/bulk creation, system backups, and AI vision/bundle/PDF endpoints (`RATE_LIMIT_VISION_PER_MIN=60` default for local multi-drawer batch scans).
 - **Host-Header, Open Redirect & SSRF Hardening:** `network.py` validates local/LAN `Host` headers and redirect/QR targets; outbound URL/image fetching (`image_lookup_service.py`, `item_bundle_service.py`) disables HTTP redirects, fails closed on DNS failures, blocks private/loopback/link-local/CGNAT IPs both pre-request and on the connected peer socket (`verify_response_peer_is_public`), and bounds response bytes while streaming.
-- **HTTP Headers & CSP:** `RequestContextMiddleware` sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `X-Request-ID`, and strict `Content-Security-Policy` headers (`script-src 'self'` with no `'unsafe-inline'` across all HTML routes, using delegated `data-*-action` attributes instead of inline event handlers).
+- **HTTP Headers & CSP:** `RequestContextMiddleware` sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (`SAMEORIGIN` for embeddable document previews), `Referrer-Policy`, `Permissions-Policy`, `X-Request-ID`, and strict `Content-Security-Policy` headers (`script-src 'self'` with no `'unsafe-inline'` across all HTML routes, using delegated `data-*-action` attributes instead of inline event handlers).
 - **Accessibility (WCAG 2.2 AA):** Skip-to-main navigation link, semantic landmarks, `role="dialog"`/`"alertdialog"` with `aria-modal="true"` and `aria-labelledby` across every modal overlay, Tab/Shift+Tab focus traps, keyboard access on highlight cards, accessible confirmation dialogs replacing blocking `window.confirm()` calls, `:focus-visible` outlines, and `prefers-reduced-motion: reduce` support.

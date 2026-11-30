@@ -295,3 +295,115 @@ def test_ollama_http_400_with_images_retries_text_only(client, monkeypatch):
     assert len(calls) == 2
     assert "images" in calls[0]["messages"][0]
     assert "images" not in calls[1]["messages"][0]
+
+
+def test_ollama_http_400_with_multiple_images_retries_single_image_before_giving_up(client, monkeypatch):
+    import httpx
+
+    loc = client.post("/api/v1/locations", json={"name": "B10", "location_type": "bin"}).json()
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._payload
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None, **kwargs):
+            calls.append(json)
+            imgs = (json.get("messages") or [{}])[0].get("images") or []
+            if len(imgs) > 1:
+                return FakeResponse(400, {"error": "too many images"})
+            return FakeResponse(
+                200,
+                {"message": {"content": '{"name": "Single-Image Recovered Item", "quantity": 1, "unit": "pcs"}'}},
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+
+    resp = client.post(
+        "/api/v1/items/analyze-bundle",
+        files=[
+            ("files", ("shot1.png", _make_png_bytes((10, 20, 30)), "image/png")),
+            ("files", ("shot2.png", _make_png_bytes((40, 50, 60)), "image/png")),
+            ("files", ("shot3.png", _make_png_bytes((70, 80, 90)), "image/png")),
+        ],
+        data={"location_id": str(loc["id"]), "provider": "local"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "success"
+    assert body["name"] == "Single-Image Recovered Item"
+    assert len(calls) == 2
+    assert len(calls[0]["messages"][0]["images"]) == 3
+    assert len(calls[1]["messages"][0]["images"]) == 1
+
+
+def test_ollama_http_400_image_only_does_not_hallucinate_text_only(client, monkeypatch):
+    import httpx
+
+    loc = client.post("/api/v1/locations", json={"name": "B11", "location_type": "bin"}).json()
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._payload
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None, **kwargs):
+            calls.append(json)
+            imgs = (json.get("messages") or [{}])[0].get("images")
+            if imgs:
+                return FakeResponse(400, {"error": "image rejected"})
+            # Would hallucinate if called text-only with no text sources
+            return FakeResponse(
+                200,
+                {"message": {"content": '{"name": "Hallucinated Cable", "part_number": "1234567890"}'}},
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+
+    resp = client.post(
+        "/api/v1/items/analyze-bundle",
+        files=[
+            ("files", ("shot1.png", _make_png_bytes((10, 20, 30)), "image/png")),
+            ("files", ("shot2.png", _make_png_bytes((40, 50, 60)), "image/png")),
+        ],
+        data={"location_id": str(loc["id"]), "provider": "local"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "fallback"
+    assert body["name"] is None
+    assert "image rejected" in (body["message"] or "").lower()
+    # Tried multi-image, then 1-image, and stopped instead of calling text-only with zero context
+    assert len(calls) == 2
+    assert all("images" in c["messages"][0] for c in calls)
+

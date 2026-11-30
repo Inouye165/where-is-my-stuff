@@ -16,6 +16,7 @@ class ItemBase(BaseModel):
     serial_or_part_number: Optional[str] = Field(default=None, max_length=120)
     item_photo: Optional[str] = Field(default=None, max_length=300)
     location_id: Optional[int] = Field(default=None, ge=1)
+    placement: Optional[str] = Field(default=None, max_length=200)
     status: Optional[ItemStatus] = Field(default=ItemStatus.stored)
     status_note: Optional[str] = Field(default=None, max_length=250)
 
@@ -39,7 +40,9 @@ class ItemBulkCreate(BaseModel):
     save_mode: Literal["separate", "box", "assortment"] = "separate"
     assortment_name: Optional[str] = Field(default=None, max_length=160)
     assortment_label: Optional[str] = Field(default=None, max_length=40)
+    assortment_placement: Optional[str] = Field(default=None, max_length=200)
     assortment_photo: Optional[str] = Field(default=None, max_length=300)
+    assortment_context_photo: Optional[str] = Field(default=None, max_length=300)
     source_photo_ids: Optional[List[int]] = Field(default=None, max_length=50)
     source_attachment_path: Optional[str] = Field(default=None, max_length=300)
     source_attachment_filename: Optional[str] = Field(default=None, max_length=255)
@@ -49,7 +52,7 @@ class ItemBulkCreate(BaseModel):
     raw_lines: Optional[str] = Field(default=None, max_length=50_000)
     raw_text: Optional[str] = Field(default=None, max_length=50_000)
 
-    @field_validator("assortment_photo", "source_attachment_path")
+    @field_validator("assortment_photo", "assortment_context_photo", "source_attachment_path")
     @classmethod
     def check_assortment_photo(cls, v: Optional[str]) -> Optional[str]:
         return validate_safe_photo_ref(v)
@@ -58,6 +61,7 @@ class ItemBulkCreate(BaseModel):
 class ItemGroupIntoBoxRequest(BaseModel):
     parent_location_id: int = Field(..., ge=1)
     box_name: Optional[str] = Field(default=None, max_length=120)
+    box_placement: Optional[str] = Field(default=None, max_length=200)
     target_box_id: Optional[int] = Field(default=None, ge=1)
     item_ids: List[int] = Field(..., min_length=1, max_length=1000)
     box_photo: Optional[str] = Field(default=None, max_length=300)
@@ -76,6 +80,7 @@ class ItemGroupIntoBoxResponse(BaseModel):
 class ItemConvertToBoxRequest(BaseModel):
     box_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     box_label: Optional[str] = Field(default=None, max_length=40)
+    box_placement: Optional[str] = Field(default=None, max_length=200)
     keep_item_inside: bool = False
 
 
@@ -89,6 +94,7 @@ class ItemUpdate(BaseModel):
     serial_or_part_number: Optional[str] = Field(default=None, max_length=120)
     item_photo: Optional[str] = Field(default=None, max_length=300)
     location_id: Optional[int] = Field(default=None, ge=1)
+    placement: Optional[str] = Field(default=None, max_length=200)
     status: Optional[ItemStatus] = None
     status_note: Optional[str] = Field(default=None, max_length=250)
 
@@ -119,6 +125,7 @@ class ItemRead(BaseModel):
     serial_or_part_number: Optional[str] = None
     item_photo: Optional[str] = None
     location_id: Optional[int] = None
+    placement: Optional[str] = None
     status: str = "stored"
     status_note: Optional[str] = None
     last_seen_at: UTCDateTime
@@ -276,6 +283,7 @@ class ItemBundleDocumentRef(BaseModel):
 class ItemFromBundleCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=160)
     location_id: Optional[int] = Field(default=None, ge=1)
+    placement: Optional[str] = Field(default=None, max_length=200)
     quantity: Optional[int] = Field(default=None, ge=0, le=1_000_000)
     unit: Optional[str] = Field(default="pcs", max_length=30)
     category: Optional[str] = Field(default=None, max_length=80)

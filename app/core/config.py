@@ -95,6 +95,9 @@ class Settings(BaseModel):
     WIMS_SESSION_TTL_SECONDS: int = Field(
         default_factory=lambda: _env_int("WIMS_SESSION_TTL_SECONDS", 14 * 24 * 3600)
     )
+    TRUST_LOCAL_PROXY_HEADERS: bool = Field(
+        default_factory=lambda: _env_bool("TRUST_LOCAL_PROXY_HEADERS", True)
+    )
     RATE_LIMIT_ENABLED: bool = Field(
         default_factory=lambda: _env_bool("RATE_LIMIT_ENABLED", True)
     )

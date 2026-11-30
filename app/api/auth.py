@@ -4,7 +4,10 @@ from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.security import (
     clear_session_cookie,
+    has_proxy_forwarding_headers,
     is_auth_enabled,
+    is_effective_https,
+    is_localhost_client,
     is_request_authenticated,
     set_session_cookie,
     verify_pin,
@@ -43,7 +46,11 @@ def login_with_pin(
             status_code=status.HTTP_401_UNAUTHORIZED,
             error_code="invalid_credentials",
         )
-    set_session_cookie(response, is_https=(request.url.scheme == "https"))
+    client_host = request.client.host if request.client else None
+    set_session_cookie(
+        response,
+        is_https=is_effective_https(request.url.scheme, Headers(scope=request.scope), client_host),
+    )
     return AuthStatusResponse(
         auth_enabled=True,
         authenticated=True,
@@ -55,8 +62,11 @@ def login_with_pin(
 def logout(request: Request, response: Response) -> AuthStatusResponse:
     clear_session_cookie(response)
     client_host = request.client.host if request.client else None
+    headers = Headers(scope=request.scope)
     authenticated = not is_auth_enabled() or (
-        settings.WIMS_AUTH_BYPASS_LOCALHOST and client_host in ("127.0.0.1", "::1", "localhost")
+        settings.WIMS_AUTH_BYPASS_LOCALHOST
+        and is_localhost_client(client_host)
+        and not has_proxy_forwarding_headers(headers)
     )
     return AuthStatusResponse(
         auth_enabled=is_auth_enabled(),

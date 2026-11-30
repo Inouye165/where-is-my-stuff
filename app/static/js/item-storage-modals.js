@@ -155,6 +155,19 @@ function bindItemModalPaste() {
   });
 }
 
+export function applyPlacementChip(targetInputId, value, appendMode = false) {
+  const input = document.getElementById(targetInputId);
+  if (!input) return;
+  input.value = String(value || '');
+  input.focus();
+  if (appendMode && typeof input.setSelectionRange === 'function') {
+    const len = input.value.length;
+    input.setSelectionRange(len, len);
+  }
+  const modal = input.closest?.('.modal-scrim');
+  if (modal?.id) markModalDirty(modal.id);
+}
+
 export function openAddItemModal(defaultLocationId = null, existingItem = null, options = {}) {
   bindItemModalPaste();
   populateLocationDropdowns();
@@ -171,6 +184,8 @@ export function openAddItemModal(defaultLocationId = null, existingItem = null, 
   document.getElementById('item-serial').value = existingItem ? (existingItem.serial_or_part_number || '') : '';
   document.getElementById('item-tags').value = existingItem ? (existingItem.tags || '') : '';
   document.getElementById('item-description').value = existingItem ? (existingItem.description || '') : '';
+  const placementEl = document.getElementById('item-placement');
+  if (placementEl) placementEl.value = existingItem ? (existingItem.placement || '') : '';
 
   const photoInput = document.getElementById('item-photo-input');
   if (photoInput) {
@@ -267,6 +282,8 @@ export async function handleItemFormSubmit(e) {
     const serialOrPartNumber = document.getElementById('item-serial').value.trim() || null;
     const tags = document.getElementById('item-tags').value.trim() || null;
     const description = document.getElementById('item-description').value.trim() || null;
+    const placementEl = document.getElementById('item-placement');
+    const placement = placementEl ? (placementEl.value.trim().slice(0, 200) || null) : undefined;
     const photoInput = document.getElementById('item-photo-input');
 
     try {
@@ -286,6 +303,7 @@ export async function handleItemFormSubmit(e) {
         tags,
         description
       };
+      if (placement !== undefined) payload.placement = placement;
       if (uploadedPhotoPath) payload.item_photo = uploadedPhotoPath;
 
       if (editId) {
@@ -312,6 +330,8 @@ export function openAddStorageModal(parentLocationId = null, kind = 'unit', opti
   document.getElementById('storage-name').value = '';
   const labelInput = document.getElementById('storage-label');
   if (labelInput) labelInput.value = '';
+  const placementInput = document.getElementById('storage-placement');
+  if (placementInput) placementInput.value = '';
   document.getElementById('storage-desc').value = '';
   document.getElementById('auto-drawers-toggle').checked = false;
   toggleAutoDrawersUi();
@@ -340,6 +360,10 @@ export function openAddStorageModal(parentLocationId = null, kind = 'unit', opti
 
   storageContextLocked = Boolean(parentLocationId || options.lockType);
   storageParentPickerExpanded = false;
+  for (const id of ['seg-room', 'seg-unit', 'seg-box', 'seg-drawer']) {
+    const segBtn = document.getElementById(id);
+    if (segBtn) segBtn.style.display = '';
+  }
   document.getElementById('storage-type-segmented').style.display = storageContextLocked ? 'none' : 'flex';
 
   setStorageTypeChoice(kind, parentLocationId);
@@ -354,7 +378,16 @@ export function openEditStorageModal(locationId) {
   if (!loc) return;
 
   const ltype = getLocType(loc);
-  const kind = ltype === 'room' || ltype === 'site' ? 'room' : ltype === 'container' ? 'unit' : 'drawer';
+  const parentLoc = loc.parent_id ? state.locationMap.get(loc.parent_id) : null;
+  const parentType = parentLoc ? getLocType(parentLoc) : null;
+  let kind = 'drawer';
+  if (ltype === 'room' || ltype === 'site') {
+    kind = 'room';
+  } else if (ltype === 'container') {
+    kind = 'unit';
+  } else if ((ltype === 'box' || ltype === 'kit') && (!parentLoc || parentType === 'room' || parentType === 'site' || isUnknownPlaceholder(parentLoc))) {
+    kind = 'box';
+  }
 
   document.getElementById('edit-storage-id').value = String(loc.id);
   for (const [inputId, labelId] of [['storage-bin-photo', 'storage-bin-photo-label'], ['storage-spot-photo', 'storage-spot-photo-label']]) {
@@ -366,8 +399,18 @@ export function openEditStorageModal(locationId) {
     const photoLabelEl = document.getElementById(labelId);
     if (photoLabelEl) photoLabelEl.textContent = 'Add photo';
   }
-  document.getElementById('storage-type-segmented').style.display = 'none';
-  storageContextLocked = true;
+  const canSwitchBoxVsUnit = (
+    ltype === 'box'
+    || ltype === 'kit'
+    || (ltype === 'container' && !(loc.children && loc.children.length > 0))
+  );
+  const segWrap = document.getElementById('storage-type-segmented');
+  if (segWrap) segWrap.style.display = canSwitchBoxVsUnit ? 'flex' : 'none';
+  for (const [id, vis] of [['seg-room', !canSwitchBoxVsUnit], ['seg-unit', true], ['seg-box', true], ['seg-drawer', !canSwitchBoxVsUnit]]) {
+    const segBtn = document.getElementById(id);
+    if (segBtn) segBtn.style.display = vis ? '' : 'none';
+  }
+  storageContextLocked = !canSwitchBoxVsUnit;
   storageParentPickerExpanded = false;
   setStorageTypeChoice(kind, loc.parent_id, loc.id);
 
@@ -375,6 +418,8 @@ export function openEditStorageModal(locationId) {
   document.getElementById('storage-name').value = loc.name;
   const labelInput = document.getElementById('storage-label');
   if (labelInput) labelInput.value = loc.label || '';
+  const placementInput = document.getElementById('storage-placement');
+  if (placementInput) placementInput.value = loc.placement || '';
   document.getElementById('storage-desc').value = loc.description || '';
   document.getElementById('multi-drawer-box').style.display = 'none';
   document.getElementById('storage-delete-btn').style.display = 'inline-flex';
@@ -393,6 +438,7 @@ export function setStorageTypeChoice(kind, selectedParentId = null, excludeId = 
   state.storageTypeChoice = kind;
   document.getElementById('seg-room')?.classList.toggle('active', kind === 'room');
   document.getElementById('seg-unit')?.classList.toggle('active', kind === 'unit');
+  document.getElementById('seg-box')?.classList.toggle('active', kind === 'box');
   document.getElementById('seg-drawer')?.classList.toggle('active', kind === 'drawer');
 
   const isEditing = Boolean(document.getElementById('edit-storage-id').value);
@@ -402,8 +448,11 @@ export function setStorageTypeChoice(kind, selectedParentId = null, excludeId = 
   const parentLabel = document.getElementById('storage-parent-label');
   const nameLabel = document.getElementById('storage-name-label');
   const nameInput = document.getElementById('storage-name');
+  const placementField = document.getElementById('storage-placement-field');
+  const placementLabel = document.getElementById('storage-placement-label');
   const multiBox = document.getElementById('multi-drawer-box');
   const binPhotoField = document.getElementById('storage-bin-photo-field');
+  const binPhotoTitle = document.getElementById('storage-bin-photo-title');
   const spotPhotoTitle = document.getElementById('storage-spot-photo-title');
 
   const labelField = document.getElementById('storage-label-field');
@@ -415,9 +464,11 @@ export function setStorageTypeChoice(kind, selectedParentId = null, excludeId = 
     document.getElementById('storage-inline-room-field').style.display = 'none';
     nameLabel.textContent = 'Space name *';
     nameInput.placeholder = 'e.g. Garage, Office, Bedroom, Closet';
+    if (placementField) placementField.style.display = 'none';
     if (labelField) labelField.style.display = 'none';
     multiBox.style.display = 'none';
     binPhotoField.style.display = 'none';
+    if (binPhotoTitle) binPhotoTitle.textContent = 'Photo (Optional)';
     spotPhotoTitle.textContent = 'Space photo (Optional)';
     populateStorageParentDropdown('room', selectedParentId, excludeId);
   } else if (kind === 'unit') {
@@ -427,11 +478,29 @@ export function setStorageTypeChoice(kind, selectedParentId = null, excludeId = 
     parentLabel.textContent = 'Which space is it in?';
     nameLabel.textContent = 'Container name *';
     nameInput.placeholder = 'e.g. Yellow Organizer, Clear Tote, Tool Chest';
+    if (placementField) placementField.style.display = 'flex';
+    if (placementLabel) placementLabel.textContent = 'Where in the room? (Optional)';
     if (labelField) labelField.style.display = 'flex';
     multiBox.style.display = isEditing ? 'none' : 'block';
     binPhotoField.style.display = 'flex';
+    if (binPhotoTitle) binPhotoTitle.textContent = 'Photo (Optional)';
     spotPhotoTitle.textContent = 'Where it sits';
     populateStorageParentDropdown('unit', selectedParentId, excludeId);
+  } else if (kind === 'box') {
+    if (!isEditing) title.textContent = 'Add a loose box';
+    emojiField.style.display = 'none';
+    parentField.style.display = 'flex';
+    parentLabel.textContent = 'Which space or spot is it in?';
+    nameLabel.textContent = 'Box name *';
+    nameInput.placeholder = 'e.g. Shipping Box, Winter Clothes Box, Cable Box';
+    if (placementField) placementField.style.display = 'flex';
+    if (placementLabel) placementLabel.textContent = 'Where in the room? (Optional)';
+    if (labelField) labelField.style.display = 'flex';
+    multiBox.style.display = 'none';
+    binPhotoField.style.display = 'flex';
+    if (binPhotoTitle) binPhotoTitle.textContent = 'Box photo (Optional)';
+    spotPhotoTitle.textContent = 'Photo of where it sits (Optional)';
+    populateStorageParentDropdown('box', selectedParentId, excludeId);
   } else {
     if (!isEditing) title.textContent = 'Add a drawer or bin';
     emojiField.style.display = 'none';
@@ -439,14 +508,17 @@ export function setStorageTypeChoice(kind, selectedParentId = null, excludeId = 
     parentLabel.textContent = 'Inside which container?';
     nameLabel.textContent = 'Drawer or bin label *';
     nameInput.placeholder = 'e.g. Drawer 1, Top Bin, Batteries';
+    if (placementField) placementField.style.display = 'flex';
+    if (placementLabel) placementLabel.textContent = 'Spot / placement (Optional)';
     if (labelField) labelField.style.display = 'flex';
     multiBox.style.display = 'none';
     binPhotoField.style.display = 'flex';
+    if (binPhotoTitle) binPhotoTitle.textContent = 'Photo (Optional)';
     spotPhotoTitle.textContent = 'Where it sits';
     populateStorageParentDropdown('drawer', selectedParentId, excludeId);
   }
 
-  placeStorageSpotPhotoField(kind === 'room');
+  placeStorageSpotPhotoField(kind === 'room' || kind === 'box');
   syncStorageParentPill();
 }
 
@@ -590,6 +662,8 @@ export async function handleStorageFormSubmit(e) {
         locationType = 'room';
       } else if (kind === 'unit') {
         locationType = 'container';
+      } else if (kind === 'box') {
+        locationType = (existingLoc && ['box', 'kit'].includes(getLocType(existingLoc))) ? getLocType(existingLoc) : 'box';
       } else if (existingLoc && !['room', 'site', 'container'].includes(getLocType(existingLoc))) {
         locationType = getLocType(existingLoc);
       } else if (parentLoc && !['room', 'site', 'container'].includes(parentType)) {
@@ -600,9 +674,12 @@ export async function handleStorageFormSubmit(e) {
         locationType = inferUnitChildSlotType(parentLoc);
       }
       const storageLabel = (document.getElementById('storage-label')?.value || '').trim() || null;
+      const storagePlacementEl = document.getElementById('storage-placement');
+      const storagePlacement = storagePlacementEl ? (storagePlacementEl.value.trim().slice(0, 200) || null) : null;
       const payload = {
         name,
         label: kind === 'room' ? null : storageLabel,
+        placement: kind === 'room' ? null : storagePlacement,
         description,
         location_type: locationType,
         parent_id: parentId
@@ -650,6 +727,8 @@ export async function handleStorageFormSubmit(e) {
       if (openGridAfterSave && saved?.id) {
         navToStorageUnit(saved.id, true);
         openInlineGridDesigner(saved.id, initialGridRows, initialGridCols);
+      } else if (!editId && kind === 'box' && saved?.id) {
+        navToDrawer(saved.id, true);
       }
     } catch (err) {
       showToast(err.message, 'error');

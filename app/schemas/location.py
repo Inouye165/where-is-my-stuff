@@ -9,6 +9,7 @@ class Breadcrumb(BaseModel):
     id: int
     name: str
     label: Optional[str] = None
+    placement: Optional[str] = None
     location_type: str
 
 
@@ -22,6 +23,7 @@ class AutoGenerateChildren(BaseModel):
 class LocationBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     label: Optional[str] = Field(default=None, max_length=40)
+    placement: Optional[str] = Field(default=None, max_length=200)
     description: Optional[str] = Field(default=None, max_length=2000)
     location_type: LocationType = Field(default=LocationType.room)
     parent_id: Optional[int] = Field(default=None, ge=1)
@@ -53,6 +55,7 @@ class LocationCreate(LocationBase):
 class LocationUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     label: Optional[str] = Field(default=None, max_length=40)
+    placement: Optional[str] = Field(default=None, max_length=200)
     description: Optional[str] = Field(default=None, max_length=2000)
     location_type: Optional[LocationType] = None
     parent_id: Optional[int] = Field(default=None, ge=1)
@@ -105,6 +108,7 @@ class LocationRead(BaseModel):
     id: int
     name: str
     label: Optional[str] = None
+    placement: Optional[str] = None
     description: Optional[str] = None
     location_type: str
     parent_id: Optional[int] = None

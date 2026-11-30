@@ -53,6 +53,7 @@ class InventoryService:
             status=getattr(item, "status", "stored") or "stored",
             status_note=getattr(item, "status_note", None),
             location_id=item.location_id,
+            placement=getattr(item, "placement", None),
             last_seen_at=item.last_seen_at,
             created_at=item.created_at,
             updated_at=item.updated_at,
@@ -184,6 +185,7 @@ class InventoryService:
             status=status_val,
             status_note=data.status_note,
             location_id=data.location_id,
+            placement=(data.placement or "").strip()[:200] or None,
             last_seen_at=now,
             created_at=now,
             updated_at=now,
@@ -262,14 +264,19 @@ class InventoryService:
             if not group_name:
                 group_name = (f"Assorted {default_cat}" if default_cat else f"Box in {loc.name}")[:120]
             group_photo = data.assortment_photo
+            group_context_photo = data.assortment_context_photo
             photo_service.register_pending_reference(db, group_photo)
+            photo_service.register_pending_reference(db, group_context_photo)
             group_label = (data.assortment_label or "").strip()[:40] or None
+            group_placement = (data.assortment_placement or "").strip()[:200] or None
             child_box = Location(
                 name=group_name,
                 label=group_label,
+                placement=group_placement,
                 location_type="box",
                 parent_id=loc.id,
                 container_photo=group_photo,
+                context_photo=group_context_photo,
             )
             db.add(child_box)
             db.flush()
@@ -335,6 +342,20 @@ class InventoryService:
                     photo_path=group_photo,
                     thumbnail_path=thumb,
                     photo_type="container",
+                )
+
+            if group_context_photo and group_context_photo not in reassigned_paths:
+                ctx_thumb = (
+                    f"/uploads/thumbnails/{Path(group_context_photo).stem}_thumb.webp"
+                    if group_context_photo.startswith("/uploads/originals/")
+                    else None
+                )
+                location_service.attach_photo(
+                    db=db,
+                    location_id=child_box.id,
+                    photo_path=group_context_photo,
+                    thumbnail_path=ctx_thumb,
+                    photo_type="context",
                 )
 
             box_items = [
@@ -439,6 +460,7 @@ class InventoryService:
             photo_service.register_pending_reference(db, photo)
             box = Location(
                 name=raw_name,
+                placement=(data.box_placement or "").strip()[:200] or None,
                 location_type="box",
                 parent_id=parent.id,
                 container_photo=photo,
@@ -544,6 +566,8 @@ class InventoryService:
         for key, value in update_dict.items():
             if key in ("name", "category", "tags") and isinstance(value, str):
                 setattr(item, key, value.strip() or (None if key != "name" else value.strip()))
+            elif key == "placement":
+                setattr(item, key, (value or "").strip()[:200] or None)
             else:
                 setattr(item, key, value)
 
@@ -808,10 +832,16 @@ class InventoryService:
             raise BadRequestError("Box name cannot be empty.")
 
         clean_label = (data.box_label or "").strip()[:40] or None
+        resolved_placement = (
+            (data.box_placement or "").strip()[:200] or None
+            if data.box_placement is not None
+            else item.placement
+        )
         photo_service.register_pending_reference(db, item.item_photo)
         box = Location(
             name=box_name,
             label=clean_label,
+            placement=resolved_placement,
             description=item.description,
             location_type="box",
             parent_id=item.location_id,

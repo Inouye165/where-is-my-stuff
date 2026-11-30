@@ -161,6 +161,21 @@ def _migration_010_photo_path_indexes(conn: Connection) -> None:
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_item_attachments_file_path ON item_attachments (file_path)"))
 
 
+def _migration_011_placement_spot(conn: Connection) -> None:
+    inspector = inspect(conn)
+    table_names = set(inspector.get_table_names())
+    if "locations" in table_names:
+        loc_cols = {col["name"] for col in inspector.get_columns("locations")}
+        if "placement" not in loc_cols:
+            conn.execute(text("ALTER TABLE locations ADD COLUMN placement VARCHAR(200)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_locations_placement ON locations (placement)"))
+    if "items" in table_names:
+        item_cols = {col["name"] for col in inspector.get_columns("items")}
+        if "placement" not in item_cols:
+            conn.execute(text("ALTER TABLE items ADD COLUMN placement VARCHAR(200)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_placement ON items (placement)"))
+
+
 MIGRATIONS: List[MigrationStep] = [
     (1, "001_initial_schema", _migration_001_initial_schema),
     (2, "002_performance_indexes", _migration_002_performance_indexes),
@@ -172,6 +187,7 @@ MIGRATIONS: List[MigrationStep] = [
     (8, "008_persistent_sessions", _migration_008_persistent_sessions),
     (9, "009_label_scan_sessions", _migration_009_label_scan_sessions),
     (10, "010_photo_path_indexes", _migration_010_photo_path_indexes),
+    (11, "011_placement_spot", _migration_011_placement_spot),
 ]
 
 

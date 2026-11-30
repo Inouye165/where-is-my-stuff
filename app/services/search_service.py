@@ -64,6 +64,7 @@ _FIELD_WEIGHTS = (
     ("serial_or_part_number", 8.0),
     ("category", 4.0),
     ("tags", 4.0),
+    ("placement", 3.5),
     ("description", 2.0),
 )
 _SYNONYM_FACTOR = 0.3

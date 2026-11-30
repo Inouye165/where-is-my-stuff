@@ -1,9 +1,15 @@
 from fastapi import APIRouter, Body, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
+from starlette.datastructures import Headers
 from typing import Optional
 from app.core.database import get_db
 from app.core.exceptions import NotFoundError
-from app.core.security import is_auth_enabled, set_session_cookie
+from app.core.security import (
+    SESSION_SCOPE_UNIT_SETUP,
+    is_auth_enabled,
+    is_effective_https,
+    set_session_cookie,
+)
 from app.schemas.unit_setup import (
     UnitSetupActiveSessionResponse,
     UnitSetupCreateUnitRequest,
@@ -94,10 +100,12 @@ def connect_unit_setup_phone(
         host_header=request.headers.get("host"),
     )
     if is_auth_enabled():
+        client_host = request.client.host if request.client else None
         set_session_cookie(
             response,
-            is_https=(request.url.scheme == "https"),
+            is_https=is_effective_https(request.url.scheme, Headers(scope=request.scope), client_host),
             ttl_seconds=max(300, status_resp.expires_in_seconds),
+            scope=SESSION_SCOPE_UNIT_SETUP,
         )
     return status_resp
 

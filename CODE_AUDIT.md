@@ -2,7 +2,7 @@
 
 > **Scope:** Full-stack audit of `app/` (FastAPI backend, SQLAlchemy data layer, services, and `app/static/` frontend) plus runtime/tooling configuration (`run.py`, `requirements.txt`, `pytest.ini`, `.env.example`) evaluated against modern production engineering standards (Meta / Google bar: security, scalability, concurrency, modularity, reliability, observability, and maintainability).
 >
-> **Status:** Hardening complete for a personal/family home-LAN deployment (`186 passed` in `pytest -v`). Security, concurrency, session persistence, pagination, CSP, cross-process migration locking, and full upload+DB backups are verified. Remaining deferred items (optional enterprise-scale refactors such as Alembic, FTS5, Vite/TypeScript rewrite) are noted inline.
+> **Status:** Hardening complete for a personal/family home-LAN deployment (`269 passed` in `pytest -v`). Security, concurrency, session persistence, pagination, strict CSP (`script-src 'self'` with zero inline handlers), cross-process migration locking, and full upload+DB backups are verified. Remaining deferred items (optional enterprise-scale refactors such as Alembic, FTS5, Vite/TypeScript rewrite) are noted inline.
 
 ---
 
@@ -52,7 +52,7 @@
   2. Hold the DB connection open while awaiting slow external network calls (up to 120s for Ollama, 30s for Gemini/OpenAI, or minutes for `find_and_import_images_batch`). Under concurrent load this exhausts the DB connection pool and can hold SQLite write locks.
 - **Standard:** Either migrate to true `AsyncSession` (`sqlalchemy.ext.asyncio`), or open/close short-lived synchronous `SessionLocal()` scopes *inside* each threadpool unit of work so no DB session is ever held across `await` boundaries or shared across threads.
 
-### 5. `[PARTIAL — UPLOADS, HEADERS & GLOBAL CSP DONE; INDEX.HTML INLINE HANDLERS REMAIN]` Unvalidated Document Attachment Uploads & Missing Global Content-Security-Policy
+### 5. `[DONE]` Unvalidated Document Attachment Uploads & Missing Global Content-Security-Policy
 - **Locations:** [app/services/photo_service.py](app/services/photo_service.py#L22-L24), [app/services/photo_service.py](app/services/photo_service.py#L334-L366), [app/core/middleware.py](app/core/middleware.py#L32-L45), [app/main.py](app/main.py#L57-L58)
 - **Issue:**
   1. `process_and_save_attachment()` validates non-image uploads (`.pdf`, `.svg`, `.zip`, `.doc`, `.docx`, `.xlsx`, etc.) **solely by file extension** with no magic-byte verification, no ZIP bomb/compression ratio check, and no sanitization.
@@ -112,8 +112,9 @@
 
 ## P2 — Medium (Modularity, Maintainability, Reliability & Portability)
 
-### 13. `[PARTIAL — ZERO INLINE SCRIPTS & DELEGATED DISPATCHER ADDED; FULL SPLIT PENDING]` Frontend Monolith: Oversized Files, 260+ `window` Globals & 490+ Inline Event Handlers
-- **Locations:** [app/static/js/views.js](app/static/js/views.js) (5,020 LOC / 214 KB), [app/static/js/modals.js](app/static/js/modals.js) (3,008 LOC / 118 KB), [app/static/js/grid-designer.js](app/static/js/grid-designer.js) (1,623 LOC), [app/static/js/unit-setup-wizard.js](app/static/js/unit-setup-wizard.js) (1,305 LOC), [app/static/js/mobile-views.js](app/static/js/mobile-views.js) (1,214 LOC), [app/static/js/mobile-unit-setup.js](app/static/js/mobile-unit-setup.js) (1,186 LOC), [app/static/css/app.css](app/static/css/app.css) (10,526 LOC / 206 KB), [app/static/index.html](app/static/index.html) (1,324 LOC), [app/static/js/app.js](app/static/js/app.js#L570-L836)
+### 13. `[PARTIAL — INLINE HANDLERS REMOVED & VIEWS/MODALS SPLIT; CSS/REMAINING LARGE MODULES & BUNDLER PENDING]` Frontend Monolith: Oversized Files, `window` Globals & Inline Event Handlers
+- **Locations:** [app/static/js/views.js](app/static/js/views.js) (now a 10-LOC barrel over `home-view.js`, `unit-view.js`, `drawer-view.js`, `item-detail-view.js`, `catalog-view.js`, `views-shared.js`), [app/static/js/modals.js](app/static/js/modals.js) (now a 7-LOC barrel over `rapid-entry-modal.js`, `utility-modals.js`, `item-storage-modals.js`, etc.), [app/static/js/grid-designer.js](app/static/js/grid-designer.js) (1,709 LOC), [app/static/js/unit-setup-wizard.js](app/static/js/unit-setup-wizard.js) (1,313 LOC), [app/static/js/mobile-views.js](app/static/js/mobile-views.js) (1,795 LOC), [app/static/js/mobile-unit-setup.js](app/static/js/mobile-unit-setup.js) (1,815 LOC), [app/static/css/app.css](app/static/css/app.css) (11,893 LOC), [app/static/index.html](app/static/index.html) (1,766 LOC), [app/static/js/app.js](app/static/js/app.js#L1283-L1287)
+- **Current Status:** All inline `onclick=` / `onchange=` attributes have been removed (0 remain across `app/static/`), replaced by delegated `data-*-action` handlers (`events.js`), unlocking strict `script-src 'self'` CSP on all HTML routes. `views.js` and `modals.js` have been decomposed into focused feature modules. Remaining deferred items: `app.js` still attaches `APP_ACTIONS` and `state` to `window` for console/backwards compatibility, `app.css` and the mobile/grid modules remain large without a bundler, and `.innerHTML` templates still rely on `escapeHtml()` discipline.
 - **Issue:**
   - `views.js` (5,020 lines) and `modals.js` (3,008 lines) combine data fetching, state mutation, HTML string templating, and DOM event handling in giant procedural files.
   - `app.js` attaches **~265 functions directly to `window`** via `Object.assign(window, ...)` to wire up **~490 inline `onclick=` / `onchange=` attributes** across `index.html` (182) and template strings (`views.js`: 211, `grid-designer.js`: 42, `mobile-views.js`: 32, `modals.js`: 14).
@@ -182,7 +183,7 @@
 - **Standard:** Pin exact versions with hashes in a lockfile and separate runtime vs dev/test dependency groups in `pyproject.toml`.
 
 ### 23. `[PARTIAL — PYPROJECT RUFF/MYPY CONFIG ADDED; CI/BUNDLER PENDING]` Missing Static Analysis, Type Checking, Frontend Build Pipeline & CI/CD
-- **Locations:** Repository root (no `pyproject.toml`, `ruff.toml`, `mypy.ini`, `package.json`, `tsconfig.json`, `Dockerfile`, or `.github/workflows/`)
+- **Locations:** Repository root (`pyproject.toml` now configures `ruff` and `mypy`; still no `package.json`, `tsconfig.json`, `Dockerfile`, or `.github/workflows/`)
 - **Issue:** There is no automated linting (`ruff`), formatting (`ruff format`), static type checking (`mypy` / `pyright`), security scanning (`bandit` / `pip-audit`), frontend type checking/bundling/minification, or CI pipeline running tests on every commit/PR. Additionally, `pytest.ini` globally silences all `DeprecationWarning`s (`ignore::DeprecationWarning`), hiding upcoming library breaking changes.
 - **Standard:** Add `pyproject.toml` configuring `ruff` + `mypy --strict` + `pytest` (filtering only targeted third-party warnings), a frontend build/lint step, and a CI workflow gating merges on lint + typecheck + tests + dependency audit.
 
@@ -202,8 +203,8 @@
 - **Standard:** Support pluggable backup backends (SQLite / `pg_dump`) and optionally bundle or snapshot upload assets alongside DB backups with manifest checksums.
 
 ### 27. Manual Service Worker Cache Versioning & No Content-Hashed Assets
-- **Locations:** [app/static/sw.js](app/static/sw.js#L1-L34)
-- **Issue:** `CACHE_NAME = 'wims-shell-v50'` and `APP_SHELL_URLS` are maintained by hand. Any newly added static file or edit without a manual bump risks stale client caches or broken offline shells.
+- **Locations:** [app/static/sw.js](app/static/sw.js#L1-L99)
+- **Issue:** `CACHE_NAME = 'wims-shell-v71'` and `APP_SHELL_URLS` are maintained by hand. Any newly added static file or edit without a manual bump risks stale client caches or broken offline shells.
 - **Standard:** Generate content-hashed asset filenames and the precache manifest automatically via a frontend build step (e.g., Vite + Workbox).
 
 ### 28. N+1 Lazy-Loading Hazard on ORM `Location.get_breadcrumbs()`
