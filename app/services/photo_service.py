@@ -33,9 +33,13 @@ _ZIP_MAGICS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 
 
 class PhotoService:
+    _UPLOADS_BYTES_CACHE_TTL_SECONDS = 30.0
+
     def __init__(self) -> None:
         self._cleanup_lock = threading.Lock()
         self._inflight_refs: dict[str, int] = {}
+        self._uploads_bytes_lock = threading.Lock()
+        self._uploads_bytes_cache: Optional[tuple[Path, tuple[int, int, int, int], int, float]] = None
         Image.MAX_IMAGE_PIXELS = settings.MAX_IMAGE_PIXELS
         settings.init_directories()
 
@@ -63,15 +67,38 @@ class PhotoService:
                     self._inflight_refs.pop(url, None)
 
     @staticmethod
-    def _current_uploads_bytes() -> int:
+    def _upload_dir_mtime_sig(upload_root: Path) -> tuple[int, int, int, int]:
+        sig: list[int] = []
+        for path in (upload_root, settings.ORIGINALS_DIR, settings.THUMBNAILS_DIR, settings.ATTACHMENTS_DIR):
+            try:
+                sig.append(path.stat().st_mtime_ns)
+            except OSError:
+                sig.append(0)
+        return (sig[0], sig[1], sig[2], sig[3])
+
+    def invalidate_uploads_bytes_cache(self) -> None:
+        with self._uploads_bytes_lock:
+            self._uploads_bytes_cache = None
+
+    def _current_uploads_bytes(self) -> int:
         upload_root = settings.UPLOAD_DIR
         if not upload_root.exists():
             return 0
+        sig = self._upload_dir_mtime_sig(upload_root)
+        now = time.monotonic()
+        with self._uploads_bytes_lock:
+            cached = self._uploads_bytes_cache
+            if cached is not None and cached[0] == upload_root and cached[1] == sig and now < cached[3]:
+                return cached[2]
+
         total = 0
         for p in upload_root.rglob("*"):
-            if p.is_file():
+            if p.is_file() and not p.name.startswith("."):
                 with suppress(OSError):
                     total += p.stat().st_size
+
+        with self._uploads_bytes_lock:
+            self._uploads_bytes_cache = (upload_root, sig, total, time.monotonic() + self._UPLOADS_BYTES_CACHE_TTL_SECONDS)
         return total
 
     def _enforce_upload_quota(self, incoming_bytes: int) -> None:
@@ -188,7 +215,7 @@ class PhotoService:
 
                 save_image.save(tmp_orig, format=pil_save_format, **save_kwargs)
 
-                thumb_img = transposed.copy()
+                thumb_img = save_image.copy()
                 if thumb_img.mode not in ("RGB", "L"):
                     thumb_img = thumb_img.convert("RGB")
                 thumb_img.thumbnail(
@@ -199,6 +226,7 @@ class PhotoService:
 
             os.replace(tmp_orig, orig_path)
             os.replace(tmp_thumb, thumb_path)
+            self.invalidate_uploads_bytes_cache()
         except Exception as exc:
             tmp_orig.unlink(missing_ok=True)
             tmp_thumb.unlink(missing_ok=True)
@@ -271,10 +299,18 @@ class PhotoService:
                 Image.Resampling.LANCZOS,
             )
             thumb_img.save(tmp_thumb, format="WEBP", quality=82)
+            self._enforce_upload_quota(tmp_orig.stat().st_size + tmp_thumb.stat().st_size)
 
             os.replace(tmp_orig, orig_path)
             os.replace(tmp_thumb, thumb_path)
+            self.invalidate_uploads_bytes_cache()
             out_w, out_h = save_image.size
+        except PayloadTooLargeError:
+            tmp_orig.unlink(missing_ok=True)
+            tmp_thumb.unlink(missing_ok=True)
+            orig_path.unlink(missing_ok=True)
+            thumb_path.unlink(missing_ok=True)
+            raise
         except Exception as exc:
             tmp_orig.unlink(missing_ok=True)
             tmp_thumb.unlink(missing_ok=True)
@@ -301,6 +337,7 @@ class PhotoService:
         """Atomically save generated attachment bytes to ATTACHMENTS_DIR and return metadata."""
         if not raw:
             raise BadRequestError("Generated attachment payload is empty.")
+        self._enforce_upload_quota(len(raw))
         clean_ext = ext.lower() if ext.startswith(".") else f".{ext.lower()}"
         settings.ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
         file_id = uuid.uuid4().hex
@@ -317,6 +354,7 @@ class PhotoService:
         try:
             tmp_path.write_bytes(raw)
             os.replace(tmp_path, target_path)
+            self.invalidate_uploads_bytes_cache()
         except Exception as exc:
             tmp_path.unlink(missing_ok=True)
             target_path.unlink(missing_ok=True)
@@ -398,8 +436,16 @@ class PhotoService:
                 Image.Resampling.LANCZOS,
             )
             thumb_img.save(tmp_thumb, format="WEBP", quality=82)
+            self._enforce_upload_quota(tmp_orig.stat().st_size + tmp_thumb.stat().st_size)
             os.replace(tmp_orig, orig_path)
             os.replace(tmp_thumb, thumb_path)
+            self.invalidate_uploads_bytes_cache()
+        except PayloadTooLargeError:
+            tmp_orig.unlink(missing_ok=True)
+            tmp_thumb.unlink(missing_ok=True)
+            orig_path.unlink(missing_ok=True)
+            thumb_path.unlink(missing_ok=True)
+            raise
         except Exception:
             tmp_orig.unlink(missing_ok=True)
             tmp_thumb.unlink(missing_ok=True)
@@ -459,6 +505,8 @@ class PhotoService:
             if thumb_candidate.is_relative_to(settings.UPLOAD_DIR.resolve()) and thumb_candidate.exists():
                 thumb_candidate.unlink(missing_ok=True)
                 removed = True
+        if removed:
+            self.invalidate_uploads_bytes_cache()
         return removed
 
     def cleanup_unreferenced_photo(self, db: Session, photo_url: Optional[str]) -> bool:
@@ -488,13 +536,13 @@ class PhotoService:
     ) -> None:
         if not file_path or not file_path.startswith("/uploads/"):
             return
-        if file_path.startswith("/uploads/originals/"):
-            self.schedule_photo_cleanup(db, file_path)
-            return
-        pending_files = db.info.setdefault("pending_file_deletes", set())
-        pending_files.add(file_path)
-        if thumbnail_path and thumbnail_path.startswith("/uploads/"):
-            pending_files.add(thumbnail_path)
+        self.schedule_photo_cleanup(db, file_path)
+        if (
+            thumbnail_path
+            and thumbnail_path.startswith("/uploads/")
+            and not file_path.startswith("/uploads/originals/")
+        ):
+            self.schedule_photo_cleanup(db, thumbnail_path)
 
     def schedule_rollback_cleanup(self, db: Session, *file_urls: Optional[str]) -> None:
         rollback_files = db.info.setdefault("rollback_file_deletes", set())
@@ -587,6 +635,7 @@ class PhotoService:
         try:
             tmp_path.write_bytes(raw)
             os.replace(tmp_path, target_path)
+            self.invalidate_uploads_bytes_cache()
         except Exception as exc:
             tmp_path.unlink(missing_ok=True)
             target_path.unlink(missing_ok=True)
@@ -645,7 +694,13 @@ class PhotoService:
                     quality=75,
                     optimize=True,
                 )
+                self._enforce_upload_quota(tmp_path.stat().st_size)
                 os.replace(tmp_path, target_path)
+                self.invalidate_uploads_bytes_cache()
+            except PayloadTooLargeError:
+                tmp_path.unlink(missing_ok=True)
+                target_path.unlink(missing_ok=True)
+                raise
             except Exception as exc:
                 tmp_path.unlink(missing_ok=True)
                 target_path.unlink(missing_ok=True)
@@ -696,15 +751,99 @@ class PhotoService:
                 removed += 1
         return removed
 
+    def sweep_orphan_uploads(
+        self,
+        db: Session,
+        *,
+        min_age_hours: float = 72.0,
+        dry_run: bool = True,
+        sample_limit: int = 50,
+    ) -> dict[str, Any]:
+        """Conservatively report (dry_run=True) or delete aged, unreferenced upload files.
+
+        Covers doc_*, stitch_*, scan_*, ai_crop_*, and any other unreferenced files in
+        originals/ and attachments/. Active capture_sessions and label_scan_sessions are
+        treated as live references. Refuses to run against an empty database.
+        """
+        effective_min_age_hours = max(0.0, float(min_age_hours))
+        summary: dict[str, Any] = {
+            "dry_run": bool(dry_run),
+            "min_age_hours": effective_min_age_hours,
+            "scanned_count": 0,
+            "candidate_count": 0,
+            "deleted_count": 0,
+            "bytes_reclaimed": 0,
+            "would_reclaim_bytes": 0,
+            "skipped_referenced_count": 0,
+            "skipped_recent_count": 0,
+            "sample_paths": [],
+        }
+        has_items = (db.execute(select(func.count(Item.id))).scalar() or 0) > 0
+        has_locations = (db.execute(select(func.count(Location.id))).scalar() or 0) > 0
+        if not has_items and not has_locations:
+            return summary
+
+        referenced_urls = item_repository.collect_all_referenced_upload_urls(db)
+        cutoff = time.time() - (effective_min_age_hours * 3600.0)
+        targets = (
+            (settings.ORIGINALS_DIR, "/uploads/originals/"),
+            (settings.ATTACHMENTS_DIR, "/uploads/attachments/"),
+        )
+        for directory, url_prefix in targets:
+            if not directory.exists():
+                continue
+            for path in sorted(directory.iterdir(), key=lambda p: p.name):
+                try:
+                    if path.is_symlink() or not path.is_file() or path.name.startswith("."):
+                        continue
+                    stat_info = path.stat()
+                except OSError:
+                    continue
+
+                summary["scanned_count"] += 1
+                if stat_info.st_mtime > cutoff:
+                    summary["skipped_recent_count"] += 1
+                    continue
+
+                url = f"{url_prefix}{path.name}"
+                entry_bytes = stat_info.st_size
+                if url_prefix == "/uploads/originals/":
+                    thumb_candidate = settings.THUMBNAILS_DIR / f"{path.stem}_thumb.webp"
+                    if thumb_candidate.exists() and thumb_candidate.is_file() and not thumb_candidate.is_symlink():
+                        with suppress(OSError):
+                            entry_bytes += thumb_candidate.stat().st_size
+
+                with self._cleanup_lock:
+                    if self._inflight_refs.get(url, 0) > 0 or url in referenced_urls:
+                        summary["skipped_referenced_count"] += 1
+                        continue
+                    summary["candidate_count"] += 1
+                    summary["would_reclaim_bytes"] += entry_bytes
+                    if len(summary["sample_paths"]) < sample_limit:
+                        summary["sample_paths"].append(url)
+                    if not dry_run and self.delete_upload_url(url):
+                        summary["deleted_count"] += 1
+                        summary["bytes_reclaimed"] += entry_bytes
+
+        if not dry_run and summary["deleted_count"]:
+            logger.info(
+                "Orphan upload sweep removed %d file(s), reclaimed %d bytes (min_age_hours=%.1f).",
+                summary["deleted_count"],
+                summary["bytes_reclaimed"],
+                effective_min_age_hours,
+            )
+        return summary
+
     def delete_attachment_files(self, db: Session, file_path: Optional[str], thumbnail_path: Optional[str] = None) -> None:
         if not file_path or not file_path.startswith("/uploads/"):
             return
-        if file_path.startswith("/uploads/originals/"):
-            self.cleanup_unreferenced_photo(db, file_path)
-            return
-        self.delete_upload_url(file_path)
-        if thumbnail_path:
-            self.delete_upload_url(thumbnail_path)
+        self.cleanup_unreferenced_photo(db, file_path)
+        if (
+            thumbnail_path
+            and thumbnail_path.startswith("/uploads/")
+            and not file_path.startswith("/uploads/originals/")
+        ):
+            self.cleanup_unreferenced_photo(db, thumbnail_path)
 
 
 photo_service = PhotoService()
@@ -718,13 +857,22 @@ def _run_deferred_session_file_cleanups(session: Session) -> None:
     photo_urls = list(session.info.pop("pending_photo_cleanups", ()))
 
     for file_url in direct_files:
-        photo_service.delete_upload_url(file_url)
+        try:
+            photo_service.delete_upload_url(file_url)
+        except Exception as exc:
+            logger.warning("Deferred file cleanup failed for %s: %s", Path(file_url).name, exc)
 
     if photo_urls:
-        bind = session.get_bind()
-        with Session(bind=bind) as check_db:
-            for photo_url in photo_urls:
-                photo_service.cleanup_unreferenced_photo(check_db, photo_url)
+        try:
+            bind = session.get_bind()
+            with Session(bind=bind) as check_db:
+                for photo_url in photo_urls:
+                    try:
+                        photo_service.cleanup_unreferenced_photo(check_db, photo_url)
+                    except Exception as exc:
+                        logger.warning("Deferred photo cleanup failed for %s: %s", Path(photo_url).name, exc)
+        except Exception as exc:
+            logger.warning("Deferred photo cleanup session failed: %s", exc)
 
 
 @event.listens_for(Session, "after_rollback")
@@ -734,4 +882,7 @@ def _run_rollback_session_file_cleanups(session: Session) -> None:
     session.info.pop("pending_photo_cleanups", None)
     rollback_files = list(session.info.pop("rollback_file_deletes", ()))
     for file_url in rollback_files:
-        photo_service.delete_upload_url(file_url)
+        try:
+            photo_service.delete_upload_url(file_url)
+        except Exception as exc:
+            logger.warning("Rollback file cleanup failed for %s: %s", Path(file_url).name, exc)

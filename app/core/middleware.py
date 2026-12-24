@@ -1,17 +1,17 @@
 import re
 import time
 import uuid
+import anyio
 from fastapi import status
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.config import settings
 from app.core.exceptions import _error_payload
-from app.core.logging_config import log_security_event, logger, request_id_ctx
+from app.core.logging_config import log_security_event, logger, redact_log_path, request_id_ctx
 from app.core.rate_limit import match_rate_limit_bucket, rate_limiter
 from app.core.security import (
     SESSION_SCOPE_FULL,
-    get_request_identity,
     has_pin_header_credentials,
     is_allowed_request_host,
     is_auth_enabled,
@@ -20,16 +20,12 @@ from app.core.security import (
     is_request_authorized,
     is_same_origin_mutation,
     resolve_client_ip,
+    resolve_request_identity,
 )
 
 SAFE_REQUEST_ID_RE = re.compile(r"^[a-zA-Z0-9._\-]{1,64}$")
-_SESSION_TOKEN_LOG_RE = re.compile(r"((?:/|-)sessions/)(?!active(?:/|$))[A-Za-z0-9_\-]+")
 _DOWNLOAD_ONLY_ATTACHMENT_EXTS = (".zip", ".doc", ".docx", ".xls", ".xlsx", ".svg")
 _EMBEDDABLE_DOC_EXTS = (".pdf", ".txt", ".md", ".csv", ".json")
-
-
-def redact_log_path(path: str) -> str:
-    return _SESSION_TOKEN_LOG_RE.sub(r"\1<redacted>", path)
 
 
 class SecurityAndRateLimitMiddleware:
@@ -115,7 +111,8 @@ class SecurityAndRateLimitMiddleware:
                     )
                     await resp(scope, receive, send)
                     return
-                if not is_request_authenticated(headers, client_ip):
+                ident = await anyio.to_thread.run_sync(resolve_request_identity, scope, headers, client_ip)
+                if not is_request_authenticated(headers, client_ip, identity=ident):
                     allowed, retry_after = rate_limiter.check(
                         effective_ip, "auth_header", settings.RATE_LIMIT_AUTH_PER_MIN
                     )
@@ -140,19 +137,22 @@ class SecurityAndRateLimitMiddleware:
                         await resp(scope, receive, send)
                         return
 
-            if not is_public_or_qr_scoped_path(method, path) and not is_request_authorized(
-                headers, client_ip, method, path
-            ):
-                log_security_event("auth_unauthorized", client_ip=effective_ip, path=redact_log_path(path))
-                resp = JSONResponse(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    content=_error_payload("unauthorized", "Authentication required."),
+            if not is_public_or_qr_scoped_path(method, path):
+                ident = await anyio.to_thread.run_sync(resolve_request_identity, scope, headers, client_ip)
+                authorized = await anyio.to_thread.run_sync(
+                    lambda: is_request_authorized(headers, client_ip, method, path, identity=ident)
                 )
-                await resp(scope, receive, send)
-                return
+                if not authorized:
+                    log_security_event("auth_unauthorized", client_ip=effective_ip, path=redact_log_path(path))
+                    resp = JSONResponse(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        content=_error_payload("unauthorized", "Authentication required."),
+                    )
+                    await resp(scope, receive, send)
+                    return
 
             if path.startswith("/api/v1/system/"):
-                ident = get_request_identity(headers, client_ip)
+                ident = await anyio.to_thread.run_sync(resolve_request_identity, scope, headers, client_ip)
                 if ident is None or ident.scope != SESSION_SCOPE_FULL or ident.role != "admin":
                     log_security_event(
                         "rbac_forbidden",

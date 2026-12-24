@@ -3,6 +3,8 @@ from ipaddress import ip_address, ip_network
 import os
 import re
 import socket
+import threading
+import time
 from typing import Optional
 from urllib.parse import urlsplit
 import qrcode
@@ -13,6 +15,15 @@ _SCHEME_PREFIX_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]*:")
 _TAILSCALE_CGNAT = ip_network("100.64.0.0/10")
 _LOCAL_HOST_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".ts.net")
 _SINGLE_LABEL_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?$")
+_LAN_IP_CACHE_TTL_SECONDS = 60.0
+_LAN_IP_LOCK = threading.Lock()
+_LAN_IP_CACHE: tuple[str, float] = ("", 0.0)
+
+
+def reset_lan_ip_cache() -> None:
+    global _LAN_IP_CACHE
+    with _LAN_IP_LOCK:
+        _LAN_IP_CACHE = ("", 0.0)
 
 
 def is_allowed_local_host(hostname: str) -> bool:
@@ -120,6 +131,7 @@ def get_lan_ip() -> str:
     Detects the host machine's active local network IPv4 address.
     Honors optional PUBLIC_BASE_URL environment variable or setting.
     """
+    global _LAN_IP_CACHE
     public_override = os.environ.get("PUBLIC_BASE_URL") or settings.PUBLIC_BASE_URL
     if public_override:
         raw = public_override.strip()
@@ -127,12 +139,20 @@ def get_lan_ip() -> str:
         if parsed.hostname:
             return parsed.hostname
 
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("8.8.8.8", 80))
-            return s.getsockname()[0]
-    except Exception:
-        return "127.0.0.1"
+    now = time.monotonic()
+    with _LAN_IP_LOCK:
+        cached_ip, expires_at = _LAN_IP_CACHE
+        if cached_ip and now < expires_at:
+            return cached_ip
+
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("8.8.8.8", 80))
+                detected_ip = s.getsockname()[0]
+        except Exception:
+            detected_ip = "127.0.0.1"
+        _LAN_IP_CACHE = (detected_ip, time.monotonic() + _LAN_IP_CACHE_TTL_SECONDS)
+        return detected_ip
 
 def resolve_effective_base_url(host_header: Optional[str] = None, base_url_param: Optional[str] = None) -> str:
     """

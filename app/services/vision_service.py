@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 import anyio
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
+from pypdf.errors import PdfReadError
 from app.core.config import settings
 from app.core.exceptions import BadRequestError
 from app.core.logging_config import logger
@@ -16,6 +17,37 @@ from app.services.photo_service import photo_service
 
 _GEMINI_MODEL_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,127}$")
 _GENERIC_MODEL_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/\-]{0,127}$")
+
+
+def _extract_provider_text(resp_data: Any, provider: str) -> str:
+    if not isinstance(resp_data, dict):
+        raise ValueError("Malformed AI provider response.")
+    if provider == "gemini":
+        candidates = resp_data.get("candidates")
+        if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
+            raise ValueError("Malformed Gemini response: missing candidates.")
+        content = candidates[0].get("content")
+        parts = content.get("parts") if isinstance(content, dict) else None
+        if not isinstance(parts, list) or not parts or not isinstance(parts[0], dict):
+            raise ValueError("Malformed Gemini response: missing content parts.")
+        text = parts[0].get("text")
+        if not isinstance(text, str):
+            raise ValueError("Malformed Gemini response: missing text.")
+        return text
+    if provider == "openai":
+        choices = resp_data.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise ValueError("Malformed OpenAI response: missing choices.")
+        message = choices[0].get("message")
+        text = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(text, str):
+            raise ValueError("Malformed OpenAI response: missing content.")
+        return text
+    message = resp_data.get("message")
+    raw = (message.get("content") if isinstance(message, dict) else None) or resp_data.get("response") or ""
+    if not isinstance(raw, str):
+        raise ValueError("Malformed Ollama response.")
+    return raw
 
 
 def _validate_model_name(model: str, provider: str) -> str:
@@ -575,7 +607,7 @@ class VisionService:
                 message=f"Gemini vision returned HTTP {resp.status_code}. Verify your GEMINI_API_KEY.",
             )
         resp_data = resp.json()
-        text_content = resp_data["candidates"][0]["content"]["parts"][0]["text"]
+        text_content = _extract_provider_text(resp_data, "gemini")
         parsed = _extract_json_object(text_content)
         detected = _parse_detected_items(parsed)
         group_name, group_cat = _parse_group_metadata(parsed)
@@ -620,7 +652,7 @@ class VisionService:
                 message=f"OpenAI vision returned HTTP {resp.status_code}. Verify your OPENAI_API_KEY.",
             )
         resp_data = resp.json()
-        text_content = resp_data["choices"][0]["message"]["content"]
+        text_content = _extract_provider_text(resp_data, "openai")
         parsed = _extract_json_object(text_content)
         detected = _parse_detected_items(parsed)
         group_name, group_cat = _parse_group_metadata(parsed)
@@ -931,44 +963,45 @@ class VisionService:
         import shutil
         import tempfile
 
-        reader = PdfReader(str(pdf_path))
-        text_chunks: List[str] = []
-        for idx, page in enumerate(reader.pages[:max_pages]):
-            try:
-                page_text = (page.extract_text() or "").strip()
-            except Exception:
-                page_text = ""
-            if page_text:
-                text_chunks.append(f"--- Page {idx + 1} ---\n{page_text}")
-        combined_text = "\n\n".join(text_chunks).strip()
-        if len(combined_text) >= 40:
-            return combined_text, []
-
-        # Scanned / image-only PDF fallback: extract embedded images to temporary files lazily
         extracted_images: List[Path] = []
         tmp_dir: Optional[Path] = None
         try:
-            for p_idx, page in enumerate(reader.pages[:max_pages]):
-                if len(extracted_images) >= max_images:
-                    break
-                try:
-                    imgs = list(getattr(page, "images", []) or [])
-                except Exception:
-                    imgs = []
-                for i_idx, img_obj in enumerate(imgs):
+            with open(pdf_path, "rb") as src_fh:
+                reader = PdfReader(src_fh)
+                text_chunks: List[str] = []
+                for idx, page in enumerate(reader.pages[:max_pages]):
+                    try:
+                        page_text = (page.extract_text() or "").strip()
+                    except Exception:
+                        page_text = ""
+                    if page_text:
+                        text_chunks.append(f"--- Page {idx + 1} ---\n{page_text}")
+                combined_text = "\n\n".join(text_chunks).strip()
+                if len(combined_text) >= 40:
+                    return combined_text, []
+
+                # Scanned / image-only PDF fallback: extract embedded images to temporary files lazily
+                for p_idx, page in enumerate(reader.pages[:max_pages]):
                     if len(extracted_images) >= max_images:
                         break
-                    data = getattr(img_obj, "data", None)
-                    if not data:
-                        continue
-                    if tmp_dir is None:
-                        tmp_dir = Path(tempfile.mkdtemp(prefix="wims_pdf_img_"))
-                    suffix = Path(getattr(img_obj, "name", "") or "img.jpg").suffix.lower()
-                    if suffix not in _MIME_BY_SUFFIX:
-                        suffix = ".jpg"
-                    out_path = tmp_dir / f"p{p_idx + 1}_{i_idx + 1}{suffix}"
-                    out_path.write_bytes(data)
-                    extracted_images.append(out_path)
+                    try:
+                        imgs = list(getattr(page, "images", []) or [])
+                    except Exception:
+                        imgs = []
+                    for i_idx, img_obj in enumerate(imgs):
+                        if len(extracted_images) >= max_images:
+                            break
+                        data = getattr(img_obj, "data", None)
+                        if not data:
+                            continue
+                        if tmp_dir is None:
+                            tmp_dir = Path(tempfile.mkdtemp(prefix="wims_pdf_img_"))
+                        suffix = Path(getattr(img_obj, "name", "") or "img.jpg").suffix.lower()
+                        if suffix not in _MIME_BY_SUFFIX:
+                            suffix = ".jpg"
+                        out_path = tmp_dir / f"p{p_idx + 1}_{i_idx + 1}{suffix}"
+                        out_path.write_bytes(data)
+                        extracted_images.append(out_path)
         except Exception:
             if tmp_dir is not None:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -1029,7 +1062,7 @@ class VisionService:
                         model_used=safe_model,
                         message=f"Gemini returned HTTP {resp.status_code} while reading PDF.",
                     )
-                raw_content = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                raw_content = _extract_provider_text(resp.json(), "gemini")
             elif selected == "openai":
                 if not openai_key:
                     return VisionAnalysisResponse(
@@ -1061,7 +1094,7 @@ class VisionService:
                         model_used=safe_model,
                         message=f"OpenAI returned HTTP {resp.status_code} while reading PDF.",
                     )
-                raw_content = resp.json()["choices"][0]["message"]["content"]
+                raw_content = _extract_provider_text(resp.json(), "openai")
             else:
                 if not settings.ALLOW_LOCAL_OLLAMA:
                     return VisionAnalysisResponse(
@@ -1091,8 +1124,7 @@ class VisionService:
                         model_used=safe_model,
                         message=f"Local model ({safe_model}) returned HTTP {resp.status_code}{suffix}.",
                     )
-                resp_data = resp.json()
-                raw_content = (resp_data.get("message") or {}).get("content") or resp_data.get("response") or ""
+                raw_content = _extract_provider_text(resp.json(), "local")
 
             parsed = _extract_json_object(raw_content)
             detected = _parse_detected_items(parsed)
@@ -1118,7 +1150,7 @@ class VisionService:
                 provider_used=selected,
                 message=f"Could not reach {selected} AI model ({exc.__class__.__name__}). You can still enter items manually.",
             )
-        except (json.JSONDecodeError, ValueError, KeyError) as exc:
+        except (json.JSONDecodeError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             logger.warning("PDF AI analysis (%s) response parse failed: %s", selected, exc)
             return VisionAnalysisResponse(
                 status="fallback",
@@ -1147,9 +1179,17 @@ class VisionService:
                 message="PDF file could not be read.",
             )
 
-        extracted_text, extracted_images = await anyio.to_thread.run_sync(
-            self._extract_pdf_text_and_images, pdf_path
-        )
+        try:
+            extracted_text, extracted_images = await anyio.to_thread.run_sync(
+                self._extract_pdf_text_and_images, pdf_path
+            )
+        except (PdfReadError, OSError, ValueError) as exc:
+            logger.warning("Failed to read PDF %s: %s", pdf_path.name, exc)
+            return VisionAnalysisResponse(
+                status="fallback",
+                items=[],
+                message="PDF file could not be read or is encrypted.",
+            )
         try:
             if len(extracted_text) >= 40:
                 return await self._analyze_pdf_text(

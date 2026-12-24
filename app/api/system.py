@@ -15,6 +15,7 @@ from app.schemas.system import (
     BackupResponse,
     BackupStatusResponse,
     BackupSummary,
+    CleanupOrphanUploadsResponse,
     CleanupUnusedCropsResponse,
     HealthResponse,
 )
@@ -125,4 +126,26 @@ def cleanup_unused_crops(
 ) -> CleanupUnusedCropsResponse:
     count = photo_service.sweep_orphan_ai_crops(db, max_age_seconds=min_age_hours * 3600, dry_run=dry_run)
     return CleanupUnusedCropsResponse(dry_run=dry_run, unused_crops=count)
+
+
+@router.post("/system/cleanup-orphan-uploads", response_model=CleanupOrphanUploadsResponse)
+def cleanup_orphan_uploads(
+    dry_run: bool = Query(default=True, description="Report orphan uploads without deleting; pass false to delete."),
+    min_age_hours: float = Query(default=72.0, ge=1.0, le=24.0 * 365),
+    db: Session = Depends(get_db),
+) -> CleanupOrphanUploadsResponse:
+    result = photo_service.sweep_orphan_uploads(
+        db,
+        min_age_hours=min_age_hours,
+        dry_run=dry_run,
+    )
+    log_security_event(
+        "cleanup_orphan_uploads",
+        dry_run=result["dry_run"],
+        min_age_hours=result["min_age_hours"],
+        candidate_count=result["candidate_count"],
+        deleted_count=result["deleted_count"],
+        bytes_reclaimed=result["bytes_reclaimed"],
+    )
+    return CleanupOrphanUploadsResponse(**result)
 

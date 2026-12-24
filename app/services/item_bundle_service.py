@@ -378,6 +378,8 @@ class ItemBundleService:
             disk_p = photo_service.resolve_safe_upload_path(cleaned)
             if not disk_p.exists() or not disk_p.is_file():
                 continue
+            if disk_p.suffix.lower() not in ALLOWED_EXTENSIONS:
+                raise BadRequestError("photo_paths entries must reference supported image files.")
             if cleaned in seen_img_paths:
                 continue
             seen_img_paths.add(cleaned)
@@ -391,6 +393,8 @@ class ItemBundleService:
             ai_image_paths.append(disk_p)
 
         # 2. Save uploaded files, splitting images vs PDFs/docs
+        newly_saved_paths: List[str] = []
+
         def _save_uploaded_files() -> None:
             for up in (files or []):
                 if not up or not up.filename:
@@ -399,6 +403,7 @@ class ItemBundleService:
                 if ext in ALLOWED_EXTENSIONS:
                     res = photo_service.process_and_save(up)
                     orig = res["original_path"]
+                    newly_saved_paths.append(orig)
                     if orig not in seen_img_paths:
                         seen_img_paths.add(orig)
                         saved_images.append(
@@ -412,6 +417,7 @@ class ItemBundleService:
                 else:
                     meta = photo_service.process_and_save_attachment(up)
                     doc_path = meta["file_path"]
+                    newly_saved_paths.append(doc_path)
                     disk_doc = photo_service.resolve_safe_upload_path(doc_path)
                     att_type = meta.get("attachment_type") or "document"
                     base_title = Path(meta["filename"]).stem.replace("_", " ").replace("-", " ").strip()[:200] or None
@@ -584,6 +590,10 @@ class ItemBundleService:
                 model_used=model_used,
                 message=f"Autofilled item details from your sources ({model_used}).",
             )
+        except Exception:
+            for saved_url in newly_saved_paths:
+                photo_service.delete_upload_url(saved_url)
+            raise
         finally:
             for td in temp_dirs:
                 shutil.rmtree(td, ignore_errors=True)

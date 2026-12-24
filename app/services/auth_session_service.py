@@ -2,17 +2,30 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import secrets
+import sys
 import threading
+import time
 from typing import Optional
 from sqlalchemy import delete, func, inspect, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.core.exceptions import AppError, BadRequestError, ConflictError, NotFoundError
 from app.models.session import AuthSessionRecord, UserRecord
 
 _REVOCATION_LOCK = threading.Lock()
-_REVOKED_TOKEN_HASHES: set[str] = set()
+_REGISTER_LOCK = threading.Lock()
+_REVOKED_TOKEN_EXPIRIES: dict[str, float] = {}
+_REVOCATION_CACHE_OVERFLOW = False
+_BOUND_ENGINE: Optional[Engine] = None
 _MAX_REVOKED_CACHE = 20_000
+
+
+def get_auth_engine() -> Optional[Engine]:
+    main_mod = sys.modules.get("app.main")
+    if main_mod is not None and getattr(main_mod, "engine", None) is not None:
+        return main_mod.engine
+    return _BOUND_ENGINE
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -55,40 +68,103 @@ def is_token_revoked(token: Optional[str]) -> bool:
     if not token:
         return False
     digest = token_hash(token)
+    now_ts = time.time()
     with _REVOCATION_LOCK:
-        return digest in _REVOKED_TOKEN_HASHES
+        exp = _REVOKED_TOKEN_EXPIRIES.get(digest)
+        if exp is not None:
+            if exp > now_ts:
+                return True
+            _REVOKED_TOKEN_EXPIRIES.pop(digest, None)
+        overflow = _REVOCATION_CACHE_OVERFLOW
+    if overflow:
+        eng = get_auth_engine()
+        if eng is not None:
+            with Session(bind=eng) as db:
+                hit = db.execute(
+                    select(AuthSessionRecord.id)
+                    .where(
+                        AuthSessionRecord.token_hash == digest,
+                        AuthSessionRecord.revoked_at.is_not(None),
+                    )
+                    .limit(1)
+                ).scalar_one_or_none()
+                if hit is not None:
+                    return True
+    return False
 
 
-def mark_token_hash_revoked(digest: str) -> None:
+def mark_token_hash_revoked(digest: str, expires_at: Optional[float] = None) -> None:
+    global _REVOCATION_CACHE_OVERFLOW
     if not digest:
         return
+    now_ts = time.time()
+    exp_ts = (
+        float(expires_at)
+        if expires_at is not None
+        else (now_ts + max(60, int(settings.WIMS_SESSION_TTL_SECONDS)))
+    )
+    if exp_ts <= now_ts:
+        return
     with _REVOCATION_LOCK:
-        if len(_REVOKED_TOKEN_HASHES) >= _MAX_REVOKED_CACHE:
-            _REVOKED_TOKEN_HASHES.clear()
-        _REVOKED_TOKEN_HASHES.add(digest)
+        existing = _REVOKED_TOKEN_EXPIRIES.get(digest)
+        if existing is not None:
+            _REVOKED_TOKEN_EXPIRIES[digest] = max(existing, exp_ts)
+            return
+        if len(_REVOKED_TOKEN_EXPIRIES) >= _MAX_REVOKED_CACHE:
+            expired_keys = [k for k, v in _REVOKED_TOKEN_EXPIRIES.items() if v <= now_ts]
+            for k in expired_keys:
+                del _REVOKED_TOKEN_EXPIRIES[k]
+        if len(_REVOKED_TOKEN_EXPIRIES) >= _MAX_REVOKED_CACHE:
+            _REVOCATION_CACHE_OVERFLOW = True
+            return
+        _REVOKED_TOKEN_EXPIRIES[digest] = exp_ts
 
 
 def reset_revocation_cache() -> None:
+    global _REVOCATION_CACHE_OVERFLOW
     with _REVOCATION_LOCK:
-        _REVOKED_TOKEN_HASHES.clear()
+        _REVOKED_TOKEN_EXPIRIES.clear()
+        _REVOCATION_CACHE_OVERFLOW = False
 
 
 def load_revocations_from_engine(engine: Engine) -> None:
+    global _BOUND_ENGINE, _REVOCATION_CACHE_OVERFLOW
+    _BOUND_ENGINE = engine
     with engine.connect() as conn:
         if "auth_sessions" not in inspect(conn).get_table_names():
             return
         now = datetime.now(timezone.utc)
         now_cmp = now.replace(tzinfo=None) if engine.dialect.name == "sqlite" else now
         rows = conn.execute(
-            select(AuthSessionRecord.token_hash).where(
+            select(AuthSessionRecord.token_hash, AuthSessionRecord.expires_at).where(
                 AuthSessionRecord.revoked_at.is_not(None),
                 AuthSessionRecord.expires_at > now_cmp,
             )
-        ).scalars().all()
+        ).all()
         with _REVOCATION_LOCK:
-            _REVOKED_TOKEN_HASHES.clear()
-            for th in rows:
-                _REVOKED_TOKEN_HASHES.add(str(th))
+            _REVOKED_TOKEN_EXPIRIES.clear()
+            _REVOCATION_CACHE_OVERFLOW = False
+            for th, exp in rows:
+                if len(_REVOKED_TOKEN_EXPIRIES) >= _MAX_REVOKED_CACHE:
+                    _REVOCATION_CACHE_OVERFLOW = True
+                    break
+                _REVOKED_TOKEN_EXPIRIES[str(th)] = _as_utc(exp).timestamp()
+
+
+def get_active_user_role(user_id: int) -> Optional[str]:
+    eng = get_auth_engine()
+    if eng is None:
+        return None
+    with Session(bind=eng) as db:
+        row = db.execute(
+            select(UserRecord.role, UserRecord.is_active).where(UserRecord.id == user_id)
+        ).one_or_none()
+        if row is None:
+            return None
+        role, is_active = row
+        if not is_active:
+            return None
+        return "admin" if role == "admin" else "member"
 
 
 class AuthSessionService:
@@ -119,6 +195,43 @@ class AuthSessionService:
         db.flush()
         db.refresh(user)
         return user
+
+    def register_user_locked(
+        self,
+        db: Session,
+        *,
+        username: str,
+        password: str,
+        desired_role: Optional[str],
+        accounts_mode: bool,
+        allow_self_registration: bool,
+        caller_is_admin: bool,
+        auth_enabled: bool,
+    ) -> UserRecord:
+        with _REGISTER_LOCK:
+            db.expire_all()
+            total_users = self.count_users(db)
+            if accounts_mode and total_users > 0 and not allow_self_registration and not caller_is_admin:
+                raise AppError(
+                    "Self-registration is disabled.",
+                    status_code=403,
+                    error_code="registration_disabled",
+                )
+            if not accounts_mode and auth_enabled and not caller_is_admin:
+                raise AppError(
+                    "Administrator authentication required.",
+                    status_code=401,
+                    error_code="unauthorized",
+                )
+            user = self.create_user(
+                db,
+                username=username,
+                password=password,
+                role=desired_role,
+            )
+            db.commit()
+            db.refresh(user)
+            return user
 
     def authenticate_user(self, db: Session, username: str, password: str) -> Optional[UserRecord]:
         clean_user = (username or "").strip().lower()
@@ -202,17 +315,29 @@ class AuthSessionService:
             for r in rows
         ]
 
-    def revoke_session_by_token(self, db: Session, token: Optional[str]) -> bool:
+    def revoke_session_by_token(
+        self,
+        db: Session,
+        token: Optional[str],
+        *,
+        allow_unrecorded_exp: Optional[float] = None,
+    ) -> bool:
         if not token:
             return False
         th = token_hash(token)
-        mark_token_hash_revoked(th)
         rec = db.execute(select(AuthSessionRecord).where(AuthSessionRecord.token_hash == th)).scalar_one_or_none()
-        if rec is None or rec.revoked_at is not None:
-            return False
-        rec.revoked_at = _db_ts(db, datetime.now(timezone.utc))
-        db.flush()
-        return True
+        if rec is not None:
+            exp_ts = _as_utc(rec.expires_at).timestamp()
+            was_active = rec.revoked_at is None
+            if was_active:
+                rec.revoked_at = _db_ts(db, datetime.now(timezone.utc))
+                db.flush()
+            mark_token_hash_revoked(th, expires_at=exp_ts)
+            return was_active
+        if allow_unrecorded_exp is not None and allow_unrecorded_exp > time.time():
+            mark_token_hash_revoked(th, expires_at=allow_unrecorded_exp)
+            return True
+        return False
 
     def revoke_session_by_id(
         self,
@@ -227,7 +352,7 @@ class AuthSessionService:
             raise NotFoundError("Session not found.")
         if not is_admin and rec.user_id != user_id:
             raise AppError("Not authorized to revoke another user's session.", status_code=403, error_code="forbidden")
-        mark_token_hash_revoked(rec.token_hash)
+        mark_token_hash_revoked(rec.token_hash, expires_at=_as_utc(rec.expires_at).timestamp())
         if rec.revoked_at is None:
             rec.revoked_at = _db_ts(db, datetime.now(timezone.utc))
             db.flush()
@@ -239,7 +364,7 @@ class AuthSessionService:
             stmt = stmt.where(AuthSessionRecord.user_id == user_id)
         rows = db.execute(stmt).scalars().all()
         for r in rows:
-            mark_token_hash_revoked(r.token_hash)
+            mark_token_hash_revoked(r.token_hash, expires_at=_as_utc(r.expires_at).timestamp())
             r.revoked_at = now_ts
         db.flush()
         return len(rows)

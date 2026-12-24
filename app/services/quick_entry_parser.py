@@ -3,15 +3,23 @@ from typing import List, Optional
 from app.schemas.item import ItemCreate
 
 _UNIT_PATTERN = r"pcs|pieces|box|boxes|set|sets|kit|kits|pack|packs|rolls?|tubes?|ft|meters?"
+_MAX_PARSED_QTY = 1_000_000
 
 
-def parse_quick_entry_lines(text: str, location_id: int) -> List[ItemCreate]:
+def parse_quick_entry_lines(
+    text: str,
+    location_id: int,
+    *,
+    max_items: Optional[int] = None,
+) -> List[ItemCreate]:
     """Parse pasted quick-entry lines (bullet/numbered/Nx/unit) into ItemCreate payloads."""
     items: List[ItemCreate] = []
     if not text:
         return items
 
     for raw in text.splitlines():
+        if max_items is not None and len(items) >= max_items:
+            break
         line = raw.strip()
         line = re.sub(r"^(?:\d+[\.\)]\s*|[-*•]\s*)", "", line).strip()
         if not line:
@@ -51,6 +59,7 @@ def parse_quick_entry_lines(text: str, location_id: int) -> List[ItemCreate]:
                 name = head.strip()
                 description = tail.strip()[:20_000] or None
 
+        qty = max(1, min(_MAX_PARSED_QTY, qty))
         name = name.strip()[:160]
         if name:
             items.append(

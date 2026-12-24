@@ -3,12 +3,18 @@ import json
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+import re
 import sys
 import threading
 from typing import Any
 from app.core.config import settings
 
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
+_SESSION_TOKEN_LOG_RE = re.compile(r"((?:/|-)sessions/)(?!active(?:/|$))[A-Za-z0-9_\-]+")
+
+
+def redact_log_path(path: str) -> str:
+    return _SESSION_TOKEN_LOG_RE.sub(r"\1<redacted>", path)
 
 
 class RequestIdFilter(logging.Filter):

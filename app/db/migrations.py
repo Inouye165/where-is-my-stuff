@@ -184,6 +184,30 @@ def _migration_012_auth_sessions_and_users(conn: Connection) -> None:
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_auth_sessions_revoked_at ON auth_sessions (revoked_at)"))
 
 
+def _migration_013_query_perf_indexes(conn: Connection) -> None:
+    table_names = set(inspect(conn).get_table_names())
+    if "location_photos" in table_names:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_location_photos_thumbnail_path ON location_photos (thumbnail_path)")
+        )
+    if "item_attachments" in table_names:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_item_attachments_thumbnail_path ON item_attachments (thumbnail_path)")
+        )
+    if "items" in table_names:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_items_location_last_seen ON items (location_id, last_seen_at, id)")
+        )
+    if "audit_logs" in table_names:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_audit_logs_item_recorded ON audit_logs (item_id, recorded_at)")
+        )
+    if "auth_sessions" in table_names:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_auth_sessions_revoked_expires ON auth_sessions (revoked_at, expires_at)")
+        )
+
+
 MIGRATIONS: List[MigrationStep] = [
     (1, "001_initial_schema", _migration_001_initial_schema),
     (2, "002_performance_indexes", _migration_002_performance_indexes),
@@ -197,6 +221,7 @@ MIGRATIONS: List[MigrationStep] = [
     (10, "010_photo_path_indexes", _migration_010_photo_path_indexes),
     (11, "011_placement_spot", _migration_011_placement_spot),
     (12, "012_auth_sessions_and_users", _migration_012_auth_sessions_and_users),
+    (13, "013_query_perf_indexes", _migration_013_query_perf_indexes),
 ]
 
 

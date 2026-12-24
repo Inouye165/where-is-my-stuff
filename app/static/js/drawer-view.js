@@ -450,13 +450,34 @@ let lastQuickAddFeedback = null;
 let drawerInlineRenameId = null;
 let drawerGenericReviewMode = false;
 const drawerActivePhotoIdxByLoc = new Map();
+const DRAWER_PHOTO_ZOOM_DEFAULT = 2.5;
+const DRAWER_PHOTO_ZOOM_MIN = 1.5;
+const DRAWER_PHOTO_ZOOM_MAX = 10;
 const drawerPhotoZoomState = {
   drawerId: null,
   active: false,
-  scale: 2.5,
+  scale: DRAWER_PHOTO_ZOOM_DEFAULT,
   panX: 50,
   panY: 50,
 };
+
+function stepDrawerPhotoZoomScale(currentScale, direction) {
+  const cur = Number(currentScale) || DRAWER_PHOTO_ZOOM_DEFAULT;
+  if (direction > 0) {
+    const step = cur >= 4 ? 1 : 0.5;
+    return Math.min(DRAWER_PHOTO_ZOOM_MAX, Number((cur + step).toFixed(2)));
+  }
+  const step = cur > 4 ? 1 : 0.5;
+  return Math.max(DRAWER_PHOTO_ZOOM_MIN, Number((cur - step).toFixed(2)));
+}
+
+function syncDrawerPhotoZoomButtons(drawerId) {
+  if (typeof document === 'undefined' || !drawerId) return;
+  const zoomOutBtn = document.getElementById(`drawer-photo-zoom-out-btn-${drawerId}`);
+  const zoomInBtn = document.getElementById(`drawer-photo-zoom-in-btn-${drawerId}`);
+  if (zoomOutBtn) zoomOutBtn.disabled = drawerPhotoZoomState.scale <= DRAWER_PHOTO_ZOOM_MIN;
+  if (zoomInBtn) zoomInBtn.disabled = drawerPhotoZoomState.scale >= DRAWER_PHOTO_ZOOM_MAX;
+}
 
 function getSafeActivePhotoIndex(drawerId, totalPhotos) {
   if (!totalPhotos || totalPhotos <= 0) return 0;
@@ -479,13 +500,13 @@ export function selectDrawerShowcasePhoto(drawerId, photoIndex) {
 export function toggleDrawerPhotoMagnify(drawerId, forceState = null) {
   const safeId = Number(drawerId) || state.currentLocationId || lastRenderedDrawerId;
   if (!safeId) return;
-  const nextActive = forceState === null
-    ? !(drawerPhotoZoomState.active && drawerPhotoZoomState.drawerId === safeId)
-    : Boolean(forceState);
+  const nextActive = typeof forceState === 'boolean'
+    ? forceState
+    : !(drawerPhotoZoomState.active && drawerPhotoZoomState.drawerId === safeId);
   drawerPhotoZoomState.drawerId = safeId;
   drawerPhotoZoomState.active = nextActive;
   if (!nextActive) {
-    drawerPhotoZoomState.scale = 2.5;
+    drawerPhotoZoomState.scale = DRAWER_PHOTO_ZOOM_DEFAULT;
     drawerPhotoZoomState.panX = 50;
     drawerPhotoZoomState.panY = 50;
   }
@@ -497,6 +518,39 @@ export function toggleDrawerPhotoMagnify(drawerId, forceState = null) {
       document.getElementById(`drawer-photo-magnify-btn-${safeId}`)?.focus?.();
     }
   }
+}
+
+export function exitDrawerPhotoZoom() {
+  if (!drawerPhotoZoomState.active || !drawerPhotoZoomState.drawerId) {
+    return false;
+  }
+  toggleDrawerPhotoMagnify(drawerPhotoZoomState.drawerId, false);
+  return true;
+}
+
+export function stepDrawerPhotoZoom(drawerId, direction) {
+  const safeId = Number(drawerId) || state.currentLocationId || lastRenderedDrawerId;
+  const dir = Number(direction) || 0;
+  if (!safeId || !dir) return;
+  if (!(drawerPhotoZoomState.active && drawerPhotoZoomState.drawerId === safeId)) {
+    drawerPhotoZoomState.drawerId = safeId;
+    drawerPhotoZoomState.active = true;
+    drawerPhotoZoomState.scale = stepDrawerPhotoZoomScale(DRAWER_PHOTO_ZOOM_DEFAULT, dir);
+    renderDrawerView(safeId, { skipEntranceZoom: true });
+    return;
+  }
+  drawerPhotoZoomState.scale = stepDrawerPhotoZoomScale(drawerPhotoZoomState.scale, dir);
+  if (typeof document !== 'undefined') {
+    const stage = document.getElementById(`drawer-photo-stage-${safeId}`);
+    const img = stage?.querySelector?.('.drawer-photo-stage-img');
+    const hintEl = stage?.querySelector?.('.drawer-photo-stage-hint');
+    const statusEl = document.getElementById(`drawer-photo-zoom-status-${safeId}`);
+    if (img) {
+      applyKeyboardZoomTransform(img, statusEl, hintEl, false, safeId);
+      return;
+    }
+  }
+  renderDrawerView(safeId, { skipEntranceZoom: true });
 }
 
 export function openDrawerActivePhotoViewer(drawerId) {
@@ -541,12 +595,18 @@ function escapeCssUrl(url) {
 
 function formatStageHintText(isZoomed) {
   if (isZoomed) {
-    return `${drawerPhotoZoomState.scale.toFixed(1)}× · Arrow keys or drag to pan · Esc exit`;
+    return `${drawerPhotoZoomState.scale.toFixed(1)}× · Scroll or ± zoom · Drag pan · Click or Esc exit`;
   }
   return 'Hover to magnify · Click to zoom';
 }
 
-function applyKeyboardZoomTransform(imgEl, statusEl, hintEl = null, deferStatus = false) {
+function applyKeyboardZoomTransform(
+  imgEl,
+  statusEl,
+  hintEl = null,
+  deferStatus = false,
+  drawerId = drawerPhotoZoomState.drawerId
+) {
   if (!imgEl) return;
   if (drawerPhotoZoomStatusTimer) {
     clearTimeout(drawerPhotoZoomStatusTimer);
@@ -556,8 +616,9 @@ function applyKeyboardZoomTransform(imgEl, statusEl, hintEl = null, deferStatus 
     imgEl.style.transformOrigin = `${drawerPhotoZoomState.panX}% ${drawerPhotoZoomState.panY}%`;
     imgEl.style.transform = `scale(${drawerPhotoZoomState.scale})`;
     if (hintEl) hintEl.textContent = formatStageHintText(true);
+    syncDrawerPhotoZoomButtons(drawerId);
     if (statusEl) {
-      const msg = `Zoomed ${drawerPhotoZoomState.scale.toFixed(1)}x. Use arrow keys to pan, plus or minus to zoom, Escape to exit.`;
+      const msg = `Zoomed ${drawerPhotoZoomState.scale.toFixed(1)}x. Use arrow keys to pan, scroll or plus/minus to zoom up to 10x, Escape to exit.`;
       if (deferStatus && typeof setTimeout === 'function') {
         drawerPhotoZoomStatusTimer = setTimeout(() => {
           drawerPhotoZoomStatusTimer = null;
@@ -593,7 +654,7 @@ function setupDrawerPhotoMagnifier(drawerId) {
     drawerPhotoZoomState.active && drawerPhotoZoomState.drawerId === drawerId
   );
   if (isZoomedForThisDrawer) {
-    applyKeyboardZoomTransform(img, statusEl, hintEl, true);
+    applyKeyboardZoomTransform(img, statusEl, hintEl, true, drawerId);
   } else {
     img.style.transformOrigin = '50% 50%';
     img.style.transform = '';
@@ -654,6 +715,7 @@ function setupDrawerPhotoMagnifier(drawerId) {
 
   stage.addEventListener('pointerdown', (ev) => {
     if (ev.button !== 0) return;
+    if (ev.target?.closest?.('button, .drawer-photo-stage-hint')) return;
     if (!(drawerPhotoZoomState.active && drawerPhotoZoomState.drawerId === drawerId)) return;
     dragState.active = true;
     dragState.pointerId = ev.pointerId ?? null;
@@ -686,9 +748,10 @@ function setupDrawerPhotoMagnifier(drawerId) {
         const stageRect = stage.getBoundingClientRect();
         const w = Math.max(1, stageRect.width || 1);
         const h = Math.max(1, stageRect.height || 1);
-        drawerPhotoZoomState.panX = Math.max(0, Math.min(100, dragState.startPanX - (dx / w) * 100));
-        drawerPhotoZoomState.panY = Math.max(0, Math.min(100, dragState.startPanY - (dy / h) * 100));
-        applyKeyboardZoomTransform(img, null, hintEl, false);
+        const zoomFactor = Math.max(1, drawerPhotoZoomState.scale - 1);
+        drawerPhotoZoomState.panX = Math.max(0, Math.min(100, dragState.startPanX - ((dx / w) * 100) / zoomFactor));
+        drawerPhotoZoomState.panY = Math.max(0, Math.min(100, dragState.startPanY - ((dy / h) * 100) / zoomFactor));
+        applyKeyboardZoomTransform(img, null, hintEl, false, drawerId);
       }
       return;
     }
@@ -711,6 +774,7 @@ function setupDrawerPhotoMagnifier(drawerId) {
   });
 
   stage.addEventListener('click', (ev) => {
+    if (ev.target?.closest?.('button, .drawer-photo-stage-hint')) return;
     if (dragState.moved) {
       dragState.moved = false;
       return;
@@ -734,9 +798,21 @@ function setupDrawerPhotoMagnifier(drawerId) {
     toggleDrawerPhotoMagnify(drawerId, true);
   });
 
+  stage.addEventListener('wheel', (ev) => {
+    if (!(drawerPhotoZoomState.active && drawerPhotoZoomState.drawerId === drawerId)) return;
+    const deltaY = Number(ev.deltaY) || 0;
+    if (!deltaY) return;
+    ev.preventDefault();
+    drawerPhotoZoomState.scale = stepDrawerPhotoZoomScale(
+      drawerPhotoZoomState.scale,
+      deltaY < 0 ? 1 : -1
+    );
+    applyKeyboardZoomTransform(img, statusEl, hintEl, false, drawerId);
+  }, { passive: false });
+
   stage.addEventListener('keydown', (ev) => {
     if (!drawerPhotoZoomState.active || drawerPhotoZoomState.drawerId !== drawerId) return;
-    const step = 10;
+    const step = drawerPhotoZoomState.scale > 4 ? Math.max(3, Math.round(25 / drawerPhotoZoomState.scale)) : 10;
     let handled = true;
     if (ev.key === 'ArrowLeft') {
       drawerPhotoZoomState.panX = Math.max(0, drawerPhotoZoomState.panX - step);
@@ -747,11 +823,12 @@ function setupDrawerPhotoMagnifier(drawerId) {
     } else if (ev.key === 'ArrowDown') {
       drawerPhotoZoomState.panY = Math.min(100, drawerPhotoZoomState.panY + step);
     } else if (ev.key === '+' || ev.key === '=') {
-      drawerPhotoZoomState.scale = Math.min(4, Number((drawerPhotoZoomState.scale + 0.5).toFixed(2)));
+      drawerPhotoZoomState.scale = stepDrawerPhotoZoomScale(drawerPhotoZoomState.scale, 1);
     } else if (ev.key === '-' || ev.key === '_') {
-      drawerPhotoZoomState.scale = Math.max(1.75, Number((drawerPhotoZoomState.scale - 0.5).toFixed(2)));
+      drawerPhotoZoomState.scale = stepDrawerPhotoZoomScale(drawerPhotoZoomState.scale, -1);
     } else if (ev.key === 'Escape') {
       ev.preventDefault();
+      ev.stopPropagation?.();
       toggleDrawerPhotoMagnify(drawerId, false);
       return;
     } else {
@@ -759,7 +836,7 @@ function setupDrawerPhotoMagnifier(drawerId) {
     }
     if (handled) {
       ev.preventDefault();
-      applyKeyboardZoomTransform(img, statusEl, hintEl, false);
+      applyKeyboardZoomTransform(img, statusEl, hintEl, false, drawerId);
     }
   });
 }
@@ -1479,7 +1556,7 @@ export function renderDrawerView(drawerId, options = {}) {
     drawerGenericReviewMode = false;
     drawerPhotoZoomState.drawerId = safeDrawerId;
     drawerPhotoZoomState.active = false;
-    drawerPhotoZoomState.scale = 2.5;
+    drawerPhotoZoomState.scale = DRAWER_PHOTO_ZOOM_DEFAULT;
     drawerPhotoZoomState.panX = 50;
     drawerPhotoZoomState.panY = 50;
   }
@@ -2006,9 +2083,19 @@ export function renderDrawerView(drawerId, options = {}) {
                       alt="${escapeHtml(`${drawer.name} contents (${activeStageIdx + 1} of ${overallCarouselEntries.length})`)}"
                     >
                     <div class="drawer-photo-magnifier-lens" aria-hidden="true"></div>
-                    <span class="drawer-photo-stage-hint" aria-hidden="true">
-                      ${formatStageHintText(isKeyboardZoomed)}
-                    </span>
+                    ${isKeyboardZoomed ? `
+                      <button
+                        type="button"
+                        class="drawer-photo-stage-hint is-clickable"
+                        data-action="toggleDrawerPhotoMagnify"
+                        ${dataArgsAttr([safeDrawerId, false])}
+                        data-stop-propagation
+                        title="Click or press Esc to exit zoom"
+                        aria-label="Exit zoomed view"
+                      >${formatStageHintText(true)}</button>
+                    ` : `
+                      <span class="drawer-photo-stage-hint" aria-hidden="true">${formatStageHintText(false)}</span>
+                    `}
                   </div>
                   <div id="drawer-photo-zoom-status-${safeDrawerId}" class="sr-only" aria-live="polite"></div>
                   <div class="drawer-photo-stage-toolbar">
@@ -2018,6 +2105,30 @@ export function renderDrawerView(drawerId, options = {}) {
           : escapeHtml(activeStagePhoto.label || `${compNounCap} contents`)}
                     </span>
                     <div class="drawer-photo-stage-controls">
+                      ${isKeyboardZoomed ? `
+                        <div class="drawer-photo-zoom-stepper" role="group" aria-label="Zoom level">
+                          <button
+                            type="button"
+                            id="drawer-photo-zoom-out-btn-${safeDrawerId}"
+                            class="btn btn-secondary btn-xs drawer-photo-zoom-step-btn"
+                            data-action="stepDrawerPhotoZoom"
+                            ${dataArgsAttr([safeDrawerId, -1])}
+                            title="Zoom out (-)"
+                            aria-label="Zoom out"
+                            ${drawerPhotoZoomState.scale <= DRAWER_PHOTO_ZOOM_MIN ? 'disabled' : ''}
+                          >−</button>
+                          <button
+                            type="button"
+                            id="drawer-photo-zoom-in-btn-${safeDrawerId}"
+                            class="btn btn-secondary btn-xs drawer-photo-zoom-step-btn"
+                            data-action="stepDrawerPhotoZoom"
+                            ${dataArgsAttr([safeDrawerId, 1])}
+                            title="Zoom in (+)"
+                            aria-label="Zoom in"
+                            ${drawerPhotoZoomState.scale >= DRAWER_PHOTO_ZOOM_MAX ? 'disabled' : ''}
+                          >+</button>
+                        </div>
+                      ` : ''}
                       <button
                         type="button"
                         id="drawer-photo-magnify-btn-${safeDrawerId}"

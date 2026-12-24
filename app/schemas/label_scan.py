@@ -1,3 +1,4 @@
+import math
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 from app.schemas.common import validate_safe_photo_ref
@@ -114,6 +115,13 @@ class LabelScanAnalyzeRequest(BaseModel):
         if not validated:
             raise ValueError("photo_path is required.")
         return validated
+
+    @field_validator("row_boundaries", "col_boundaries")
+    @classmethod
+    def check_finite_boundaries(cls, v: Optional[List[float]]) -> Optional[List[float]]:
+        if v is not None and not all(math.isfinite(x) for x in v):
+            raise ValueError("Boundary values must be finite numbers.")
+        return v
 
 
 class LabelScanAnalyzeResponse(BaseModel):

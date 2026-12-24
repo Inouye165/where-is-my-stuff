@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.exceptions import BadRequestError
 from app.models.item import Item, ItemAttachment
 from app.models.location import Location, LocationPhoto
+from app.models.session import CaptureSessionRecord, LabelScanSessionRecord
 from app.schemas.common import ItemSortOrder
 
 
@@ -195,7 +196,79 @@ class ItemRepository:
         return list(db.execute(stmt).scalars().all())
 
     @staticmethod
-    def count_photo_references(db: Session, photo_url: str) -> int:
+    def _add_upload_ref(target: Set[str], value: Any) -> None:
+        if isinstance(value, str) and value.startswith("/uploads/"):
+            target.add(value)
+
+    @classmethod
+    def collect_active_session_photo_urls(cls, db: Session) -> Set[str]:
+        now = datetime.now(timezone.utc)
+        now_db = now.replace(tzinfo=None) if db.get_bind().dialect.name == "sqlite" else now
+        refs: Set[str] = set()
+
+        cap_rows = db.execute(
+            select(CaptureSessionRecord.photos_json).where(CaptureSessionRecord.expires_at >= now_db)
+        ).scalars()
+        for raw_json in cap_rows:
+            try:
+                items = json.loads(raw_json or "[]")
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(items, list):
+                continue
+            for entry in items:
+                if isinstance(entry, dict):
+                    cls._add_upload_ref(refs, entry.get("original_path"))
+                    cls._add_upload_ref(refs, entry.get("thumbnail_path"))
+
+        label_rows = db.execute(
+            select(
+                LabelScanSessionRecord.overview_photo_path,
+                LabelScanSessionRecord.closeup_photos_json,
+                LabelScanSessionRecord.results_json,
+            ).where(
+                LabelScanSessionRecord.status != "completed",
+                LabelScanSessionRecord.expires_at >= now_db,
+            )
+        ).all()
+        for overview_path, closeups_raw, results_raw in label_rows:
+            cls._add_upload_ref(refs, overview_path)
+            for raw_json, key in ((closeups_raw, "original_path"), (closeups_raw, "thumbnail_path"), (results_raw, "crop_photo_path")):
+                try:
+                    items = json.loads(raw_json or "[]")
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(items, list):
+                    continue
+                for entry in items:
+                    if isinstance(entry, dict):
+                        cls._add_upload_ref(refs, entry.get(key))
+
+        return refs
+
+    @classmethod
+    def collect_all_referenced_upload_urls(cls, db: Session) -> Set[str]:
+        refs: Set[str] = set()
+        for val in db.execute(select(Item.item_photo).where(Item.item_photo.isnot(None))).scalars():
+            cls._add_upload_ref(refs, val)
+        for c_photo, ctx_photo in db.execute(
+            select(Location.container_photo, Location.context_photo).where(
+                or_(Location.container_photo.isnot(None), Location.context_photo.isnot(None))
+            )
+        ).all():
+            cls._add_upload_ref(refs, c_photo)
+            cls._add_upload_ref(refs, ctx_photo)
+        for p_path, t_path in db.execute(select(LocationPhoto.photo_path, LocationPhoto.thumbnail_path)).all():
+            cls._add_upload_ref(refs, p_path)
+            cls._add_upload_ref(refs, t_path)
+        for f_path, t_path in db.execute(select(ItemAttachment.file_path, ItemAttachment.thumbnail_path)).all():
+            cls._add_upload_ref(refs, f_path)
+            cls._add_upload_ref(refs, t_path)
+        refs.update(cls.collect_active_session_photo_urls(db))
+        return refs
+
+    @classmethod
+    def count_photo_references(cls, db: Session, photo_url: str) -> int:
         if not photo_url:
             return 0
         item_refs = db.execute(
@@ -207,12 +280,19 @@ class ItemRepository:
             )
         ).scalar() or 0
         loc_photo_refs = db.execute(
-            select(func.count(LocationPhoto.id)).where(LocationPhoto.photo_path == photo_url)
+            select(func.count(LocationPhoto.id)).where(
+                or_(LocationPhoto.photo_path == photo_url, LocationPhoto.thumbnail_path == photo_url)
+            )
         ).scalar() or 0
         att_refs = db.execute(
-            select(func.count(ItemAttachment.id)).where(ItemAttachment.file_path == photo_url)
+            select(func.count(ItemAttachment.id)).where(
+                or_(ItemAttachment.file_path == photo_url, ItemAttachment.thumbnail_path == photo_url)
+            )
         ).scalar() or 0
-        return int(item_refs) + int(loc_refs) + int(loc_photo_refs) + int(att_refs)
+        total = int(item_refs) + int(loc_refs) + int(loc_photo_refs) + int(att_refs)
+        if total == 0 and photo_url in cls.collect_active_session_photo_urls(db):
+            return 1
+        return total
 
 
 item_repository = ItemRepository()

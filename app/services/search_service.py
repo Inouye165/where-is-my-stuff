@@ -14,6 +14,7 @@ from app.repositories.item_repository import item_repository
 from app.repositories.location_repository import location_repository
 from app.schemas.item import ItemRead
 from app.services.inventory_service import inventory_service
+from app.services.photo_service import ALLOWED_PIL_FORMATS
 from app.services.vision_service import vision_service
 
 _STOP_WORDS: Set[str] = {
@@ -147,11 +148,13 @@ class SearchService:
 
         def _verify_image() -> None:
             with Image.open(io.BytesIO(raw_bytes)) as img:
+                if img.format not in ALLOWED_PIL_FORMATS:
+                    raise UnidentifiedImageError("Unsupported image format.")
                 img.verify()
 
         try:
             await anyio.to_thread.run_sync(_verify_image)
-        except (UnidentifiedImageError, OSError) as exc:
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
             raise BadRequestError("Uploaded file is not a valid image.") from exc
 
         extracted_query, has_vision_api = await vision_service.extract_search_query(

@@ -1,5 +1,5 @@
 from typing import List, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.schemas.common import LocationType, UTCDateTime, validate_name, validate_safe_photo_ref
 
 LocationPhotoType = Literal["container", "context"]
@@ -47,6 +47,14 @@ class LocationBase(BaseModel):
     def check_photo_paths(cls, v: Optional[str]) -> Optional[str]:
         return validate_safe_photo_ref(v)
 
+    @model_validator(mode="after")
+    def reject_explicit_nulls(self) -> "LocationUpdate":
+        if "name" in self.model_fields_set and self.name is None:
+            raise ValueError("name cannot be null.")
+        if "location_type" in self.model_fields_set and self.location_type is None:
+            raise ValueError("location_type cannot be null.")
+        return self
+
 
 class LocationCreate(LocationBase):
     auto_generate_children: Optional[AutoGenerateChildren] = None
@@ -78,6 +86,14 @@ class LocationUpdate(BaseModel):
     @classmethod
     def check_photo_paths(cls, v: Optional[str]) -> Optional[str]:
         return validate_safe_photo_ref(v)
+
+    @model_validator(mode="after")
+    def reject_explicit_nulls(self) -> "LocationUpdate":
+        if "name" in self.model_fields_set and self.name is None:
+            raise ValueError("name cannot be null.")
+        if "location_type" in self.model_fields_set and self.location_type is None:
+            raise ValueError("location_type cannot be null.")
+        return self
 
 
 class LocationPhotoRead(BaseModel):

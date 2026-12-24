@@ -6,6 +6,7 @@ import {
   closeModal,
   escapeHtml,
   openLightbox,
+  pluralize,
   registerModalForceCloseHook,
   sanitizePhotoUrl,
   showToast,
@@ -67,6 +68,15 @@ const scanState = {
   busyMessage: '',
 };
 
+let detachAlignCanvasListeners = null;
+
+function cleanupAlignCanvasListeners() {
+  if (detachAlignCanvasListeners) {
+    detachAlignCanvasListeners();
+    detachAlignCanvasListeners = null;
+  }
+}
+
 function stopPolling() {
   if (scanState.pollTimer) {
     clearInterval(scanState.pollTimer);
@@ -79,8 +89,12 @@ registerModalForceCloseHook('label-scan-modal', () => {
   scanState.open = false;
   scanState.seq += 1;
   stopPolling();
+  cleanupAlignCanvasListeners();
   scanState.alignImg = null;
   scanState.dragIdx = -1;
+  scanState.dragRowIdx = -1;
+  scanState.dragColIdx = -1;
+  scanState.loupePoint = null;
 });
 
 export function closeLabelScanModal() {
@@ -529,6 +543,7 @@ function drawAlignCanvas() {
 function bindAlignCanvasEvents() {
   const canvas = document.getElementById('lscan-align-canvas');
   if (!canvas || canvas.dataset.bound === 'true') return;
+  cleanupAlignCanvasListeners();
   canvas.dataset.bound = 'true';
 
   const getNormPoint = (evt) => {
@@ -664,6 +679,15 @@ function bindAlignCanvasEvents() {
   canvas.addEventListener('touchstart', onDown, { passive: false });
   window.addEventListener('touchmove', onMove, { passive: false });
   window.addEventListener('touchend', onUp);
+
+  detachAlignCanvasListeners = () => {
+    canvas.removeEventListener('mousedown', onDown);
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    canvas.removeEventListener('touchstart', onDown, { passive: false });
+    window.removeEventListener('touchmove', onMove, { passive: false });
+    window.removeEventListener('touchend', onUp);
+  };
 }
 
 async function handleDesktopPhotoUpload(file, zoneId = null) {
@@ -866,6 +890,8 @@ function renderModal() {
       subtitleEl.textContent = 'Green = Verified · Yellow = Check · Red = Needs close-up (never guessed).';
     }
   }
+
+  cleanupAlignCanvasListeners();
 
   if (scanState.busy) {
     bodyEl.innerHTML = `

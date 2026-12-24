@@ -286,8 +286,10 @@ import {
   setDrawerItemsViewMode,
   setGlobalViewMode,
   startInlineItemRename,
+  stepDrawerPhotoZoom,
   stepGlobalZoom,
   toggleDrawerPhotoMagnify,
+  exitDrawerPhotoZoom,
   toggleDrawerPhotosStrip,
   toggleGenericReviewMode,
   toggleGlobalViewMode,
@@ -468,6 +470,10 @@ function initKeyboardAndRouter() {
         } else {
           closeAllModals();
         }
+        return;
+      }
+      if (exitDrawerPhotoZoom()) {
+        e.preventDefault();
         return;
       }
       if (state.activeTab === 'places' && state.currentView === 'home' && state.homeSearchQuery) {
@@ -1094,6 +1100,7 @@ export const APP_ACTIONS = {
   selectDrawerShowcasePhoto: selectDrawerShowcasePhoto,
   setDrawerItemsViewMode: setDrawerItemsViewMode,
   startInlineItemRename: startInlineItemRename,
+  stepDrawerPhotoZoom: stepDrawerPhotoZoom,
   toggleDrawerPhotoMagnify: toggleDrawerPhotoMagnify,
   toggleDrawerPhotosStrip: toggleDrawerPhotosStrip,
   openDrawerActivePhotoViewer: openDrawerActivePhotoViewer,

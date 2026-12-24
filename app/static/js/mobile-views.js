@@ -1491,15 +1491,26 @@ function buildTouchCaptureHash() {
   return '#/touch-capture';
 }
 
+function normalizePositiveId(val) {
+  if (val === null || val === undefined || val === '' || typeof val === 'object') {
+    return null;
+  }
+  const num = Number(val);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
 export function navToTouchCapture(roomId = null, unitId = null, drawerId = null, recordHistory = true) {
   const prevDrawerId = touchCaptureState.drawerId;
-  const nextDrawerId = drawerId ? Number(drawerId) : null;
+  const nextRoomId = roomId === 'needs-home' ? 'needs-home' : normalizePositiveId(roomId);
+  const nextUnitId = normalizePositiveId(unitId);
+  const nextDrawerId = normalizePositiveId(drawerId);
+  const shouldRecordHistory = typeof recordHistory === 'boolean' ? recordHistory : true;
   if (prevDrawerId !== nextDrawerId) {
     clearTouchPendingFiles();
   }
 
-  touchCaptureState.roomId = roomId === 'needs-home' ? 'needs-home' : (roomId ? Number(roomId) : null);
-  touchCaptureState.unitId = unitId ? Number(unitId) : null;
+  touchCaptureState.roomId = nextRoomId;
+  touchCaptureState.unitId = nextUnitId;
   touchCaptureState.drawerId = nextDrawerId;
 
   state.activeTab = 'touch-capture';
@@ -1508,7 +1519,7 @@ export function navToTouchCapture(roomId = null, unitId = null, drawerId = null,
   state.spotlightDrawerId = null;
   updatePageTitle('Add Drawer Photos');
 
-  if (recordHistory) {
+  if (shouldRecordHistory) {
     const hash = buildTouchCaptureHash();
     state.historyStack.push({
       tab: 'touch-capture',

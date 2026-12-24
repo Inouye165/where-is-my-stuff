@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 from fastapi import UploadFile
-from sqlalchemy import select
+from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.models.audit import AuditLog
@@ -28,7 +28,7 @@ from app.schemas.item import (
     LocationPhotos,
 )
 from app.services.location_service import LocationHierarchySnapshot, location_service
-from app.services.photo_service import photo_service
+from app.services.photo_service import ALLOWED_EXTENSIONS, photo_service
 from app.services.quick_entry_parser import parse_quick_entry_lines as _parse_quick_entry_lines
 
 
@@ -206,8 +206,60 @@ class InventoryService:
         return item
 
     @classmethod
-    def parse_quick_entry_lines(cls, text: str, location_id: int) -> List[ItemCreate]:
-        return _parse_quick_entry_lines(text, location_id)
+    def _bulk_insert_items(cls, db: Session, items_to_create: List[ItemCreate], location_id: int) -> List[Item]:
+        if not items_to_create:
+            return []
+        now = datetime.now(timezone.utc)
+        item_rows: List[dict] = []
+        for it_data in items_to_create:
+            photo_service.register_pending_reference(db, it_data.item_photo)
+            status_val = (
+                it_data.status.value if hasattr(it_data.status, "value") else (it_data.status or "stored")
+            )
+            item_rows.append(
+                {
+                    "name": it_data.name.strip(),
+                    "description": it_data.description,
+                    "category": it_data.category.strip() if it_data.category else None,
+                    "tags": it_data.tags.strip() if it_data.tags else None,
+                    "quantity": it_data.quantity,
+                    "unit": it_data.unit,
+                    "serial_or_part_number": it_data.serial_or_part_number,
+                    "item_photo": it_data.item_photo,
+                    "status": status_val,
+                    "status_note": it_data.status_note,
+                    "location_id": location_id,
+                    "placement": (it_data.placement or "").strip()[:200] or None,
+                    "last_seen_at": now,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+        item_ids = list(db.execute(insert(Item).returning(Item.id), item_rows).scalars().all())
+        audit_rows = [
+            {
+                "item_id": item_id,
+                "location_id": location_id,
+                "action": "created",
+                "notes": "Item initially recorded in inventory",
+                "recorded_at": now,
+            }
+            for item_id in item_ids
+        ]
+        db.execute(insert(AuditLog), audit_rows)
+        return list(
+            db.execute(select(Item).where(Item.id.in_(item_ids)).order_by(Item.id.asc())).scalars().all()
+        )
+
+    @classmethod
+    def parse_quick_entry_lines(
+        cls,
+        text: str,
+        location_id: int,
+        *,
+        max_items: Optional[int] = None,
+    ) -> List[ItemCreate]:
+        return _parse_quick_entry_lines(text, location_id, max_items=max_items)
 
     @staticmethod
     def _build_assortment_tags(items: List[ItemCreate]) -> Optional[str]:
@@ -247,8 +299,11 @@ class InventoryService:
 
         raw_input = data.raw_lines or data.raw_text
         if raw_input:
-            parsed = cls.parse_quick_entry_lines(raw_input, data.location_id)
+            parsed = cls.parse_quick_entry_lines(raw_input, data.location_id, max_items=501)
             items_to_create.extend(parsed)
+
+        if len(items_to_create) > 500:
+            raise BadRequestError("Cannot create more than 500 items in a single bulk request.")
 
         default_cat = data.category.strip() if data.category and data.category.strip() else None
         if default_cat:
@@ -358,10 +413,7 @@ class InventoryService:
                     photo_type="context",
                 )
 
-            box_items = [
-                cls.create(db, it_data.model_copy(update={"location_id": child_box.id}))
-                for it_data in items_to_create
-            ]
+            box_items = cls._bulk_insert_items(db, items_to_create, child_box.id)
             cls._link_source_attachment(db, box_items, data)
             db.flush()
             return box_items
@@ -404,7 +456,7 @@ class InventoryService:
             db.flush()
             return [created_kit]
 
-        created_items = [cls.create(db, it_data) for it_data in items_to_create]
+        created_items = cls._bulk_insert_items(db, items_to_create, data.location_id)
         cls._link_source_attachment(db, created_items, data)
         db.flush()
         return created_items
@@ -423,8 +475,8 @@ class InventoryService:
         title = (data.source_attachment_title or "").strip()[:200] or None
         size_bytes = disk_path.stat().st_size
         photo_service.register_pending_reference(db, data.source_attachment_path)
-        for item in items:
-            db.add(
+        db.add_all(
+            [
                 ItemAttachment(
                     item_id=item.id,
                     file_path=data.source_attachment_path,
@@ -435,7 +487,9 @@ class InventoryService:
                     title=title,
                     size_bytes=size_bytes,
                 )
-            )
+                for item in items
+            ]
+        )
 
     @classmethod
     def group_items_into_box(cls, db: Session, data: ItemGroupIntoBoxRequest) -> ItemGroupIntoBoxResponse:
@@ -698,6 +752,8 @@ class InventoryService:
         disk_path = photo_service.resolve_safe_upload_path(data.photo_path)
         if not disk_path.exists() or not disk_path.is_file():
             raise NotFoundError("Uploaded photo file not found.")
+        if disk_path.suffix.lower() not in ALLOWED_EXTENSIONS:
+            raise BadRequestError("Attachment file is not a supported image format.")
 
         thumb_path = data.thumbnail_path
         if not thumb_path and data.photo_path.startswith("/uploads/originals/"):
@@ -831,6 +887,14 @@ class InventoryService:
         if not box_name:
             raise BadRequestError("Box name cannot be empty.")
 
+        if not data.keep_item_inside:
+            non_image_atts = [att for att in (item.attachments or []) if att.attachment_type != "image"]
+            if non_image_atts:
+                raise BadRequestError(
+                    "Cannot remove item while converting to a box because it has non-image attachments. "
+                    "Keep the item inside the box or delete those attachments first."
+                )
+
         clean_label = (data.box_label or "").strip()[:40] or None
         resolved_placement = (
             (data.box_placement or "").strip()[:200] or None
@@ -850,6 +914,7 @@ class InventoryService:
         db.add(box)
         db.flush()
 
+        migrated_photo_paths: set[str] = set()
         if item.item_photo:
             stem = Path(item.item_photo).stem
             thumb_rel = f"/uploads/thumbnails/{stem}_thumb.webp"
@@ -861,6 +926,7 @@ class InventoryService:
                     photo_type="container",
                 )
             )
+            migrated_photo_paths.add(item.item_photo)
 
         if data.keep_item_inside:
             item.location_id = box.id
@@ -874,9 +940,27 @@ class InventoryService:
                 )
             )
         else:
-            # Delete directly so item.item_photo (now owned by box) is NOT scheduled for orphan cleanup.
+            # Migrate extra image attachments onto the new box before deleting the item so photos are preserved.
             for att in list(item.attachments or []):
-                photo_service.schedule_attachment_cleanup(db, att.file_path, att.thumbnail_path)
+                if att.attachment_type == "image" and att.file_path and att.file_path not in migrated_photo_paths:
+                    photo_service.register_pending_reference(db, att.file_path)
+                    if not box.container_photo:
+                        box.container_photo = att.file_path
+                    stem = Path(att.file_path).stem
+                    thumb_rel = att.thumbnail_path or (
+                        f"/uploads/thumbnails/{stem}_thumb.webp"
+                        if att.file_path.startswith("/uploads/originals/")
+                        else None
+                    )
+                    db.add(
+                        LocationPhoto(
+                            location_id=box.id,
+                            photo_path=att.file_path,
+                            thumbnail_path=thumb_rel,
+                            photo_type="container",
+                        )
+                    )
+                    migrated_photo_paths.add(att.file_path)
             db.delete(item)
 
         db.flush()

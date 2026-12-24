@@ -303,7 +303,14 @@ class ScannerService:
                     "-o",
                     str(actual_path),
                 ]
-                proc = subprocess.run(cmd, text=True, capture_output=True, timeout=75.0)  # noqa: S603
+                try:
+                    proc = subprocess.run(cmd, text=True, capture_output=True, timeout=75.0)  # noqa: S603
+                except subprocess.TimeoutExpired as exc:
+                    raise AppError(
+                        "Scanner timed out while acquiring page. Check paper/lid and try again.",
+                        status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                        error_code="scanner_timeout",
+                    ) from exc
                 if proc.returncode != 0 or not actual_path.exists():
                     raise BadRequestError((proc.stderr or "SANE scan failed.").strip()[:240])
                 scanner_name = selected["name"]

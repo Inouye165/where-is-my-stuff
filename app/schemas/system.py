@@ -88,6 +88,19 @@ class CleanupUnusedCropsResponse(BaseModel):
     unused_crops: int
 
 
+class CleanupOrphanUploadsResponse(BaseModel):
+    dry_run: bool
+    min_age_hours: float
+    scanned_count: int
+    candidate_count: int
+    deleted_count: int
+    bytes_reclaimed: int
+    would_reclaim_bytes: int
+    skipped_referenced_count: int
+    skipped_recent_count: int
+    sample_paths: List[str] = Field(default_factory=list)
+
+
 class FindLocationItemImagesResponse(BaseModel):
     status: str = "ok"
     checked_count: int

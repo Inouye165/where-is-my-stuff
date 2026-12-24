@@ -4,17 +4,20 @@ import hmac
 import re
 import secrets
 import time
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import urlsplit
 from starlette.datastructures import Headers
 from starlette.responses import Response
 from app.core.config import settings
 from app.core.network import _parse_host_header, is_allowed_local_host
-from app.services.auth_session_service import is_token_revoked
+from app.services.auth_session_service import get_active_user_role, is_token_revoked
 
 SESSION_COOKIE_NAME = "wims_session"
 SESSION_SCOPE_FULL = "full"
 SESSION_SCOPE_UNIT_SETUP = "unit_setup"
+_UNSET: Any = object()
+_STATE_IDENTITY_KEY = "session_identity"
+_STATE_IDENTITY_RESOLVED_KEY = "session_identity_resolved"
 _LOCALHOST_HOSTS = {"127.0.0.1", "::1", "localhost"}
 _FALLBACK_PROCESS_SECRET = secrets.token_bytes(32)
 _PROXY_FORWARD_HEADERS = (
@@ -35,9 +38,10 @@ _UNIT_SETUP_SESSION_PATH_RE = re.compile(
 _LABEL_SCAN_SESSION_PATH_RE = re.compile(
     r"^/api/v1/label-scan/sessions/[A-Za-z0-9_\-]+(?:/(?:qr|upload))?$"
 )
-_UNIT_SETUP_SCOPED_PHOTO_POST_RE = re.compile(r"^/api/v1/locations/\d+/photos$")
-_UNIT_SETUP_SCOPED_PHOTO_DELETE_RE = re.compile(r"^/api/v1/locations/\d+/photos/\d+$")
-_UNIT_SETUP_SCOPED_LOC_PATCH_RE = re.compile(r"^/api/v1/locations/\d+$")
+_UNIT_SETUP_TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-]{8,64}$")
+_UNIT_SETUP_SCOPED_PHOTO_POST_RE = re.compile(r"^/api/v1/locations/(\d+)/photos$")
+_UNIT_SETUP_SCOPED_PHOTO_DELETE_RE = re.compile(r"^/api/v1/locations/(\d+)/photos/\d+$")
+_UNIT_SETUP_SCOPED_LOC_PATCH_RE = re.compile(r"^/api/v1/locations/(\d+)$")
 _PUBLIC_API_PATHS = {
     "/api/v1/health",
     "/api/v1/auth/status",
@@ -52,6 +56,7 @@ class SessionIdentity:
     scope: str
     user_id: Optional[int]
     role: str
+    setup_token: Optional[str] = None
 
 
 def is_accounts_mode() -> bool:
@@ -82,12 +87,16 @@ def create_session_token(
     scope: str = SESSION_SCOPE_FULL,
     user_id: Optional[int] = None,
     role: str = "admin",
+    setup_token: Optional[str] = None,
 ) -> str:
     ttl = max(60, int(ttl_seconds if ttl_seconds is not None else settings.WIMS_SESSION_TTL_SECONDS))
     exp = int(time.time()) + ttl
     nonce = secrets.token_hex(12)
     if scope == SESSION_SCOPE_UNIT_SETUP:
-        payload = f"setup.{exp}.{nonce}"
+        clean_setup = (setup_token or "").strip()
+        if not _UNIT_SETUP_TOKEN_RE.match(clean_setup):
+            raise ValueError("Unit setup session token requires a valid setup_token.")
+        payload = f"setup.{clean_setup}.{exp}.{nonce}"
     elif user_id is not None:
         clean_role = "admin" if role == "admin" else "member"
         payload = f"u.{int(user_id)}.{clean_role}.{exp}.{nonce}"
@@ -97,25 +106,30 @@ def create_session_token(
     return f"{payload}.{sig}"
 
 
-def get_session_identity(token: Optional[str]) -> Optional[SessionIdentity]:
+def _verify_token_signature_and_expiry(
+    token: Optional[str],
+) -> Optional[tuple[str, Optional[int], str, Optional[str], int]]:
     if not token or not is_auth_enabled():
         return None
     clean = token.strip()
-    if is_token_revoked(clean):
+    if not clean.isascii():
         return None
     parts = clean.split(".")
+    setup_token: Optional[str] = None
     if len(parts) == 3:
         scope = SESSION_SCOPE_FULL
         user_id: Optional[int] = None
         role = "admin"
         exp_str, nonce, sig = parts
         signed_payload = f"{exp_str}.{nonce}"
-    elif len(parts) == 4 and parts[0] == "setup":
+    elif len(parts) == 5 and parts[0] == "setup":
         scope = SESSION_SCOPE_UNIT_SETUP
         user_id = None
         role = "unit_setup"
-        exp_str, nonce, sig = parts[1], parts[2], parts[3]
-        signed_payload = f"setup.{exp_str}.{nonce}"
+        setup_token, exp_str, nonce, sig = parts[1], parts[2], parts[3], parts[4]
+        if not _UNIT_SETUP_TOKEN_RE.match(setup_token):
+            return None
+        signed_payload = f"setup.{setup_token}.{exp_str}.{nonce}"
     elif len(parts) == 6 and parts[0] == "u" and parts[1].isdigit():
         scope = SESSION_SCOPE_FULL
         user_id = int(parts[1])
@@ -126,12 +140,33 @@ def get_session_identity(token: Optional[str]) -> Optional[SessionIdentity]:
         return None
     if not exp_str.isdigit() or not nonce or not sig:
         return None
-    if int(exp_str) <= int(time.time()):
+    exp_val = int(exp_str)
+    if exp_val <= int(time.time()):
         return None
     expected = hmac.new(_signing_key(), signed_payload.encode("ascii"), hashlib.sha256).hexdigest()
     if not secrets.compare_digest(sig, expected):
         return None
-    return SessionIdentity(scope=scope, user_id=user_id, role=role)
+    return (scope, user_id, role, setup_token, exp_val)
+
+
+def get_verified_token_expiry(token: Optional[str]) -> Optional[int]:
+    parsed = _verify_token_signature_and_expiry(token)
+    return parsed[4] if parsed is not None else None
+
+
+def get_session_identity(token: Optional[str]) -> Optional[SessionIdentity]:
+    parsed = _verify_token_signature_and_expiry(token)
+    if parsed is None:
+        return None
+    if is_token_revoked(token):
+        return None
+    scope, user_id, role, setup_token, _exp_val = parsed
+    if user_id is not None:
+        live_role = get_active_user_role(user_id)
+        if live_role is None:
+            return None
+        role = live_role
+    return SessionIdentity(scope=scope, user_id=user_id, role=role, setup_token=setup_token)
 
 
 def get_session_token_scope(token: Optional[str]) -> Optional[str]:
@@ -197,9 +232,23 @@ def extract_cookie(cookie_header: str, name: str) -> Optional[str]:
     return None
 
 
+def extract_unit_setup_location_id(method: str, path: str) -> Optional[int]:
+    upper = method.upper()
+    match = None
+    if upper == "POST":
+        match = _UNIT_SETUP_SCOPED_PHOTO_POST_RE.match(path)
+    elif upper == "DELETE":
+        match = _UNIT_SETUP_SCOPED_PHOTO_DELETE_RE.match(path)
+    elif upper == "PATCH":
+        match = _UNIT_SETUP_SCOPED_LOC_PATCH_RE.match(path)
+    if match is None:
+        return None
+    return int(match.group(1))
+
+
 def is_allowed_for_unit_setup_scope(method: str, path: str) -> bool:
     upper = method.upper()
-    if upper == "GET" and path.startswith("/uploads/"):
+    if upper == "GET" and (path.startswith("/uploads/originals/") or path.startswith("/uploads/thumbnails/")):
         return True
     if upper == "POST" and _UNIT_SETUP_SCOPED_PHOTO_POST_RE.match(path):
         return True
@@ -233,19 +282,54 @@ def get_request_identity(headers: Headers, client_host: Optional[str]) -> Option
     return get_session_identity(cookie_val)
 
 
-def is_request_authenticated(headers: Headers, client_host: Optional[str]) -> bool:
+def resolve_request_identity(
+    scope: dict[str, Any],
+    headers: Headers,
+    client_host: Optional[str],
+) -> Optional[SessionIdentity]:
+    state = scope.setdefault("state", {})
+    if state.get(_STATE_IDENTITY_RESOLVED_KEY):
+        return state.get(_STATE_IDENTITY_KEY)
     ident = get_request_identity(headers, client_host)
+    state[_STATE_IDENTITY_KEY] = ident
+    state[_STATE_IDENTITY_RESOLVED_KEY] = True
+    return ident
+
+
+def is_request_authenticated(
+    headers: Headers,
+    client_host: Optional[str],
+    *,
+    identity: Any = _UNSET,
+) -> bool:
+    ident = get_request_identity(headers, client_host) if identity is _UNSET else identity
     return ident is not None and ident.scope == SESSION_SCOPE_FULL
 
 
-def is_request_authorized(headers: Headers, client_host: Optional[str], method: str, path: str) -> bool:
-    ident = get_request_identity(headers, client_host)
+def is_request_authorized(
+    headers: Headers,
+    client_host: Optional[str],
+    method: str,
+    path: str,
+    *,
+    identity: Any = _UNSET,
+) -> bool:
+    ident = get_request_identity(headers, client_host) if identity is _UNSET else identity
     if ident is None:
         return False
     if ident.scope == SESSION_SCOPE_FULL:
         return True
     if ident.scope == SESSION_SCOPE_UNIT_SETUP:
-        return is_allowed_for_unit_setup_scope(method, path)
+        if not ident.setup_token or not is_allowed_for_unit_setup_scope(method, path):
+            return False
+        from app.services.unit_setup_service import unit_setup_service
+
+        return unit_setup_service.is_setup_token_authorized_for_request(
+            setup_token=ident.setup_token,
+            method=method,
+            path=path,
+            location_id=extract_unit_setup_location_id(method, path),
+        )
     return False
 
 
@@ -291,10 +375,14 @@ def is_same_origin_mutation(headers: Headers, scheme: str, client_host: Optional
         req_host = req_host_raw.strip().strip("[]").rstrip(".").lower()
         if origin_host != req_host:
             return False
-        if req_port is not None:
-            eff_origin_port = origin_port if origin_port is not None else (443 if parsed_origin.scheme.lower() == "https" else 80)
-            if eff_origin_port != req_port:
-                return False
+        eff_scheme = "https" if is_effective_https(scheme, headers, client_host) else "http"
+        origin_scheme = parsed_origin.scheme.lower()
+        if origin_scheme != eff_scheme:
+            return False
+        eff_req_port = req_port if req_port is not None else (443 if eff_scheme == "https" else 80)
+        eff_origin_port = origin_port if origin_port is not None else (443 if origin_scheme == "https" else 80)
+        if eff_origin_port != eff_req_port:
+            return False
 
     if sec_fetch_site == "cross-site":
         if origin and origin.rstrip("/").lower() in allowed_cors:
@@ -330,9 +418,16 @@ def set_session_cookie(
     scope: str = SESSION_SCOPE_FULL,
     user_id: Optional[int] = None,
     role: str = "admin",
+    setup_token: Optional[str] = None,
 ) -> str:
     ttl = max(60, int(ttl_seconds if ttl_seconds is not None else settings.WIMS_SESSION_TTL_SECONDS))
-    token = create_session_token(ttl_seconds=ttl, scope=scope, user_id=user_id, role=role)
+    token = create_session_token(
+        ttl_seconds=ttl,
+        scope=scope,
+        user_id=user_id,
+        role=role,
+        setup_token=setup_token,
+    )
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,

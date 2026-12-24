@@ -15,6 +15,7 @@ from app.core.exceptions import BadRequestError, NotFoundError
 from app.core.logging_config import logger
 
 _SAFE_BACKUP_NAME_RE = re.compile(r"^inventory_(?:full_)?backup_[0-9TZ]+_[a-f0-9]+\.(?:db|zip)$")
+_PRECOMPRESSED_EXTS = frozenset({".jpg", ".jpeg", ".webp", ".png", ".gif", ".pdf", ".zip", ".gz", ".mp4"})
 
 
 def _sha256_file(path: Path) -> str:
@@ -23,6 +24,26 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _write_file_to_zip_with_sha256(
+    zf: zipfile.ZipFile,
+    file_path: Path,
+    arcname: str,
+    compress_type: int,
+) -> Optional[str]:
+    hasher = hashlib.sha256()
+    try:
+        zinfo = zipfile.ZipInfo.from_file(file_path, arcname=arcname)
+        zinfo.compress_type = compress_type
+        with file_path.open("rb") as src_fh:
+            with zf.open(zinfo, "w") as dst_fh:
+                for chunk in iter(lambda: src_fh.read(65536), b""):
+                    hasher.update(chunk)
+                    dst_fh.write(chunk)
+    except FileNotFoundError:
+        return None
+    return hasher.hexdigest()
 
 
 class BackupService:
@@ -37,7 +58,7 @@ class BackupService:
         try:
             src_conn = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True, timeout=10.0)
             dst_conn = sqlite3.connect(str(target_db), timeout=10.0)
-            src_conn.backup(dst_conn)
+            src_conn.backup(dst_conn, pages=100)
             dst_conn.commit()
             integrity_row = dst_conn.execute("PRAGMA integrity_check;").fetchone()
             integrity_ok = bool(integrity_row and integrity_row[0] == "ok")
@@ -132,19 +153,35 @@ class BackupService:
             if not integrity_ok:
                 raise BadRequestError("Backup integrity check failed.")
 
-            manifest_files: dict[str, str] = {"inventory.db": _sha256_file(db_stage_path)}
+            manifest_files: dict[str, str] = {}
             with zipfile.ZipFile(zip_tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                zf.write(db_stage_path, arcname="inventory.db")
+                db_digest = _write_file_to_zip_with_sha256(
+                    zf, db_stage_path, "inventory.db", zipfile.ZIP_DEFLATED
+                )
+                if db_digest is None:
+                    raise BadRequestError("Staged backup database disappeared before archiving.")
+                manifest_files["inventory.db"] = db_digest
                 if uploads_root.exists():
                     for file_path in sorted(uploads_root.rglob("*")):
-                        if not file_path.is_file():
+                        try:
+                            if file_path.is_symlink() or not file_path.is_file():
+                                continue
+                        except FileNotFoundError:
                             continue
                         rel_parts = file_path.relative_to(uploads_root).parts
                         if any(part.startswith(".") for part in rel_parts):
                             continue
                         arcname = f"uploads/{'/'.join(rel_parts)}"
-                        manifest_files[arcname] = _sha256_file(file_path)
-                        zf.write(file_path, arcname=arcname)
+                        compress_type = (
+                            zipfile.ZIP_STORED
+                            if file_path.suffix.lower() in _PRECOMPRESSED_EXTS
+                            else zipfile.ZIP_DEFLATED
+                        )
+                        digest = _write_file_to_zip_with_sha256(zf, file_path, arcname, compress_type)
+                        if digest is None:
+                            logger.debug("Skipped vanished upload during backup archive: %s", arcname)
+                            continue
+                        manifest_files[arcname] = digest
 
                 manifest_payload = {
                     "created_at": datetime.now(timezone.utc).isoformat(),
@@ -205,6 +242,42 @@ class BackupService:
             raise NotFoundError("Backup archive not found.")
         return candidate
 
+    @staticmethod
+    def _latest_full_backup_mtime(target_dir: Path) -> Optional[float]:
+        if not target_dir.exists():
+            return None
+        latest: Optional[float] = None
+        for p in target_dir.glob("inventory_full_backup_*.zip"):
+            try:
+                if not p.is_file() or not _SAFE_BACKUP_NAME_RE.match(p.name):
+                    continue
+                mtime = p.stat().st_mtime
+            except FileNotFoundError:
+                continue
+            if latest is None or mtime > latest:
+                latest = mtime
+        return latest
+
+    def seconds_until_next_scheduled_backup(
+        self,
+        *,
+        interval_hours: Optional[float] = None,
+        backup_dir: Optional[Path] = None,
+        now: Optional[float] = None,
+    ) -> float:
+        hours = float(interval_hours if interval_hours is not None else settings.AUTO_BACKUP_INTERVAL_HOURS)
+        if hours <= 0:
+            return 0.0
+        interval_seconds = hours * 3600.0
+        target_dir = backup_dir or settings.BACKUP_DIR
+        with self._lock:
+            latest_mtime = self._latest_full_backup_mtime(target_dir)
+        if latest_mtime is None:
+            return 0.0
+        current_time = time.time() if now is None else float(now)
+        elapsed = max(0.0, current_time - latest_mtime)
+        return max(0.0, interval_seconds - elapsed)
+
     def maybe_create_scheduled_backup(
         self,
         *,
@@ -221,18 +294,9 @@ class BackupService:
         target_dir = backup_dir or settings.BACKUP_DIR
 
         with self._lock:
-            if target_dir.exists():
-                archives = sorted(
-                    (
-                        p
-                        for p in target_dir.glob("inventory_full_backup_*.zip")
-                        if p.is_file() and _SAFE_BACKUP_NAME_RE.match(p.name)
-                    ),
-                    key=lambda p: p.stat().st_mtime,
-                    reverse=True,
-                )
-                if archives and (time.time() - archives[0].stat().st_mtime) < interval_seconds:
-                    return None
+            latest_mtime = self._latest_full_backup_mtime(target_dir)
+            if latest_mtime is not None and (time.time() - latest_mtime) < interval_seconds:
+                return None
             return self._create_full_backup_archive_unlocked(
                 source_db_path=source_db_path,
                 upload_dir=upload_dir,

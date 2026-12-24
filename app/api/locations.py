@@ -1,9 +1,12 @@
 from typing import List, Optional, Union
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
+from starlette.datastructures import Headers
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.exceptions import AppError
 from app.core.network import get_lan_ip, resolve_effective_base_url
+from app.core.security import SESSION_SCOPE_UNIT_SETUP, resolve_request_identity
 from app.schemas.item import ItemRead, VisionAnalysisResponse
 from app.schemas.location import (
     GridSlotEnsureRequest,
@@ -221,7 +224,22 @@ def move_location_grid_slot(
 
 @router.patch("/{location_id}", response_model=LocationRead)
 @router.put("/{location_id}", response_model=LocationRead)
-def update_location(location_id: int, data: LocationUpdate, db: Session = Depends(get_db)) -> LocationRead:
+def update_location(
+    location_id: int,
+    data: LocationUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> LocationRead:
+    client_host = request.client.host if request.client else None
+    ident = resolve_request_identity(request.scope, Headers(scope=request.scope), client_host)
+    if ident is not None and ident.scope == SESSION_SCOPE_UNIT_SETUP:
+        disallowed_fields = data.model_fields_set - {"name", "label", "description"}
+        if disallowed_fields:
+            raise AppError(
+                "Unit setup sessions may only edit name, label, or description.",
+                status_code=status.HTTP_403_FORBIDDEN,
+                error_code="forbidden",
+            )
     loc = location_service.update(db, location_id, data)
     return location_service.get_read_by_id(db, loc.id)
 

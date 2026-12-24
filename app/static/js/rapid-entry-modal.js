@@ -689,10 +689,11 @@ export function handleRapidAddPartPaste(e) {
 
 export function addPartToRapidList(rawOverride = null) {
   const input = document.getElementById('rapid-add-part-input');
-  const raw = rawOverride !== null ? String(rawOverride) : (input?.value || '');
+  const hasStringOverride = typeof rawOverride === 'string';
+  const raw = hasStringOverride ? rawOverride : (input?.value || '');
   const entries = parseManualPartEntries(raw);
   if (!entries.length) {
-    if (rawOverride === null) {
+    if (!hasStringOverride) {
       showToast('Type an item name or paste a list first.', 'error');
       input?.focus();
     }
@@ -702,7 +703,7 @@ export function addPartToRapidList(rawOverride = null) {
   const beforeLen = rapidDetectedItems.length;
   rapidDetectedItems = mergeDetectedItems([...rapidDetectedItems, ...entries]);
   const addedCount = Math.max(0, rapidDetectedItems.length - beforeLen);
-  if (rawOverride === null && input) {
+  if (!hasStringOverride && input) {
     input.value = '';
   }
   markModalDirty('drawer-rapid-entry-modal');
@@ -712,7 +713,7 @@ export function addPartToRapidList(rawOverride = null) {
     rapidAiMessage || `Parts list (${pluralize(rapidDetectedItems.length, 'part')})`,
     locId
   );
-  if (rawOverride === null && input) {
+  if (!hasStringOverride && input) {
     input.focus();
   }
   return addedCount || entries.length;

@@ -99,6 +99,7 @@ class DocumentEnhanceOptions(BaseModel):
 
 class DocumentEnhanceRequest(BaseModel):
     photo_path: str = Field(..., min_length=1, max_length=300)
+    previous_enhanced_path: Optional[str] = Field(default=None, max_length=300)
     options: DocumentEnhanceOptions = Field(default_factory=DocumentEnhanceOptions)
 
     @field_validator("photo_path")
@@ -108,6 +109,11 @@ class DocumentEnhanceRequest(BaseModel):
         if not safe:
             raise ValueError("Valid photo_path is required.")
         return safe
+
+    @field_validator("previous_enhanced_path")
+    @classmethod
+    def check_previous_enhanced_path(cls, v: Optional[str]) -> Optional[str]:
+        return validate_safe_photo_ref(v)
 
 
 class DocumentEnhanceResponse(BaseModel):
@@ -145,12 +151,23 @@ class DocumentPageInput(BaseModel):
 class DocumentSaveRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=160)
     pages: List[DocumentPageInput] = Field(..., min_length=1, max_length=50)
+    superseded_paths: List[str] = Field(default_factory=list, max_length=200)
     save_enhanced_pdf: bool = True
     save_typeset_pdf: bool = True
     typeset_mode: Literal["layout_matched", "clean_reflow"] = "layout_matched"
     include_graphics: bool = True
     auto_enhance_unprocessed: bool = True
     pdf_dpi: int = Field(default=200, ge=120, le=300)
+
+    @field_validator("superseded_paths")
+    @classmethod
+    def check_superseded_paths(cls, v: List[str]) -> List[str]:
+        cleaned: List[str] = []
+        for entry in v:
+            safe = validate_safe_photo_ref(entry)
+            if safe:
+                cleaned.append(safe)
+        return cleaned
 
     @model_validator(mode="after")
     def validate_pdf_selection(self) -> "DocumentSaveRequest":

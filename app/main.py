@@ -85,15 +85,25 @@ def create_app() -> FastAPI:
             and settings.sqlite_db_path is not None
         )
         if should_auto_backup:
-            sleep_seconds = max(300, int(settings.AUTO_BACKUP_INTERVAL_HOURS) * 3600)
-
             async def _auto_backup_loop() -> None:
                 while True:
+                    failed = False
                     try:
                         await anyio.to_thread.run_sync(backup_service.maybe_create_scheduled_backup)
                     except Exception as exc:
+                        failed = True
                         logger.warning("Scheduled automatic backup failed: %s", exc)
-                    await asyncio.sleep(sleep_seconds)
+                    if failed:
+                        next_sleep = 300.0
+                    else:
+                        try:
+                            remaining = await anyio.to_thread.run_sync(
+                                backup_service.seconds_until_next_scheduled_backup
+                            )
+                            next_sleep = max(5.0, remaining)
+                        except Exception:
+                            next_sleep = max(300.0, float(settings.AUTO_BACKUP_INTERVAL_HOURS) * 3600.0)
+                    await asyncio.sleep(next_sleep)
 
             backup_task = asyncio.create_task(_auto_backup_loop())
 

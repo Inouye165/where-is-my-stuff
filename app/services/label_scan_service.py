@@ -9,7 +9,6 @@ import math
 from pathlib import Path
 import re
 import secrets
-import threading
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import anyio
 from fastapi import UploadFile, status
@@ -40,6 +39,7 @@ from app.schemas.label_scan import (
     LabelScanSummary,
 )
 from app.schemas.location import GridSlotEnsureRequest
+from app.services.document_ocr_service import _OCR_LOCK, get_shared_rapidocr
 from app.services.location_service import _GRID_SLOT_LOCK, location_service
 from app.services.photo_service import photo_service
 from app.services.vision_service import _extract_json_object, _validate_model_name, vision_service
@@ -47,10 +47,6 @@ from app.services.vision_service import _extract_json_object, _validate_model_na
 _GENERIC_NAME_RE = re.compile(r"^(drawer|bin|shelf|compartment|cubby|slot)\s+\d+$", re.IGNORECASE)
 _COORD_NAME_RE = re.compile(r"^[A-Z]{1,2}\d+(?:[\u2013\u2014\-][A-Z]{1,2}\d+)?$", re.IGNORECASE)
 _DIGIT_TOKEN_RE = re.compile(r"[a-zA-Z]*\d+[a-zA-Z0-9.\-]*")
-
-_OCR_LOCK = threading.Lock()
-_RAPIDOCR_INSTANCE: Any = None
-_RAPIDOCR_CHECKED = False
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -245,21 +241,8 @@ def assess_cell_quality(crop: Image.Image) -> Tuple[bool, bool, float, Optional[
 
 
 def _get_rapidocr() -> Any:
-    """Lazy-load RapidOCR once if installed; return None cleanly when absent."""
-    global _RAPIDOCR_INSTANCE, _RAPIDOCR_CHECKED
-    if _RAPIDOCR_CHECKED:
-        return _RAPIDOCR_INSTANCE
-    with _OCR_LOCK:
-        if _RAPIDOCR_CHECKED:
-            return _RAPIDOCR_INSTANCE
-        try:
-            from rapidocr_onnxruntime import RapidOCR  # type: ignore
-
-            _RAPIDOCR_INSTANCE = RapidOCR()
-        except Exception:
-            _RAPIDOCR_INSTANCE = None
-        _RAPIDOCR_CHECKED = True
-        return _RAPIDOCR_INSTANCE
+    """Lazy-load shared RapidOCR instance once if installed; return None cleanly when absent."""
+    return get_shared_rapidocr()
 
 
 def _run_rapidocr_on_crop(crop: Image.Image) -> Optional[Tuple[str, float]]:
@@ -279,7 +262,8 @@ def _run_rapidocr_on_crop(crop: Image.Image) -> Optional[Tuple[str, float]]:
                 Image.Resampling.LANCZOS,
             )
         arr = np.asarray(rgb)
-        result, _ = engine(arr)
+        with _OCR_LOCK:
+            result, _ = engine(arr)
         if not result:
             return "", 0.0
         lines: List[str] = []
@@ -341,7 +325,8 @@ def _run_rapidocr_tiled(
                         (max(1, int(round(tile.width * scale))), max(1, int(round(tile.height * scale)))),
                         Image.Resampling.LANCZOS,
                     )
-                res, _ = engine(np.asarray(tile))
+                with _OCR_LOCK:
+                    res, _ = engine(np.asarray(tile))
                 if not res:
                     continue
                 for entry in res:
@@ -510,12 +495,14 @@ async def _call_vision_label_batch(
         return {}, "fallback"
 
     by_coord: Dict[str, Dict[str, Any]] = {}
-    for item in parsed.get("labels") or []:
-        if not isinstance(item, dict):
-            continue
-        coord_key = str(item.get("coord") or "").strip().strip("[]").upper()
-        if coord_key:
-            by_coord[coord_key] = item
+    labels_val = parsed.get("labels") if isinstance(parsed, dict) else None
+    if isinstance(labels_val, list):
+        for item in labels_val:
+            if not isinstance(item, dict):
+                continue
+            coord_key = str(item.get("coord") or "").strip().strip("[]").upper()
+            if coord_key:
+                by_coord[coord_key] = item
     return by_coord, engine_label
 
 
@@ -788,6 +775,8 @@ def _validate_axis_boundaries(raw: Optional[List[float]], count: int, axis_name:
     if len(raw) != count + 1:
         raise BadRequestError(f"{axis_name} must have {count + 1} values for {count} slots.")
     bounds = [float(v) for v in raw]
+    if not all(math.isfinite(v) for v in bounds):
+        raise BadRequestError(f"{axis_name} must contain finite numbers.")
     if abs(bounds[0]) > 0.01 or abs(bounds[-1] - 1.0) > 0.01:
         raise BadRequestError(f"{axis_name} must start at 0.0 and end at 1.0.")
     bounds[0] = 0.0
@@ -805,10 +794,52 @@ class LabelScanService:
     MAX_SESSIONS = 500
     MAX_CELLS = 256
 
-    @staticmethod
-    def _prune_expired(db: Session, now: datetime, include_recently_expired: bool = False) -> None:
+    @classmethod
+    def _collect_session_files(cls, rec: LabelScanSessionRecord) -> set[str]:
+        urls: set[str] = set()
+        if rec.overview_photo_path and rec.overview_photo_path.startswith("/uploads/"):
+            urls.add(rec.overview_photo_path)
+        for entry in cls._parse_json_list(rec.closeup_photos_json):
+            if not isinstance(entry, dict):
+                continue
+            orig = entry.get("original_path")
+            thumb = entry.get("thumbnail_path")
+            if isinstance(orig, str) and orig.startswith("/uploads/"):
+                urls.add(orig)
+            if (
+                isinstance(thumb, str)
+                and thumb.startswith("/uploads/")
+                and not (isinstance(orig, str) and orig.startswith("/uploads/originals/"))
+            ):
+                urls.add(thumb)
+        for entry in cls._parse_json_list(rec.results_json):
+            if not isinstance(entry, dict):
+                continue
+            crop = entry.get("crop_photo_path")
+            if isinstance(crop, str) and crop.startswith("/uploads/"):
+                urls.add(crop)
+        return urls
+
+    @classmethod
+    def _prune_expired(cls, db: Session, now: datetime, include_recently_expired: bool = False) -> None:
         cutoff = now if include_recently_expired else (now - timedelta(minutes=30))
-        db.execute(delete(LabelScanSessionRecord).where(LabelScanSessionRecord.expires_at < _db_ts(db, cutoff)))
+        cutoff_db = _db_ts(db, cutoff)
+        expired_rows = list(
+            db.execute(
+                select(LabelScanSessionRecord).where(LabelScanSessionRecord.expires_at < cutoff_db)
+            ).scalars().all()
+        )
+        if not expired_rows:
+            return
+        files_to_clean: set[str] = set()
+        tokens: list[str] = []
+        for row in expired_rows:
+            tokens.append(row.token)
+            files_to_clean.update(cls._collect_session_files(row))
+        db.execute(delete(LabelScanSessionRecord).where(LabelScanSessionRecord.token.in_(tokens)))
+        db.flush()
+        for file_url in files_to_clean:
+            photo_service.schedule_photo_cleanup(db, file_url)
 
     def create_session(
         self,
@@ -959,12 +990,29 @@ class LabelScanService:
         active_zone = self._parse_zone(rec.active_zone_json)
         effective_zone_id = (zone_id or (active_zone.zone_id if active_zone else "")).strip() or None
 
+        superseded_urls: set[str] = set()
         if rec.overview_photo_path is None and not effective_zone_id:
             rec.overview_photo_path = result["original_path"]
             rec.status = "overview_uploaded"
         elif effective_zone_id:
-            closeups = [dict(p) for p in self._parse_json_list(rec.closeup_photos_json) if isinstance(p, dict)]
-            closeups.append(
+            kept_closeups: List[dict] = []
+            for p in self._parse_json_list(rec.closeup_photos_json):
+                if not isinstance(p, dict):
+                    continue
+                if p.get("zone_id") == effective_zone_id:
+                    old_orig = p.get("original_path")
+                    old_thumb = p.get("thumbnail_path")
+                    if isinstance(old_orig, str) and old_orig != result["original_path"]:
+                        superseded_urls.add(old_orig)
+                    if (
+                        isinstance(old_thumb, str)
+                        and old_thumb != result.get("thumbnail_path")
+                        and not (isinstance(old_orig, str) and old_orig.startswith("/uploads/originals/"))
+                    ):
+                        superseded_urls.add(old_thumb)
+                else:
+                    kept_closeups.append(dict(p))
+            kept_closeups.append(
                 {
                     "zone_id": effective_zone_id,
                     "original_path": result["original_path"],
@@ -972,17 +1020,21 @@ class LabelScanService:
                     "uploaded_at": now.isoformat(),
                 }
             )
-            rec.closeup_photos_json = json.dumps(closeups)
+            rec.closeup_photos_json = json.dumps(kept_closeups)
             if active_zone and active_zone.zone_id == effective_zone_id:
                 active_zone.photo_path = result["original_path"]
                 rec.active_zone_json = active_zone.model_dump_json()
             rec.status = "closeup_uploaded"
         else:
+            if rec.overview_photo_path and rec.overview_photo_path != result["original_path"]:
+                superseded_urls.add(rec.overview_photo_path)
             rec.overview_photo_path = result["original_path"]
             rec.status = "overview_uploaded"
 
         rec.expires_at = _db_ts(db, now + timedelta(seconds=self.TTL_SECONDS))
         db.flush()
+        for old_url in superseded_urls:
+            photo_service.schedule_photo_cleanup(db, old_url)
         return result
 
     def request_closeup(
@@ -1194,162 +1246,189 @@ class LabelScanService:
 
             raw_cells: List[Tuple[_PlannedCell, Image.Image, Tuple[bool, bool, float, Optional[str]], Optional[str], Tuple[int, int, int, int]]] = []
             usable_rects: List[Tuple[str, int, int, int, int]] = []
-            for cell in planned:
-                rel_r = cell.grid_row - sub_r0
-                rel_c = cell.grid_col - sub_c0
-                end_r = min(sub_rows, rel_r + cell.grid_row_span)
-                end_c = min(sub_cols, rel_c + cell.grid_col_span)
-                x0 = max(0, int(round(col_bounds[rel_c] * rectified.width)))
-                y0 = max(0, int(round(row_bounds[rel_r] * rectified.height)))
-                x1 = min(rectified.width, int(round(col_bounds[end_c] * rectified.width)))
-                y1 = min(rectified.height, int(round(row_bounds[end_r] * rectified.height)))
-                rect = (x0, y0, max(x0 + 12, x1), max(y0 + 12, y1))
-                crop = rectified.crop(rect)
-                quality = assess_cell_quality(crop)
-                is_usable, has_sticker, _, _ = quality
-                crop_url = photo_service.save_pil_crop(crop) if (has_sticker or is_usable) else None
-                raw_cells.append((cell, crop, quality, crop_url, rect))
-                if is_usable:
-                    usable_rects.append((cell.coord, rect[0], rect[1], rect[2], rect[3]))
+            created_crops: List[str] = []
+            try:
+                for cell in planned:
+                    rel_r = cell.grid_row - sub_r0
+                    rel_c = cell.grid_col - sub_c0
+                    end_r = min(sub_rows, rel_r + cell.grid_row_span)
+                    end_c = min(sub_cols, rel_c + cell.grid_col_span)
+                    x0 = max(0, int(round(col_bounds[rel_c] * rectified.width)))
+                    y0 = max(0, int(round(row_bounds[rel_r] * rectified.height)))
+                    x1 = min(rectified.width, int(round(col_bounds[end_c] * rectified.width)))
+                    y1 = min(rectified.height, int(round(row_bounds[end_r] * rectified.height)))
+                    rect = (x0, y0, max(x0 + 12, x1), max(y0 + 12, y1))
+                    crop = rectified.crop(rect)
+                    quality = assess_cell_quality(crop)
+                    is_usable, has_sticker, _, _ = quality
+                    crop_url = photo_service.save_pil_crop(crop) if (has_sticker or is_usable) else None
+                    if crop_url:
+                        created_crops.append(crop_url)
+                    raw_cells.append((cell, crop, quality, crop_url, rect))
+                    if is_usable:
+                        usable_rects.append((cell.coord, rect[0], rect[1], rect[2], rect[3]))
 
-            tiled_ocr: Dict[str, Tuple[str, float]] = {}
-            if len(usable_rects) > 6 and _get_rapidocr() is not None:
-                tiled_ocr = _run_rapidocr_tiled(
-                    rectified, usable_rects, row_bounds, col_bounds, sub_rows, sub_cols
-                )
+                tiled_ocr: Dict[str, Tuple[str, float]] = {}
+                if len(usable_rects) > 6 and _get_rapidocr() is not None:
+                    tiled_ocr = _run_rapidocr_tiled(
+                        rectified, usable_rects, row_bounds, col_bounds, sub_rows, sub_cols
+                    )
 
-            prepared = []
-            for cell, crop, quality, crop_url, _ in raw_cells:
-                is_usable = quality[0]
-                if not is_usable:
-                    ocr_res = None
-                elif tiled_ocr and cell.coord in tiled_ocr:
-                    ocr_res = tiled_ocr[cell.coord]
-                else:
-                    ocr_res = _run_rapidocr_on_crop(crop)
-                prepared.append((cell, crop, quality, crop_url, ocr_res))
-            return prepared
+                prepared = []
+                for cell, crop, quality, crop_url, _ in raw_cells:
+                    is_usable = quality[0]
+                    if not is_usable:
+                        ocr_res = None
+                    elif tiled_ocr and cell.coord in tiled_ocr:
+                        ocr_res = tiled_ocr[cell.coord]
+                    else:
+                        ocr_res = _run_rapidocr_on_crop(crop)
+                    prepared.append((cell, crop, quality, crop_url, ocr_res))
+                return prepared
+            except Exception:
+                with session_scope(bind) as cleanup_db:
+                    for crop_url in created_crops:
+                        photo_service.cleanup_unreferenced_photo(cleanup_db, crop_url)
+                raise
 
         prepared_cells = await anyio.to_thread.run_sync(_rectify_and_crop)
+        generated_crops: set[str] = {
+            crop_url for _, _, _, crop_url, _ in prepared_cells if isinstance(crop_url, str) and crop_url
+        }
+        persisted = False
 
-        has_rapidocr = _get_rapidocr() is not None
-        vlm_needed: List[Tuple[str, Image.Image]] = []
-        for cell, crop, (is_usable, has_sticker, _, _), _, ocr_res in prepared_cells:
-            if not is_usable or not has_sticker:
-                continue
-            if not has_rapidocr:
-                vlm_needed.append((cell.coord, crop))
-            elif req.use_ollama_refinement and ocr_res is not None:
-                ocr_txt, ocr_conf = ocr_res
-                if (not ocr_txt) or ocr_conf < 0.78:
-                    vlm_needed.append((cell.coord, crop))
-
-        if has_rapidocr and len(vlm_needed) > 27:
-            vlm_needed = vlm_needed[:27]
-
-        vlm_by_coord: Dict[str, Dict[str, Any]] = {}
-        engine_parts: List[str] = ["rapidocr"] if has_rapidocr else []
-        batch_size = 9 if has_rapidocr else 6
-        for start_idx in range(0, len(vlm_needed), batch_size):
-            batch = vlm_needed[start_idx : start_idx + batch_size]
-            batch_map, batch_engine = await _call_vision_label_batch(
-                batch, provider=req.provider, model=req.model
-            )
-            if batch_engine in ("connection_failed", "unavailable"):
+        try:
+            has_rapidocr = _get_rapidocr() is not None
+            vlm_needed: List[Tuple[str, Image.Image]] = []
+            for cell, crop, (is_usable, has_sticker, _, _), _, ocr_res in prepared_cells:
+                if not is_usable or not has_sticker:
+                    continue
                 if not has_rapidocr:
-                    raise AppError(
-                        "Could not reach Ollama (or configured AI vision provider) and local RapidOCR is not installed. "
-                        "Start Ollama (or install rapidocr-onnxruntime) and try again.",
-                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        error_code="vision_unavailable",
-                    )
-                # RapidOCR already ran; stop retrying unreachable Ollama for remaining batches
-                break
-            vlm_by_coord.update(batch_map)
-            if batch_engine not in ("none", "fallback") and batch_engine not in engine_parts:
-                engine_parts.append(batch_engine)
+                    vlm_needed.append((cell.coord, crop))
+                elif req.use_ollama_refinement and ocr_res is not None:
+                    ocr_txt, ocr_conf = ocr_res
+                    if (not ocr_txt) or ocr_conf < 0.78:
+                        vlm_needed.append((cell.coord, crop))
 
-        new_results: List[CellLabelResult] = []
-        for cell, crop, (is_usable, has_sticker, q_score, q_reason), crop_url, ocr_res in prepared_cells:
-            vlm_entry = vlm_by_coord.get(cell.coord.upper())
-            p_name, p_desc, raw_txt, conf, tier, reason, source = _resolve_cell_outcome(
-                is_usable=is_usable,
-                has_sticker=has_sticker,
-                quality_score=q_score,
-                quality_reason=q_reason,
-                crop_width=crop.width,
-                ocr_result=ocr_res,
-                vlm_entry=vlm_entry,
-            )
-            new_results.append(
-                CellLabelResult(
-                    coord=cell.coord,
-                    slot_id=cell.slot_id,
-                    grid_row=cell.grid_row,
-                    grid_col=cell.grid_col,
-                    grid_row_span=cell.grid_row_span,
-                    grid_col_span=cell.grid_col_span,
-                    existing_name=cell.existing_name,
-                    has_custom_existing_name=cell.has_custom_existing_name,
-                    proposed_name=p_name,
-                    proposed_description=p_desc,
-                    raw_text=raw_txt,
-                    confidence=conf,
-                    confidence_tier=tier,
-                    reason=reason,
-                    crop_photo_path=crop_url,
-                    source=source,  # type: ignore[arg-type]
+            if has_rapidocr and len(vlm_needed) > 27:
+                vlm_needed = vlm_needed[:27]
+
+            vlm_by_coord: Dict[str, Dict[str, Any]] = {}
+            engine_parts: List[str] = ["rapidocr"] if has_rapidocr else []
+            batch_size = 9 if has_rapidocr else 6
+            for start_idx in range(0, len(vlm_needed), batch_size):
+                batch = vlm_needed[start_idx : start_idx + batch_size]
+                batch_map, batch_engine = await _call_vision_label_batch(
+                    batch, provider=req.provider, model=req.model
                 )
-            )
+                if batch_engine in ("connection_failed", "unavailable"):
+                    if not has_rapidocr:
+                        raise AppError(
+                            "Could not reach Ollama (or configured AI vision provider) and local RapidOCR is not installed. "
+                            "Start Ollama (or install rapidocr-onnxruntime) and try again.",
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            error_code="vision_unavailable",
+                        )
+                    # RapidOCR already ran; stop retrying unreachable Ollama for remaining batches
+                    break
+                vlm_by_coord.update(batch_map)
+                if batch_engine not in ("none", "fallback") and batch_engine not in engine_parts:
+                    engine_parts.append(batch_engine)
 
-        # Merge into existing session results if this was a close-up pass inside a short-lived DB scope
-        is_subzone = (sub_r0, sub_r1, sub_c0, sub_c1) != (1, grid_rows, 1, grid_cols)
+            new_results: List[CellLabelResult] = []
+            for cell, crop, (is_usable, has_sticker, q_score, q_reason), crop_url, ocr_res in prepared_cells:
+                vlm_entry = vlm_by_coord.get(cell.coord.upper())
+                p_name, p_desc, raw_txt, conf, tier, reason, source = _resolve_cell_outcome(
+                    is_usable=is_usable,
+                    has_sticker=has_sticker,
+                    quality_score=q_score,
+                    quality_reason=q_reason,
+                    crop_width=crop.width,
+                    ocr_result=ocr_res,
+                    vlm_entry=vlm_entry,
+                )
+                new_results.append(
+                    CellLabelResult(
+                        coord=cell.coord,
+                        slot_id=cell.slot_id,
+                        grid_row=cell.grid_row,
+                        grid_col=cell.grid_col,
+                        grid_row_span=cell.grid_row_span,
+                        grid_col_span=cell.grid_col_span,
+                        existing_name=cell.existing_name,
+                        has_custom_existing_name=cell.has_custom_existing_name,
+                        proposed_name=p_name,
+                        proposed_description=p_desc,
+                        raw_text=raw_txt,
+                        confidence=conf,
+                        confidence_tier=tier,
+                        reason=reason,
+                        crop_photo_path=crop_url,
+                        source=source,  # type: ignore[arg-type]
+                    )
+                )
 
-        def _persist_scan_results() -> Tuple[List[CellLabelResult], List[CloseupZone], LabelScanSummary]:
-            with session_scope(bind) as thread_db:
-                rec = self._require_active_record(thread_db, token)
-                existing_results = [
-                    CellLabelResult.model_validate(item) for item in self._parse_json_list(rec.results_json)
-                ]
-                if is_subzone and existing_results:
-                    merged_by_key: Dict[Tuple[int, int], CellLabelResult] = {
-                        (r.grid_row, r.grid_col): r for r in existing_results
-                    }
-                    tier_rank = {"red": 1, "unlabeled": 1, "yellow": 2, "green": 3}
-                    for nr in new_results:
-                        key = (nr.grid_row, nr.grid_col)
-                        prev = merged_by_key.get(key)
-                        if prev is None:
-                            merged_by_key[key] = nr
-                            continue
-                        if prev.confidence_tier == "green" and tier_rank.get(nr.confidence_tier, 0) < 3:
-                            continue
-                        if tier_rank.get(nr.confidence_tier, 0) > tier_rank.get(prev.confidence_tier, 0) or (
-                            nr.confidence >= prev.confidence
-                        ):
-                            merged_by_key[key] = nr
-                        elif nr.crop_photo_path and not prev.crop_photo_path:
-                            prev.crop_photo_path = nr.crop_photo_path
-                    final_results = sorted(merged_by_key.values(), key=lambda r: (r.grid_row, r.grid_col))
-                else:
-                    final_results = sorted(new_results, key=lambda r: (r.grid_row, r.grid_col))
+            # Merge into existing session results if this was a close-up pass inside a short-lived DB scope
+            is_subzone = (sub_r0, sub_r1, sub_c0, sub_c1) != (1, grid_rows, 1, grid_cols)
 
-                zones = cluster_closeup_zones(final_results, grid_rows, grid_cols)
-                summary = compute_summary(final_results)
+            def _persist_scan_results() -> Tuple[List[CellLabelResult], List[CloseupZone], LabelScanSummary]:
+                with session_scope(bind) as thread_db:
+                    rec = self._require_active_record(thread_db, token)
+                    existing_results = [
+                        CellLabelResult.model_validate(item) for item in self._parse_json_list(rec.results_json)
+                    ]
+                    prev_crops = {r.crop_photo_path for r in existing_results if r.crop_photo_path}
+                    if is_subzone and existing_results:
+                        merged_by_key: Dict[Tuple[int, int], CellLabelResult] = {
+                            (r.grid_row, r.grid_col): r for r in existing_results
+                        }
+                        tier_rank = {"red": 1, "unlabeled": 1, "yellow": 2, "green": 3}
+                        for nr in new_results:
+                            key = (nr.grid_row, nr.grid_col)
+                            prev = merged_by_key.get(key)
+                            if prev is None:
+                                merged_by_key[key] = nr
+                                continue
+                            if prev.confidence_tier == "green" and tier_rank.get(nr.confidence_tier, 0) < 3:
+                                continue
+                            if tier_rank.get(nr.confidence_tier, 0) > tier_rank.get(prev.confidence_tier, 0) or (
+                                nr.confidence >= prev.confidence
+                            ):
+                                merged_by_key[key] = nr
+                            elif nr.crop_photo_path and not prev.crop_photo_path:
+                                prev.crop_photo_path = nr.crop_photo_path
+                        final_results = sorted(merged_by_key.values(), key=lambda r: (r.grid_row, r.grid_col))
+                    else:
+                        final_results = sorted(new_results, key=lambda r: (r.grid_row, r.grid_col))
 
-                now = datetime.now(timezone.utc)
-                rec.results_json = json.dumps([r.model_dump() for r in final_results])
-                if req.zone_id:
-                    next_zone = next((z for z in zones if z.zone_id != req.zone_id), zones[0] if zones else None)
-                    rec.active_zone_json = next_zone.model_dump_json() if next_zone else None
-                elif not zones:
-                    rec.active_zone_json = None
-                rec.status = "ready_for_review"
-                rec.expires_at = _db_ts(thread_db, now + timedelta(seconds=self.TTL_SECONDS))
-                thread_db.flush()
-                return final_results, zones, summary
+                    kept_crops = {r.crop_photo_path for r in final_results if r.crop_photo_path}
+                    zones = cluster_closeup_zones(final_results, grid_rows, grid_cols)
+                    summary = compute_summary(final_results)
 
-        final_results, zones, summary = await anyio.to_thread.run_sync(_persist_scan_results)
+                    now = datetime.now(timezone.utc)
+                    rec.results_json = json.dumps([r.model_dump() for r in final_results])
+                    if req.zone_id:
+                        next_zone = next((z for z in zones if z.zone_id != req.zone_id), zones[0] if zones else None)
+                        rec.active_zone_json = next_zone.model_dump_json() if next_zone else None
+                    elif not zones:
+                        rec.active_zone_json = None
+                    rec.status = "ready_for_review"
+                    rec.expires_at = _db_ts(thread_db, now + timedelta(seconds=self.TTL_SECONDS))
+                    thread_db.flush()
+                    for stale_crop in (prev_crops | generated_crops) - kept_crops:
+                        photo_service.schedule_photo_cleanup(thread_db, stale_crop)
+                    return final_results, zones, summary
+
+            final_results, zones, summary = await anyio.to_thread.run_sync(_persist_scan_results)
+            persisted = True
+        except Exception:
+            if not persisted and generated_crops:
+                def _cleanup_failed_crops() -> None:
+                    with session_scope(bind) as cleanup_db:
+                        for crop_url in generated_crops:
+                            photo_service.cleanup_unreferenced_photo(cleanup_db, crop_url)
+                await anyio.to_thread.run_sync(_cleanup_failed_crops)
+            raise
 
         engine_used = "+".join(engine_parts) if engine_parts else "quality_gate"
         msg = (
@@ -1372,7 +1451,10 @@ class LabelScanService:
         req: LabelScanApplyRequest,
     ) -> LabelScanApplyResponse:
         with _GRID_SLOT_LOCK:
-            return self._apply_labels_locked(db=db, token=token, req=req)
+            db.expire_all()
+            res = self._apply_labels_locked(db=db, token=token, req=req)
+            db.commit()
+            return res
 
     def _apply_labels_locked(
         self,
@@ -1401,6 +1483,7 @@ class LabelScanService:
 
         for upd in req.updates:
             target: Optional[Location] = None
+            slot_created = False
             if upd.slot_id is not None:
                 target = children_by_id.get(upd.slot_id)
                 if target is None:
@@ -1424,12 +1507,12 @@ class LabelScanService:
                 target = slot
                 children_by_id[slot.id] = slot
                 if created:
+                    slot_created = True
                     created_slots_count += 1
-                    db.refresh(container)
             else:
                 raise BadRequestError("Each update must specify either slot_id or grid_row/grid_col.")
 
-            if is_custom_slot_name(target.name) and not req.overwrite_existing:
+            if not slot_created and is_custom_slot_name(target.name) and not req.overwrite_existing:
                 skipped_existing_count += 1
                 continue
 
@@ -1463,9 +1546,15 @@ class LabelScanService:
                 )
                 created_items_count += 1
 
+        session_files = self._collect_session_files(rec)
+        rec.overview_photo_path = None
+        rec.closeup_photos_json = "[]"
+        rec.results_json = "[]"
         rec.status = "completed"
         rec.active_zone_json = None
         db.flush()
+        for file_url in session_files:
+            photo_service.schedule_photo_cleanup(db, file_url)
         return LabelScanApplyResponse(
             status="ok",
             updated_count=updated_count,

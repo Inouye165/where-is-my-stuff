@@ -71,12 +71,21 @@ async def detect_document_corners(payload: DocumentDetectCornersRequest) -> Docu
 
 
 @router.post("/documents/enhance", response_model=DocumentEnhanceResponse)
-async def enhance_document_page(payload: DocumentEnhanceRequest) -> DocumentEnhanceResponse:
+async def enhance_document_page(
+    payload: DocumentEnhanceRequest,
+    db: Session = Depends(get_db),
+) -> DocumentEnhanceResponse:
     data = await anyio.to_thread.run_sync(
         document_enhance_service.enhance_photo_file,
         payload.photo_path,
         payload.options,
     )
+    if payload.previous_enhanced_path:
+        document_workflow_service.cleanup_superseded_intermediate(
+            db,
+            payload.previous_enhanced_path,
+            keep_paths={payload.photo_path, data["enhanced_path"]},
+        )
     return DocumentEnhanceResponse(**data)
 
 

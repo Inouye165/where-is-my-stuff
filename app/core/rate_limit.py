@@ -16,6 +16,13 @@ _DOCUMENTS_PROCESS_RE = re.compile(r"^/api/v1/documents/(?:scan|detect-corners|e
 _ITEM_DOCUMENTS_RE = re.compile(r"^/api/v1/items/\d+/documents$")
 _ITEM_ATTACHMENT_TYPESET_RE = re.compile(r"^/api/v1/items/\d+/attachments/\d+/(?:typeset|rotate)$")
 _CAPTURE_UPLOAD_RE = re.compile(r"^/api/v1/photos/capture-sessions/[A-Za-z0-9_\-]+/upload$")
+_UNIT_SETUP_CONNECT_RE = re.compile(r"^/api/v1/unit-setup/sessions/[A-Za-z0-9_\-]+/connect$")
+_UNIT_SETUP_UNIT_RE = re.compile(r"^/api/v1/unit-setup/sessions/[A-Za-z0-9_\-]+/unit$")
+_UNIT_SETUP_PROGRESS_RE = re.compile(r"^/api/v1/unit-setup/sessions/[A-Za-z0-9_\-]+/progress$")
+_QR_GET_RE = re.compile(
+    r"^/api/v1/(?:locations/\d+/qr|(?:photos/capture-sessions|unit-setup/sessions|label-scan/sessions)/[A-Za-z0-9_\-]+/qr)$"
+)
+_ITEM_ATTACHMENT_PREVIEW_RE = re.compile(r"^/api/v1/items/\d+/attachments/\d+/preview$")
 _LABEL_SCAN_UPLOAD_RE = re.compile(r"^/api/v1/label-scan/sessions/[A-Za-z0-9_\-]+/upload$")
 _LABEL_SCAN_ANALYZE_RE = re.compile(r"^/api/v1/label-scan/sessions/[A-Za-z0-9_\-]+/analyze$")
 
@@ -104,12 +111,24 @@ class SlidingWindowRateLimiter:
 
 def match_rate_limit_bucket(method: str, path: str) -> Optional[Tuple[str, int]]:
     upper = method.upper()
-    if upper == "GET" and path == "/api/v1/documents/scanners":
-        return ("system", settings.RATE_LIMIT_SYSTEM_PER_MIN)
+    if upper == "GET":
+        if path == "/api/v1/documents/scanners":
+            return ("system", settings.RATE_LIMIT_SYSTEM_PER_MIN)
+        if _QR_GET_RE.match(path):
+            return ("qr", settings.RATE_LIMIT_VISION_PER_MIN)
+        if _ITEM_ATTACHMENT_PREVIEW_RE.match(path):
+            return ("preview", settings.RATE_LIMIT_VISION_PER_MIN)
+        return None
+    if upper == "PATCH":
+        if _UNIT_SETUP_PROGRESS_RE.match(path):
+            return ("upload", settings.RATE_LIMIT_UPLOAD_PER_MIN)
+        return None
     if upper != "POST":
         return None
-    if path == "/api/v1/auth/login":
+    if path in ("/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/register"):
         return ("auth", settings.RATE_LIMIT_AUTH_PER_MIN)
+    if _UNIT_SETUP_CONNECT_RE.match(path):
+        return ("unit_setup_connect", settings.RATE_LIMIT_AUTH_PER_MIN)
     if (
         path in ("/api/v1/search/photo", "/api/v1/items/analyze-bundle")
         or _VISION_ANALYZE_RE.match(path)
@@ -118,7 +137,7 @@ def match_rate_limit_bucket(method: str, path: str) -> Optional[Tuple[str, int]]
     ):
         return ("vision", settings.RATE_LIMIT_VISION_PER_MIN)
     if (
-        path in ("/api/v1/system/backup", "/api/v1/system/cleanup-unused-crops")
+        path in ("/api/v1/system/backup", "/api/v1/system/cleanup-unused-crops", "/api/v1/system/cleanup-orphan-uploads")
         or _ITEM_FIND_IMAGE_RE.match(path)
         or _LOC_FIND_IMAGES_RE.match(path)
     ):
@@ -134,6 +153,7 @@ def match_rate_limit_bucket(method: str, path: str) -> Optional[Tuple[str, int]]
             "/api/v1/items/from-bundle",
         )
         or _CAPTURE_UPLOAD_RE.match(path)
+        or _UNIT_SETUP_UNIT_RE.match(path)
         or _LABEL_SCAN_UPLOAD_RE.match(path)
         or _LOC_PHOTOS_RE.match(path)
         or _ITEM_ATTACHMENTS_RE.match(path)

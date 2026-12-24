@@ -123,10 +123,10 @@
 
 ### Manual & Optional Host / Tailscale Tasks (User Action Required)
 - [ ] **Windows Firewall Cleanup (Elevated PowerShell):** Disable broad `Allow 8000` and `python.exe` inbound firewall rules (`Disable-NetFirewallRule -DisplayName "Allow 8000"`; `Get-NetFirewallRule -DisplayName "python.exe" | Disable-NetFirewallRule`) and optionally scope `Tailscale-In`.
-- [ ] **Tailscale Admin Console Least-Privilege `grants`:** Replace the default `* -> *:*` policy with `grants` permitting only authorized devices (`iphone-15-pro-max`, `rons-computer`) to reach `desktop-0un2h9u` on `tcp:443`, and remove unused offline Linux nodes (`raspberrypi`, `rover-2`, `rpi5-nas`) if no longer needed.
-- [ ] **Verify Remote Cellular Workflow:** Test `https://desktop-0un2h9u.tail721af9.ts.net` from iPhone over cellular (Wi-Fi off) to confirm trusted TLS, PIN unlock, and camera upload.
+- [ ] **Tailscale Admin Console Least-Privilege `grants`:** Replace the default `* -> *:*` policy with `grants` permitting only authorized devices (`<your-phone>`, `<your-computer>`) to reach `<your-host>` on `tcp:443`, and remove any unused offline nodes if no longer needed.
+- [ ] **Verify Remote Cellular Workflow:** Test `https://<your-tailscale-host>.ts.net` from your phone over cellular (Wi-Fi off) to confirm trusted TLS, PIN unlock, and camera upload.
 - [ ] **Verify Home Router WAN Exposure:** Confirm router Port Forwarding, DMZ, and UPnP do not expose host ports to the public internet.
-- [ ] **Optional — Strong Passphrase for `WIMS_ACCESS_PIN`:** Replace the 4-digit PIN (`6611`) with a 16+ character random passphrase stored in a password manager before sharing or wider exposure.
+- [ ] **Optional — Strong Passphrase for `WIMS_ACCESS_PIN`:** Replace the 4-digit PIN (`<your-pin>`) with a 16+ character random passphrase stored in a password manager before sharing or wider exposure.
 - [ ] **Optional — Upgrade Host Python Runtime:** Upgrade Python `3.11.5` on the host machine to the latest `3.11.x` / `3.12.x` / `3.13.x` security patch release.
 
 ### Tier 2 — Foundation Hardening (Completed)

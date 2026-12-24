@@ -6908,6 +6908,10 @@ button.detail-photo-thumb {
   cursor: grabbing;
 }
 
+.drawer-photo-stage.is-keyboard-zoomed.is-dragging .drawer-photo-stage-img {
+  transition: none;
+}
+
 .drawer-photo-stage.is-magnifying .drawer-photo-stage-hint {
   opacity: 0;
 }
@@ -6946,8 +6950,25 @@ button.detail-photo-thumb {
   border: 1px solid rgba(148, 163, 184, 0.28);
   backdrop-filter: blur(4px);
   pointer-events: none;
-  transition: opacity 120ms ease-out;
+  transition: opacity 120ms ease-out, background 120ms ease-out, border-color 120ms ease-out;
   z-index: 2;
+}
+
+.drawer-photo-stage-hint.is-clickable {
+  pointer-events: auto;
+  cursor: pointer;
+  font-family: inherit;
+  line-height: 1.2;
+}
+
+.drawer-photo-stage-hint.is-clickable:hover {
+  background: rgba(15, 23, 42, 0.9);
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
+.drawer-photo-stage-hint.is-clickable:focus-visible {
+  outline: 2px solid var(--accent-primary, #38bdf8);
+  outline-offset: 2px;
 }
 
 .drawer-photo-stage-toolbar {
@@ -6973,6 +6994,24 @@ button.detail-photo-thumb {
   align-items: center;
   gap: 0.4rem;
   flex-shrink: 0;
+}
+
+.drawer-photo-zoom-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.drawer-photo-zoom-step-btn {
+  min-width: 1.65rem;
+  justify-content: center;
+  padding-inline: 0.4rem;
+  font-weight: 700;
+}
+
+.drawer-photo-zoom-step-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .drawer-photo-thumb-strip {

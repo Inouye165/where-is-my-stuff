@@ -625,13 +625,20 @@ export async function saveAttachmentViewerRotation() {
 
   return withSubmitLock('attachment-viewer-save-btn', 'Saving...', async () => {
     try {
-      await apiPost(
+      const updated = await apiPost(
         `/api/v1/items/${itemId}/attachments/${attachmentId}/rotate`,
         { rotation_deg: deg },
         'Could not save rotated file.'
       );
+      const nextUrl = sanitizePhotoUrl(updated?.file_path || url) || url;
+      attachmentViewerState.url = nextUrl;
       attachmentViewerState.pendingRotationDeg = 0;
       syncAttachmentViewerRotationUI();
+
+      const newTabEl = document.getElementById('attachment-viewer-newtab');
+      const downloadEl = document.getElementById('attachment-viewer-download');
+      if (newTabEl) newTabEl.href = nextUrl;
+      if (downloadEl) downloadEl.href = nextUrl;
 
       const modal = document.getElementById('attachment-viewer-modal');
       const shouldClose = modal && modal.dataset?.closeAfterSave === 'true';
@@ -646,13 +653,13 @@ export async function saveAttachmentViewerRotation() {
         return;
       }
 
-      const bustUrl = `${url}?t=${Date.now()}`;
+      const bustUrl = `${nextUrl}?t=${Date.now()}`;
       const frameEl = document.getElementById('attachment-viewer-frame');
       const imgEl = document.getElementById('attachment-viewer-img');
       if (attachmentType === 'image' && imgEl) {
         imgEl.src = bustUrl;
       } else if (frameEl) {
-        const isPdf = attachmentType === 'pdf' || url.toLowerCase().endsWith('.pdf');
+        const isPdf = attachmentType === 'pdf' || nextUrl.toLowerCase().endsWith('.pdf');
         frameEl.src = isPdf ? `${bustUrl}#toolbar=0&navpanes=0&view=Fit` : bustUrl;
       }
     } catch (err) {
@@ -1063,8 +1070,8 @@ export function renderItemView(itemId) {
               <div class="item-saved-photos-select-left">
                 <span class="item-pdf-select-status">
                   ${selectedPdfPaths.length > 0
-          ? `${selectedPdfPaths.length} ${selectedPdfPaths.length === 1 ? 'page' : 'pages'} selected`
-          : 'Tap photos in page order'}
+        ? `${selectedPdfPaths.length} ${selectedPdfPaths.length === 1 ? 'page' : 'pages'} selected`
+        : 'Tap photos in page order'}
                 </span>
               </div>
               <div class="item-saved-photos-toolbar">

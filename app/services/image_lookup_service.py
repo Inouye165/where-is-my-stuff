@@ -260,10 +260,16 @@ async def _search_wikimedia_commons(client: httpx.AsyncClient, query: str) -> Op
     resp = await client.get(_COMMONS_API_URL, params=params)
     if resp.status_code != 200:
         return None
-    pages = (resp.json().get("query") or {}).get("pages") or {}
+    payload = resp.json()
+    query_obj = payload.get("query") if isinstance(payload, dict) else None
+    pages = query_obj.get("pages") if isinstance(query_obj, dict) else None
+    if not isinstance(pages, dict):
+        return None
     for page in pages.values():
-        infos = page.get("imageinfo") or []
-        if not infos:
+        if not isinstance(page, dict):
+            continue
+        infos = page.get("imageinfo")
+        if not isinstance(infos, list) or not infos or not isinstance(infos[0], dict):
             continue
         info = infos[0]
         mime = str(info.get("mime") or "").lower()
@@ -289,10 +295,18 @@ async def _search_wikipedia_pageimage(client: httpx.AsyncClient, query: str) -> 
     resp = await client.get(_WIKIPEDIA_API_URL, params=params)
     if resp.status_code != 200:
         return None
-    pages = (resp.json().get("query") or {}).get("pages") or {}
+    payload = resp.json()
+    query_obj = payload.get("query") if isinstance(payload, dict) else None
+    pages = query_obj.get("pages") if isinstance(query_obj, dict) else None
+    if not isinstance(pages, dict):
+        return None
     for page in pages.values():
-        thumb = (page.get("thumbnail") or {}).get("source")
-        orig = (page.get("original") or {}).get("source")
+        if not isinstance(page, dict):
+            continue
+        thumb_obj = page.get("thumbnail")
+        orig_obj = page.get("original")
+        thumb = thumb_obj.get("source") if isinstance(thumb_obj, dict) else None
+        orig = orig_obj.get("source") if isinstance(orig_obj, dict) else None
         candidate = thumb or orig
         if candidate and _is_safe_public_https_url(candidate) and not str(candidate).lower().endswith(".svg"):
             return str(candidate)
@@ -303,7 +317,13 @@ async def _search_openverse(client: httpx.AsyncClient, query: str) -> Optional[s
     resp = await client.get(_OPENVERSE_API_URL, params={"q": query, "page_size": "5"})
     if resp.status_code != 200:
         return None
-    for item in resp.json().get("results") or []:
+    payload = resp.json()
+    results = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(results, list):
+        return None
+    for item in results:
+        if not isinstance(item, dict):
+            continue
         candidate = item.get("url") or item.get("thumbnail")
         if candidate and _is_safe_public_https_url(candidate) and not str(candidate).lower().endswith(".svg"):
             return str(candidate)
@@ -328,7 +348,7 @@ async def find_image_url(
             url = await _search_openverse(client, query)
             if url:
                 return url
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError) as exc:
             logger.debug("Image search request failed for %r: %s", query, exc)
             continue
     return None
@@ -465,7 +485,13 @@ async def find_and_import_images_batch(
             results[item_id] = saved_path
 
     async with _new_client() as client:
-        await asyncio.gather(*(_resolve_one(client, item) for item in capped_items))
+        try:
+            await asyncio.gather(*(_resolve_one(client, item) for item in capped_items))
+        except Exception:
+            for path in set(url_to_saved.values()):
+                if path:
+                    photo_service.delete_upload_url(path)
+            raise
     return results
 
 
@@ -530,17 +556,33 @@ async def import_images_for_location(
 
     def _apply_photos() -> int:
         count = 0
+        failed_paths: set[str] = set()
         with session_scope(bind) as thread_db:
             for item_id, saved_path in resolved.items():
                 try:
                     inventory_service.update(thread_db, item_id, ItemUpdate(item_photo=saved_path))
                 except NotFoundError:
-                    photo_service.delete_upload_url(saved_path)
+                    failed_paths.add(saved_path)
                     continue
                 count += 1
+            for failed_path in failed_paths:
+                photo_service.schedule_photo_cleanup(thread_db, failed_path)
         return count
 
-    updated_count = await anyio.to_thread.run_sync(_apply_photos)
+    try:
+        updated_count = await anyio.to_thread.run_sync(_apply_photos)
+    except Exception:
+        def _cleanup_on_failure() -> None:
+            try:
+                with session_scope(bind) as cleanup_db:
+                    for path in set(resolved.values()):
+                        if path:
+                            photo_service.cleanup_unreferenced_photo(cleanup_db, path)
+            except Exception as cleanup_exc:
+                logger.warning("Failed to clean up downloaded batch images after error: %s", cleanup_exc)
+
+        await anyio.to_thread.run_sync(_cleanup_on_failure)
+        raise
     return FindLocationItemImagesResponse(
         status="ok",
         checked_count=len(candidates),

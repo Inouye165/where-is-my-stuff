@@ -5,7 +5,11 @@ from typing import Optional
 from app.core.database import get_db
 from app.core.exceptions import NotFoundError
 from app.core.security import (
+    SESSION_COOKIE_NAME,
     SESSION_SCOPE_UNIT_SETUP,
+    clear_session_cookie,
+    extract_cookie,
+    get_session_token_scope,
     is_auth_enabled,
     is_effective_https,
     resolve_client_ip,
@@ -110,6 +114,7 @@ def connect_unit_setup_phone(
             is_https=is_effective_https(request.url.scheme, headers, client_host),
             ttl_seconds=ttl,
             scope=SESSION_SCOPE_UNIT_SETUP,
+            setup_token=token,
         )
         auth_session_service.record_session(
             db,
@@ -139,6 +144,14 @@ def create_unit_setup_unit(
 def update_unit_setup_progress(
     token: str,
     data: UnitSetupProgressUpdate,
+    request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ) -> UnitSetupSessionStatusResponse:
-    return unit_setup_service.update_progress(db=db, token=token, data=data)
+    res = unit_setup_service.update_progress(db=db, token=token, data=data)
+    if data.status == "completed":
+        cookie_val = extract_cookie(request.headers.get("cookie") or "", SESSION_COOKIE_NAME)
+        if cookie_val and get_session_token_scope(cookie_val) == SESSION_SCOPE_UNIT_SETUP:
+            auth_session_service.revoke_session_by_token(db, cookie_val)
+            clear_session_cookie(response)
+    return res

@@ -5,7 +5,7 @@ import threading
 from typing import Optional
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.utils import ImageReader
@@ -13,6 +13,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Image as PlatypusImage, Paragraph, SimpleDocTemplate, Spacer
+from app.core.exceptions import BadRequestError
 from app.core.logging_config import logger
 from app.services.document_enhance_service import bgr_to_pil
 from app.services.document_ocr_service import OcrLineGroup, PageOcrResult, document_ocr_service
@@ -541,15 +542,18 @@ class DocumentPdfService:
         max_px = int(round((pdf_dpi / 72.0) * 860.0))
 
         for path in image_paths:
-            with Image.open(path) as im:
-                rgb = im.convert("RGB")
-                w, h = rgb.size
-                page_w, page_h = _compute_page_size_pt(w, h)
-                if max(w, h) > max_px:
-                    rgb.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
-                c.setPageSize((page_w, page_h))
-                c.drawImage(_pil_to_jpeg_reader(rgb, quality=90), 0, 0, width=page_w, height=page_h)
-                c.showPage()
+            try:
+                with Image.open(path) as im:
+                    rgb = im.convert("RGB")
+            except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
+                raise BadRequestError(f"Could not read image '{path.name}'.") from exc
+            w, h = rgb.size
+            page_w, page_h = _compute_page_size_pt(w, h)
+            if max(w, h) > max_px:
+                rgb.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+            c.setPageSize((page_w, page_h))
+            c.drawImage(_pil_to_jpeg_reader(rgb, quality=90), 0, 0, width=page_w, height=page_h)
+            c.showPage()
 
         c.save()
         return buf.getvalue()
@@ -568,8 +572,11 @@ class DocumentPdfService:
         page_data: list[tuple[np.ndarray, PageOcrResult]] = []
 
         for idx, path in enumerate(image_paths, start=1):
-            with Image.open(path) as im:
-                rgb = np.asarray(im.convert("RGB"), dtype=np.uint8)
+            try:
+                with Image.open(path) as im:
+                    rgb = np.asarray(im.convert("RGB"), dtype=np.uint8)
+            except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
+                raise BadRequestError(f"Could not read image '{path.name}'.") from exc
             img_bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
             ocr = document_ocr_service.extract_page_layout(img_bgr)
             any_ocr_available = any_ocr_available or ocr.ocr_available
