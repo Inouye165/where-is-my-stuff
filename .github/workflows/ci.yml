@@ -14,14 +14,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip setuptools
-          pip install -r requirements.txt
-          pip install ruff pip-audit
+          pip install -r requirements.lock
+          pip install ruff mypy pip-audit
       - name: Lint
-        run: ruff check app run.py
+        run: ruff check app run.py restore_backup.py
+      - name: Type check
+        run: mypy app
+      - name: JavaScript syntax check
+        run: |
+          for f in app/static/js/*.js app/static/sw.js; do
+            node --check "$f"
+          done
       - name: Run test suite
         run: pytest -v
       - name: Dependency vulnerability audit
-        run: pip-audit -r requirements.txt
+        # SEC-10: CVE-2026-137940 (Pillow 13.0.0 ImageMath) has no upstream fix yet; ImageMath is unused in WIMS.
+        run: pip-audit -r requirements.lock --ignore-vuln CVE-2026-137940

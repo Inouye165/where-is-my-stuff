@@ -90,7 +90,7 @@ def _is_safe_public_url(raw_url: str) -> bool:
     saw_valid = False
     for info in infos:
         try:
-            resolved_ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+            resolved_ip = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
         except ValueError:
             return False
         if not _is_global_ip(resolved_ip):
@@ -240,11 +240,11 @@ class ItemBundleService:
                 if not p or not p.exists():
                     continue
                 try:
-                    with Image.open(p) as im:
-                        if im.width * im.height > settings.MAX_IMAGE_PIXELS:
+                    with Image.open(p) as opened_im:
+                        if opened_im.width * opened_im.height > settings.MAX_IMAGE_PIXELS:
                             logger.warning("Skipping oversized image %s for bundle AI.", p.name)
                             continue
-                        im = ImageOps.exif_transpose(im)
+                        im: Image.Image = ImageOps.exif_transpose(opened_im)
                         if im.mode not in ("RGB", "L"):
                             im = im.convert("RGB")
                         if im.width > max_dim or im.height > max_dim:

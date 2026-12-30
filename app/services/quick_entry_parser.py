@@ -1,6 +1,6 @@
 import re
 from typing import List, Optional
-from app.schemas.item import ItemCreate
+from app.schemas.item import ItemCreate, ItemStatus
 
 _UNIT_PATTERN = r"pcs|pieces|box|boxes|set|sets|kit|kits|pack|packs|rolls?|tubes?|ft|meters?"
 _MAX_PARSED_QTY = 1_000_000
@@ -69,7 +69,7 @@ def parse_quick_entry_lines(
                     quantity=qty,
                     unit=unit,
                     location_id=location_id,
-                    status="stored",
+                    status=ItemStatus.stored,
                 )
             )
     return items

@@ -159,7 +159,7 @@ def create_app() -> FastAPI:
     @application.get("/phone", include_in_schema=False)
     def phone_capture_shortcut(
         request: Request,
-        db: Session = Depends(get_db),
+        db: Session = Depends(get_db, scope="function"),
     ) -> RedirectResponse:
         if not is_auth_enabled():
             active = unit_setup_service.get_latest_active_session(

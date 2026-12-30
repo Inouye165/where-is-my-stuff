@@ -1,4 +1,5 @@
 from contextlib import suppress
+import errno
 import io
 import json
 import os
@@ -14,7 +15,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.core.exceptions import BadRequestError, NotFoundError, PayloadTooLargeError
+from app.core.exceptions import AppError, BadRequestError, NotFoundError, PayloadTooLargeError
 from app.core.logging_config import logger
 from app.models.item import Item
 from app.models.location import Location
@@ -30,6 +31,16 @@ MAX_ZIP_ENTRIES = 1000
 MAX_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 _OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _ZIP_MAGICS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+
+
+def _raise_if_enospc(exc: BaseException) -> None:
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        logger.error("Disk full while writing upload asset: %s", exc)
+        raise AppError(
+            "Server storage is full. Free disk space and try again.",
+            status_code=507,
+            error_code="insufficient_storage",
+        ) from exc
 
 
 class PhotoService:
@@ -227,6 +238,14 @@ class PhotoService:
             os.replace(tmp_orig, orig_path)
             os.replace(tmp_thumb, thumb_path)
             self.invalidate_uploads_bytes_cache()
+        except OSError as exc:
+            tmp_orig.unlink(missing_ok=True)
+            tmp_thumb.unlink(missing_ok=True)
+            orig_path.unlink(missing_ok=True)
+            thumb_path.unlink(missing_ok=True)
+            _raise_if_enospc(exc)
+            logger.warning("Failed to process uploaded image: %s", exc)
+            raise BadRequestError("Failed to process image file.") from exc
         except Exception as exc:
             tmp_orig.unlink(missing_ok=True)
             tmp_thumb.unlink(missing_ok=True)
@@ -316,6 +335,7 @@ class PhotoService:
             tmp_thumb.unlink(missing_ok=True)
             orig_path.unlink(missing_ok=True)
             thumb_path.unlink(missing_ok=True)
+            _raise_if_enospc(exc)
             raise BadRequestError(f"Failed to save processed image: {exc}") from exc
 
         return {
@@ -358,6 +378,7 @@ class PhotoService:
         except Exception as exc:
             tmp_path.unlink(missing_ok=True)
             target_path.unlink(missing_ok=True)
+            _raise_if_enospc(exc)
             raise BadRequestError(f"Failed to save generated attachment: {exc}") from exc
 
         return {
@@ -639,6 +660,7 @@ class PhotoService:
         except Exception as exc:
             tmp_path.unlink(missing_ok=True)
             target_path.unlink(missing_ok=True)
+            _raise_if_enospc(exc)
             logger.warning("Failed to save uploaded attachment: %s", exc)
             raise BadRequestError("Failed to save uploaded attachment.") from exc
         attachment_type = "pdf" if ext == ".pdf" else ("chart" if ext in {".svg", ".csv"} else "document")
@@ -704,6 +726,7 @@ class PhotoService:
             except Exception as exc:
                 tmp_path.unlink(missing_ok=True)
                 target_path.unlink(missing_ok=True)
+                _raise_if_enospc(exc)
                 logger.warning("Failed to generate PDF from photos: %s", exc)
                 raise BadRequestError("Failed to generate PDF.") from exc
         finally:

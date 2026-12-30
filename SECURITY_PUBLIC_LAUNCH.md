@@ -15,7 +15,7 @@ WIMS includes built-in single-node hardening (rate limits, host/CSRF checks, SSR
 - Keep `.github/workflows/ci.yml` (`pytest`, `ruff`, `pip-audit`) green on every change and refresh `requirements.lock` promptly when security advisories land.
 
 ## 3. Backup Drill & Incident Response
-1. **Verify Backups Regularly:** Run `POST /api/v1/system/backup?include_uploads=true`, validate every SHA-256 checksum in `manifest.json`, and test-boot an isolated instance from the archive quarterly.
+1. **Verify & Restore Backups Regularly:** Run `POST /api/v1/system/backup?include_uploads=true` (now the API default), validate checksums and integrity via `python restore_backup.py <archive.zip> --verify-only`, and test-restore into an isolated `--data-dir` quarterly. Copy backups off-disk for disaster recovery.
 2. **Contain Suspected Compromise:**
    - Immediately revoke all active sessions via `POST /api/v1/auth/sessions/revoke-all` (or rotate `WIMS_SESSION_SECRET` / `WIMS_ACCESS_PIN` and restart).
    - Rotate any `GEMINI_API_KEY` / `OPENAI_API_KEY` and Tailscale/host keys.

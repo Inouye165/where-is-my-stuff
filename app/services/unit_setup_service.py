@@ -62,7 +62,13 @@ class UnitSetupService:
     """Database-backed coordinator for guided desktop <-> mobile storage unit setup sessions."""
 
     TTL_SECONDS = 1800
+    MAX_LIFETIME_SECONDS = 4 * 3600
     MAX_SESSIONS = 500
+
+    def _clamped_expiry(self, db: Session, created_at: datetime, now: datetime) -> datetime:
+        candidate = now + timedelta(seconds=self.TTL_SECONDS)
+        cap = _as_utc(created_at) + timedelta(seconds=self.MAX_LIFETIME_SECONDS)
+        return _db_ts(db, min(candidate, cap))
 
     @staticmethod
     def _to_snapshot(rec: UnitSetupSessionRecord) -> UnitSetupSession:
@@ -278,7 +284,7 @@ class UnitSetupService:
             raise NotFoundError("Unit setup session not found.")
         if rec.status == "waiting_for_phone":
             rec.status = "capturing_drawers" if rec.unit_id is not None else "creating_unit"
-        rec.expires_at = _db_ts(db, now + timedelta(seconds=self.TTL_SECONDS))
+        rec.expires_at = self._clamped_expiry(db, rec.created_at, now)
         db.flush()
         return self._build_enriched_response(db, self._to_snapshot(rec), host_header=host_header)
 
@@ -452,7 +458,7 @@ class UnitSetupService:
         rec.status = "capturing_drawers"
         rec.current_drawer_index = 0
         rec.unit_creating = False
-        rec.expires_at = _db_ts(db, now + timedelta(seconds=self.TTL_SECONDS))
+        rec.expires_at = self._clamped_expiry(db, rec.created_at, now)
         db.commit()
         db.refresh(unit)
 
@@ -473,7 +479,7 @@ class UnitSetupService:
             rec.current_drawer_index = data.current_drawer_index
         if data.status is not None:
             rec.status = data.status
-        rec.expires_at = _db_ts(db, now + timedelta(seconds=self.TTL_SECONDS))
+        rec.expires_at = self._clamped_expiry(db, rec.created_at, now)
         db.flush()
         return self._build_enriched_response(db, self._to_snapshot(rec))
 

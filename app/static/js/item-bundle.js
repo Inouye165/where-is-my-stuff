@@ -7,7 +7,7 @@
  *   text into 1 detailed item with all images in Photos and PDFs/docs in Documents.
  */
 import { apiGet, apiPost, apiUpload } from './api.js';
-import { closeModal, dataArgsAttr, escapeHtml, pluralize, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
+import { closeModal, dataArgsAttr, escapeHtml, isDomEventOrNode, pluralize, registerModalForceCloseHook, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
 import { openItemPhoneCaptureModal } from './phone-capture.js';
 import { compressImageFile, uploadPhotoAndGetPath } from './photo-compress.js';
 import { navToItem } from './router.js';
@@ -40,7 +40,22 @@ function revokeBundlePreviewUrls() {
       try { URL.revokeObjectURL(img.previewUrl); } catch {}
     }
   }
+  for (const item of multiReviewItems) {
+    if (item?.previewUrl && String(item.previewUrl).startsWith('blob:')) {
+      try { URL.revokeObjectURL(item.previewUrl); } catch {}
+    }
+  }
 }
+
+function cleanupBundleModalOnClose() {
+  revokeBundlePreviewUrls();
+  stagedImages = [];
+  stagedDocs = [];
+  multiReviewItems = [];
+  mainImageIndex = 0;
+}
+
+registerModalForceCloseHook('item-bundle-modal', cleanupBundleModalOnClose);
 
 function isImageFile(file) {
   if (!file) return false;
@@ -151,6 +166,16 @@ function bindBundleModalEvents() {
     });
   }
 
+  const bundleProviderSel = document.getElementById('bundle-vision-provider');
+  if (bundleProviderSel) {
+    bundleProviderSel.addEventListener('change', () => {
+      const privacyNote = document.getElementById('bundle-vision-privacy-note');
+      if (privacyNote) {
+        privacyNote.hidden = !(bundleProviderSel.value === 'gemini' || bundleProviderSel.value === 'openai');
+      }
+    });
+  }
+
   const multiList = document.getElementById('bundle-multi-review-list');
   if (multiList) {
     multiList.addEventListener('change', (e) => {
@@ -214,11 +239,14 @@ function renderBundleStagedLists() {
       const src = sanitizePhotoUrl(img.previewUrl) || (String(img.previewUrl || '').startsWith('blob:') ? img.previewUrl : '');
       return `
         <div class="bundle-thumb-card ${isMain ? 'is-main' : ''}">
-          <img src="${escapeHtml(src)}" alt="${escapeHtml(img.name || `Image ${idx + 1}`)}" ${isSingle ? `data-action="setBundleMainImage" ${dataArgsAttr([idx])} title="Click to set as main item photo"` : `title="Item #${idx + 1}"`}>
+          ${isSingle
+        ? `<button type="button" class="img-lightbox-btn" data-action="setBundleMainImage" ${dataArgsAttr([idx])} aria-label="Set ${escapeHtml(img.name || `Image ${idx + 1}`)} as main item photo" title="Click to set as main item photo"><img src="${escapeHtml(src)}" alt="${escapeHtml(img.name || `Image ${idx + 1}`)}" loading="lazy"></button>`
+        : `<img src="${escapeHtml(src)}" alt="${escapeHtml(img.name || `Image ${idx + 1}`)}" loading="lazy" title="Item #${idx + 1}">`
+      }
           ${isMain ? `<span class="bundle-main-pill">Main</span>` : (!isSingle ? `<span class="bundle-main-pill">#${idx + 1}</span>` : '')}
           <div class="bundle-thumb-actions">
             ${(isSingle && !isMain && interactiveMain) ? `<button type="button" class="bundle-thumb-btn" data-action="setBundleMainImage" ${dataArgsAttr([idx])}>Set main</button>` : ''}
-            <button type="button" class="bundle-thumb-btn danger-text" data-action="removeBundleImage" ${dataArgsAttr([idx])} title="Remove">✕</button>
+            <button type="button" class="bundle-thumb-btn danger-text" data-action="removeBundleImage" ${dataArgsAttr([idx])} title="Remove" aria-label="Remove image ${escapeHtml(img.name || String(idx + 1))}">✕</button>
           </div>
         </div>
       `;
@@ -277,19 +305,19 @@ function renderMultiReviewList() {
     return `
       <div class="bundle-multi-item-card ${it.selected ? '' : 'is-unchecked'}" data-multi-card="${idx}">
         <input type="checkbox" class="bundle-multi-item-check" data-multi-idx="${idx}" data-multi-field="selected" ${it.selected ? 'checked' : ''} aria-label="Include item ${idx + 1}">
-        <img class="bundle-multi-item-thumb" src="${escapeHtml(src)}" alt="Item ${idx + 1}">
+        <img class="bundle-multi-item-thumb" src="${escapeHtml(src)}" alt="Item ${idx + 1}" loading="lazy">
         <div class="bundle-multi-item-fields">
           <div class="bundle-multi-item-top">
-            <input type="text" value="${escapeHtml(it.name || '')}" placeholder="Item name *" data-multi-idx="${idx}" data-multi-field="name">
+            <input type="text" value="${escapeHtml(it.name || '')}" placeholder="Item name *" aria-label="Item ${idx + 1} name" data-multi-idx="${idx}" data-multi-field="name">
             <span class="bundle-multi-status ${statusCls}" title="${escapeHtml(it.statusNote || '')}">${escapeHtml(statusLabel)}</span>
           </div>
           <div class="bundle-multi-item-meta">
-            <input type="text" value="${escapeHtml(it.category || '')}" placeholder="Category" list="item-category-datalist" data-multi-idx="${idx}" data-multi-field="category">
-            <input type="number" min="0" value="${it.quantity !== null && it.quantity !== undefined ? escapeHtml(String(it.quantity)) : '1'}" placeholder="Qty" data-multi-idx="${idx}" data-multi-field="quantity">
-            <input type="text" value="${escapeHtml(it.unit || 'pcs')}" placeholder="Unit" data-multi-idx="${idx}" data-multi-field="unit">
-            <input type="text" value="${escapeHtml(it.part_number || '')}" placeholder="Brand / Part #" data-multi-idx="${idx}" data-multi-field="part_number">
+            <input type="text" value="${escapeHtml(it.category || '')}" placeholder="Category" aria-label="Item ${idx + 1} category" list="item-category-datalist" data-multi-idx="${idx}" data-multi-field="category">
+            <input type="number" min="0" value="${it.quantity !== null && it.quantity !== undefined ? escapeHtml(String(it.quantity)) : '1'}" placeholder="Qty" aria-label="Item ${idx + 1} quantity" data-multi-idx="${idx}" data-multi-field="quantity">
+            <input type="text" value="${escapeHtml(it.unit || 'pcs')}" placeholder="Unit" aria-label="Item ${idx + 1} unit" data-multi-idx="${idx}" data-multi-field="unit">
+            <input type="text" value="${escapeHtml(it.part_number || '')}" placeholder="Brand / Part #" aria-label="Item ${idx + 1} brand or part number" data-multi-idx="${idx}" data-multi-field="part_number">
           </div>
-          <input type="text" value="${escapeHtml(it.specs || '')}" placeholder="Specs / notes (optional)" data-multi-idx="${idx}" data-multi-field="specs">
+          <input type="text" value="${escapeHtml(it.specs || '')}" placeholder="Specs / notes (optional)" aria-label="Item ${idx + 1} specs or notes" data-multi-idx="${idx}" data-multi-field="specs">
         </div>
       </div>
     `;
@@ -444,6 +472,10 @@ async function loadBundleProviderStatus() {
       select.value = bundleVisionMeta.default_provider;
     }
     const prov = select?.value || 'local';
+    const privacyNote = document.getElementById('bundle-vision-privacy-note');
+    if (privacyNote) {
+      privacyNote.hidden = !(prov === 'gemini' || prov === 'openai');
+    }
     const info = bundleVisionMeta?.providers?.[prov];
     if (pill && info) {
       pill.textContent = info.available
@@ -461,6 +493,8 @@ async function loadBundleProviderStatus() {
 }
 
 export async function openItemBundleModal(defaultLocationId = null, defaultMode = 'multi') {
+  if (isDomEventOrNode(defaultLocationId)) defaultLocationId = null;
+  if (typeof defaultMode !== 'string') defaultMode = 'multi';
   bindBundleModalEvents();
   revokeBundlePreviewUrls();
   stagedImages = [];
@@ -718,10 +752,14 @@ async function runMultiItemScan(provider) {
           });
           const saved = Array.isArray(res?.saved_images) && res.saved_images[0] ? res.saved_images[0] : null;
           if (saved && saved.file_path) {
+            const nextPreview = saved.thumbnail_path || saved.file_path;
+            if (img.previewUrl && img.previewUrl !== nextPreview && String(img.previewUrl).startsWith('blob:')) {
+              try { URL.revokeObjectURL(img.previewUrl); } catch {}
+            }
             img.kind = 'uploaded';
             img.originalPath = saved.file_path;
             img.thumbnailPath = saved.thumbnail_path || img.thumbnailPath || null;
-            img.previewUrl = saved.thumbnail_path || saved.file_path;
+            img.previewUrl = nextPreview;
           }
           if (res.status === 'success' && (res.name || '').trim()) {
             okCount += 1;

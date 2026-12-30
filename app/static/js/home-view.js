@@ -64,6 +64,7 @@ export function renderHomePlacesView() {
   const hasSearchOpen = Boolean(state.homeSearchQuery || state.photoSearchPreviewUrl || state.photoSearchLoading);
 
   workspace.innerHTML = `
+    <h1 class="sr-only">WhereIsMyStuff — Spaces and Inventory Search</h1>
     <div class="home-canvas-inner">
       <div class="home-top-bar">
         <div class="home-search-header">
@@ -73,6 +74,7 @@ export function renderHomePlacesView() {
               type="text"
               id="home-search-input"
               class="hero-search-input"
+              aria-label="Search inventory"
               placeholder="What are you looking for?"
               value="${escapeHtml(state.homeSearchQuery)}"
               autocomplete="off"
@@ -98,7 +100,7 @@ export function renderHomePlacesView() {
               ${lucideIcon('camera', '', 20)}
             </button>
           </div>
-          <div id="home-search-panel" class="home-search-panel ${hasSearchOpen ? 'open' : ''}"></div>
+          <div id="home-search-panel" class="home-search-panel ${hasSearchOpen ? 'open' : ''}" aria-live="polite"></div>
         </div>
         <div class="home-meta-row">
           <div class="hero-search-examples" id="home-search-subtext">${escapeHtml(currentHint)}</div>
@@ -230,7 +232,14 @@ registerDesktopPhotoHandler('home-photo-search-input', {
     const safeUrl = sanitizePhotoUrl(photo.original_path);
     if (!safeUrl) return;
     try {
-      const resp = await fetch(safeUrl);
+      const blobController = new AbortController();
+      const blobTimer = setTimeout(() => blobController.abort(), 30000);
+      let resp;
+      try {
+        resp = await fetch(safeUrl, { signal: blobController.signal });
+      } finally {
+        clearTimeout(blobTimer);
+      }
       const blob = await resp.blob();
       const file = new File([blob], photo.filename || 'phone-photo.jpg', {
         type: blob.type || 'image/jpeg',
@@ -269,6 +278,9 @@ export async function handleHomePhotoSearch(e) {
     state.photoSearchLoading = false;
     state.homeSearchLoading = false;
     state.homeSearchResults = Array.isArray(res?.items) ? res.items : [];
+    if (res && res.vision_error) {
+      showToast(res.vision_error, 'error');
+    }
     if (res && res.query) {
       state.homeSearchQuery = res.query;
       const input = document.getElementById('home-search-input');
@@ -416,18 +428,20 @@ export function renderHomeStageBody() {
       ${activeTiles.map(tile => renderHomeTileHtml(tile)).join('')}
     </div>
     ${pages.length > 1 ? `
-      <div class="home-page-dots" role="tablist" aria-label="More rooms">
+      <nav class="home-page-dots" aria-label="Spaces pages">
         ${pages.map((_, idx) => `
           <button
             type="button"
             class="page-dot-btn ${idx === state.homePage ? 'active' : ''}"
             data-action="setHomePage"
             ${dataArgsAttr([idx])}
+            aria-label="Page ${idx + 1} of ${pages.length}"
+            ${idx === state.homePage ? 'aria-current="page"' : ''}
           >
             Page ${idx + 1}
           </button>
         `).join('')}
-      </div>
+      </nav>
     ` : ''}
   `;
 }
@@ -474,8 +488,6 @@ function renderHomeTileHtml(tile) {
         class="room-tile is-dimmed-room"
         data-action="openUnitSetupWizard"
         ${dataArgsAttr([safeId])}
-        role="button"
-        tabindex="0"
       >
         <div class="room-tile-visual is-empty-visual">
           <div class="room-tile-empty-badge">${lucideIcon(tile.iconName || 'home', '', 24)}</div>
@@ -518,7 +530,7 @@ function renderHomeTileHtml(tile) {
         </div>
         <div class="room-tile-footer">
           <div class="room-tile-title-row">
-            <h2 class="room-tile-name">${escapeHtml(tile.name)}</h2>
+            <h2 class="room-tile-name"><button type="button" class="card-title-btn" data-action="openUnitSetupWizard" ${dataArgsAttr([safeId])} data-stop-propagation>${escapeHtml(tile.name)}</button></h2>
           </div>
           <span class="room-tile-sub">Empty so far — add your first container</span>
         </div>
@@ -533,7 +545,7 @@ function renderHomeTileHtml(tile) {
   const previewPhotos = previews.filter(p => p.photo);
 
   return `
-    <div class="room-tile ${hasPhoto ? 'has-photo' : 'no-photo'}" data-action="navToRoom" ${dataArgsAttr([safeId, true])} role="button" tabindex="0">
+    <div class="room-tile ${hasPhoto ? 'has-photo' : 'no-photo'}" data-action="navToRoom" ${dataArgsAttr([safeId, true])}>
       <div class="room-tile-visual">
         ${hasPhoto ? `
           <img class="room-tile-cover-img" src="${escapeHtml(safePhoto)}" alt="${escapeHtml(tile.name)}" loading="lazy">
@@ -578,7 +590,7 @@ function renderHomeTileHtml(tile) {
       <div class="room-tile-footer">
         <div class="room-tile-title-row">
           <span class="room-tile-icon-chip">${lucideIcon(tile.iconName || 'home', '', 16)}</span>
-          <h2 class="room-tile-name">${escapeHtml(tile.name)}</h2>
+          <h2 class="room-tile-name"><button type="button" class="card-title-btn" data-action="navToRoom" ${dataArgsAttr([safeId, true])} data-stop-propagation>${escapeHtml(tile.name)}</button></h2>
         </div>
         <span class="room-tile-sub">${escapeHtml(tile.subtitle)}</span>
         ${previews.length > 0 ? `

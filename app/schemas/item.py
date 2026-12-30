@@ -31,7 +31,7 @@ class ItemBase(BaseModel):
         return validate_safe_photo_ref(v)
 
     @model_validator(mode="after")
-    def reject_explicit_nulls(self) -> "ItemUpdate":
+    def reject_explicit_nulls(self) -> "ItemBase":
         if "name" in self.model_fields_set and self.name is None:
             raise ValueError("name cannot be null.")
         if "status" in self.model_fields_set and self.status is None:
@@ -105,6 +105,7 @@ class ItemUpdate(BaseModel):
     placement: Optional[str] = Field(default=None, max_length=200)
     status: Optional[ItemStatus] = None
     status_note: Optional[str] = Field(default=None, max_length=250)
+    expected_updated_at: Optional[UTCDateTime] = None
 
     @field_validator("name")
     @classmethod

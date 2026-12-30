@@ -68,7 +68,11 @@ function abortRapidAiScan() {
   }
 }
 
-registerModalForceCloseHook('drawer-rapid-entry-modal', abortRapidAiScan);
+registerModalForceCloseHook('drawer-rapid-entry-modal', () => {
+  abortRapidAiScan();
+  revokeRapidBlobUrls();
+  rapidPreviewUrls = [];
+});
 
 export function renderRapidPhotoPreviews(urls, activeIndex = -1) {
   const wrap = document.getElementById('rapid-photo-preview-wrap');
@@ -95,6 +99,10 @@ function updateVisionStatusUI() {
   if (!select || !statusEl) return;
 
   const provider = select.value || 'local';
+  const privacyNote = document.getElementById('rapid-vision-privacy-note');
+  if (privacyNote) {
+    privacyNote.hidden = !(provider === 'gemini' || provider === 'openai');
+  }
   const info = rapidVisionMeta?.providers?.[provider];
   if (!info) {
     statusEl.textContent = 'Ready';
@@ -539,10 +547,36 @@ export async function copyLlmInventoryPrompt() {
   const promptText = buildLlmInventoryPrompt();
   refreshLlmPromptPreview();
   try {
-    await navigator.clipboard.writeText(promptText);
-    showToast('Prompt copied! Paste it + your photo into Gemini or ChatGPT.');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(promptText);
+      showToast('Prompt copied! Paste it + your photo into Gemini or ChatGPT.');
+      return;
+    }
   } catch {
-    window.prompt('Copy this prompt:', promptText);
+    // Fall through to non-blocking select/copy fallback.
+  }
+  const preview = document.getElementById('rapid-llm-prompt-preview');
+  const details = preview?.closest?.('details');
+  if (details) details.open = true;
+  if (preview) {
+    preview.focus?.();
+    if (typeof preview.select === 'function') {
+      preview.select();
+    } else if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+      const sel = window.getSelection();
+      sel?.selectAllChildren?.(preview);
+    }
+  }
+  let copiedLegacy = false;
+  try {
+    copiedLegacy = Boolean(typeof document !== 'undefined' && document.execCommand && document.execCommand('copy'));
+  } catch {
+    copiedLegacy = false;
+  }
+  if (copiedLegacy) {
+    showToast('Prompt copied! Paste it + your photo into Gemini or ChatGPT.');
+  } else {
+    showToast('Prompt selected below — press Ctrl+C (or tap Copy) to copy.');
   }
 }
 
@@ -875,12 +909,13 @@ function renderRapidAiResults(items, message, locId = null) {
             type="checkbox"
             class="ai-detected-chk"
             data-idx="${idx}"
+            aria-label="Include ${escapeHtml(it.name || `item ${idx + 1}`)}"
             ${isChecked ? 'checked' : ''}
             data-change-action="toggleRapidDetectedItem"
             ${dataArgsAttr([idx, { $ref: 'checked' }], 'data-change-args')}
             style="margin-top: 0.42rem;"
           >
-          ${itemThumb ? `<img src="${escapeHtml(itemThumb)}" alt="${escapeHtml(it.name || 'Part')}" class="ai-editable-thumb">` : ''}
+          ${itemThumb ? `<img src="${escapeHtml(itemThumb)}" alt="${escapeHtml(it.name || 'Part')}" class="ai-editable-thumb" loading="lazy">` : ''}
           <div class="ai-editable-fields">
             <div class="ai-editable-top">
               <input
@@ -1081,7 +1116,7 @@ export function revokeRapidBlobUrls() {
       try { URL.revokeObjectURL(url); } catch { }
     }
   }
-  if (rapidPreviewUrl && !rapidPreviewUrls.includes(rapidPreviewUrl)) {
+  if (rapidPreviewUrl && typeof rapidPreviewUrl === 'string' && rapidPreviewUrl.startsWith('blob:') && !rapidPreviewUrls.includes(rapidPreviewUrl)) {
     try { URL.revokeObjectURL(rapidPreviewUrl); } catch { }
   }
   rapidPreviewUrl = null;
@@ -1095,6 +1130,10 @@ export function markModalDirty(modalId) {
 }
 
 export async function openRapidEntryModal(defaultLocationId = null, options = {}) {
+  if (defaultLocationId && typeof defaultLocationId === 'object') defaultLocationId = null;
+  if (!options || typeof options !== 'object' || typeof options.preventDefault === 'function' || typeof options.nodeType === 'number') {
+    options = {};
+  }
   abortRapidAiScan();
   populateLocationDropdowns();
   revokeRapidBlobUrls();

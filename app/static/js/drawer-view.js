@@ -45,6 +45,15 @@ import {
 } from './views-shared.js';
 
 let drawerLabelEditId = null;
+let slotCarouselSyncRafId = null;
+
+export function scheduleSyncAllSlotCarousels() {
+  if (typeof requestAnimationFrame !== 'function' || slotCarouselSyncRafId !== null) return;
+  slotCarouselSyncRafId = requestAnimationFrame(() => {
+    slotCarouselSyncRafId = null;
+    syncAllSlotCarousels();
+  });
+}
 
 export function runDrawerMoreAction(actionName, actionArgs, event, el) {
   toggleDrawerMoreMenu(event);
@@ -89,15 +98,11 @@ export function renderDrawerCard(drawer) {
     badgeLabel = pluralize(count, 'item');
   }
 
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(syncAllSlotCarousels);
-  }
-
   return `
-    <div id="drawer-card-${safeDrawerId}" class="drawer-card ${isBoxType ? 'is-subbox-card' : ''} ${isSpotlight ? 'spotlight-highlight' : ''}" role="button" tabindex="0" data-action="navToDrawer" ${dataArgsAttr([safeDrawerId, true])}>
+    <div id="drawer-card-${safeDrawerId}" class="drawer-card ${isBoxType ? 'is-subbox-card' : ''} ${isSpotlight ? 'spotlight-highlight' : ''}" data-action="navToDrawer" ${dataArgsAttr([safeDrawerId, true])}>
       <div class="drawer-card-top">
         <div style="display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; flex: 1;">
-          <h4 class="drawer-card-title">${isBoxType ? '📦 ' : ''}${escapeHtml(toSentenceCase(drawer.name))}</h4>
+          <h4 class="drawer-card-title"><button type="button" class="card-title-btn" data-action="navToDrawer" ${dataArgsAttr([safeDrawerId, true])} data-stop-propagation>${isBoxType ? '📦 ' : ''}${escapeHtml(toSentenceCase(drawer.name))}</button></h4>
           ${drawer.placement ? `<span class="placement-pill">📍 ${escapeHtml(drawer.placement)}</span>` : ''}
           ${isSpotlight ? `<span class="spotlight-badge">Inside here</span>` : ''}
         </div>
@@ -212,14 +217,21 @@ export async function handleDrawerDirectPhotoUpload(drawerId, e) {
   await uploadPhotosToCompartment(drawerId, files, { autoScan: false });
 }
 
-export async function deleteDrawerPhoto(drawerId, photoId) {
-  if (!photoId) return;
+export async function deleteDrawerPhoto(drawerId, photoId, options = {}) {
+  if (!photoId) return false;
+  if (!options?.skipConfirm) {
+    if (!(await confirmAction('Remove this photo?', { title: 'Remove photo?', confirmText: 'Remove' }))) {
+      return false;
+    }
+  }
   try {
     await apiDelete(`/api/v1/locations/${drawerId}/photos/${photoId}`, 'Could not delete photo.');
     showToast('Photo removed.');
     await loadAllData();
+    return true;
   } catch (err) {
     showToast(err.message, 'error');
+    return false;
   }
 }
 
@@ -277,11 +289,12 @@ function renderOverallPhotoViewerContent() {
         <button
           type="button"
           class="overall-viewer-thumb-btn ${idx === overallViewerState.index ? 'active' : ''}"
+          aria-label="Show photo ${idx + 1} of ${photos.length}"
           data-action="openOverallPhotoViewer"
           ${dataArgsAttr([Number(loc.id), idx, Boolean(overallViewerState.editMode)])}
           title="${escapeHtml(p.caption || `Photo ${idx + 1}`)}"
         >
-          <img src="${escapeHtml(p.thumb || p.url)}" alt="${escapeHtml(p.caption || `Photo ${idx + 1}`)}">
+          <img src="${escapeHtml(p.thumb || p.url)}" alt="${escapeHtml(p.caption || `Photo ${idx + 1}`)}" loading="lazy">
         </button>
       `).join('');
     } else {
@@ -390,11 +403,14 @@ export async function overallViewerRemovePhoto() {
   const photos = loc ? getDrawerPhotosList(loc) : [];
   const current = photos[overallViewerState.index];
   if (!loc || !current) return;
+  if (!(await confirmAction('Remove this photo?', { title: 'Remove photo?', confirmText: 'Remove' }))) {
+    return;
+  }
 
   return withSubmitLock('overall-viewer-remove-btn', 'Removing...', async () => {
     try {
       if (current.id) {
-        await deleteDrawerPhoto(Number(loc.id), Number(current.id));
+        await deleteDrawerPhoto(Number(loc.id), Number(current.id), { skipConfirm: true });
       } else {
         const patch = {};
         if (sanitizePhotoUrl(loc.container_photo || '') === current.url) patch.container_photo = null;
@@ -435,7 +451,7 @@ export function openBoxCoverPhotoPicker(boxId) {
           data-action="setLocationCoverPhoto"
           ${dataArgsAttr([Number(box.id), p.url])}
         >
-          <img src="${escapeHtml(p.thumb || p.url)}" alt="${escapeHtml(p.caption || box.name)}">
+          <img src="${escapeHtml(p.thumb || p.url)}" alt="${escapeHtml(p.caption || box.name)}" loading="lazy">
           ${isActive ? '<span class="cover-picker-active-tag">Current</span>' : ''}
         </button>
       `;
@@ -1225,9 +1241,15 @@ export function toggleItemRowMenu(itemId, e) {
   if (e) e.stopPropagation();
   const targetMenu = document.getElementById(`item-row-menu-${itemId}`);
   const wasOpen = Boolean(targetMenu && !targetMenu.hidden);
-  document.querySelectorAll('.drawer-row-menu').forEach(m => { m.hidden = true; });
+  document.querySelectorAll('.drawer-row-menu').forEach(m => {
+    m.hidden = true;
+    const btn = m.closest?.('.drawer-row-more-wrap')?.querySelector?.('.drawer-row-more-btn');
+    if (btn) btn.setAttribute?.('aria-expanded', 'false');
+  });
   if (targetMenu) {
     targetMenu.hidden = wasOpen;
+    const btn = targetMenu.closest?.('.drawer-row-more-wrap')?.querySelector?.('.drawer-row-more-btn');
+    if (btn) btn.setAttribute?.('aria-expanded', wasOpen ? 'false' : 'true');
   }
 }
 
@@ -1235,22 +1257,36 @@ export function toggleBoxRowMenu(boxId, e) {
   if (e) e.stopPropagation();
   const targetMenu = document.getElementById(`box-row-menu-${boxId}`);
   const wasOpen = Boolean(targetMenu && !targetMenu.hidden);
-  document.querySelectorAll('.drawer-row-menu').forEach(m => { m.hidden = true; });
+  document.querySelectorAll('.drawer-row-menu').forEach(m => {
+    m.hidden = true;
+    const btn = m.closest?.('.drawer-row-more-wrap')?.querySelector?.('.drawer-row-more-btn');
+    if (btn) btn.setAttribute?.('aria-expanded', 'false');
+  });
   if (targetMenu) {
     targetMenu.hidden = wasOpen;
+    const btn = targetMenu.closest?.('.drawer-row-more-wrap')?.querySelector?.('.drawer-row-more-btn');
+    if (btn) btn.setAttribute?.('aria-expanded', wasOpen ? 'false' : 'true');
   }
 }
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
   document.addEventListener('click', (e) => {
     if (!e.target?.closest?.('.drawer-row-more-wrap')) {
-      document.querySelectorAll('.drawer-row-menu').forEach(m => { m.hidden = true; });
+      document.querySelectorAll('.drawer-row-menu').forEach(m => {
+        m.hidden = true;
+        const btn = m.closest?.('.drawer-row-more-wrap')?.querySelector?.('.drawer-row-more-btn');
+        if (btn) btn.setAttribute?.('aria-expanded', 'false');
+      });
     }
     if (!e.target?.closest?.('.unit-more-wrap')) {
       const dm = document.getElementById('drawer-more-menu');
       if (dm) dm.hidden = true;
+      const dBtn = document.getElementById('drawer-more-btn');
+      if (dBtn) dBtn.setAttribute?.('aria-expanded', 'false');
       const qm = document.getElementById('drawer-quick-add-more-menu');
       if (qm) qm.hidden = true;
+      const qBtn = document.getElementById('drawer-quick-add-more-btn');
+      if (qBtn) qBtn.setAttribute?.('aria-expanded', 'false');
     }
   });
 }
@@ -1302,6 +1338,7 @@ function renderDrawerItemCard(item, mode = 'list') {
         type="button"
         class="btn btn-secondary btn-xs drawer-row-more-btn"
         aria-haspopup="menu"
+        aria-expanded="false"
         aria-label="Item actions"
         title="More actions"
         data-action="toggleItemRowMenu"
@@ -1314,9 +1351,9 @@ function renderDrawerItemCard(item, mode = 'list') {
         <div class="drawer-row-menu-qty">
           <span class="drawer-row-menu-qty-label">Qty</span>
           <div class="drawer-row-menu-qty-controls">
-            <button type="button" class="btn btn-secondary btn-xs" title="Decrease quantity" data-action="adjustDrawerItemQty" ${dataArgsAttr([safeId, -1])}>−</button>
+            <button type="button" class="btn btn-secondary btn-xs" title="Decrease quantity" aria-label="Decrease quantity" data-action="adjustDrawerItemQty" ${dataArgsAttr([safeId, -1])}>−</button>
             <span class="drawer-item-qty">${qty}</span>
-            <button type="button" class="btn btn-secondary btn-xs" title="Increase quantity" data-action="adjustDrawerItemQty" ${dataArgsAttr([safeId, 1])}>+</button>
+            <button type="button" class="btn btn-secondary btn-xs" title="Increase quantity" aria-label="Increase quantity" data-action="adjustDrawerItemQty" ${dataArgsAttr([safeId, 1])}>+</button>
           </div>
         </div>
         <button type="button" class="unit-more-item" role="menuitem" data-action="editItemFromView" ${dataArgsAttr([safeId])}>
@@ -1340,7 +1377,7 @@ function renderDrawerItemCard(item, mode = 'list') {
 
   if (mode === 'grid') {
     return `
-      <div class="drawer-item-grid-card" ${isInlineRenaming ? '' : `role="button" tabindex="0" data-action="navToItem" ${dataArgsAttr([safeId, true])}`}>
+      <div class="drawer-item-grid-card" ${isInlineRenaming ? '' : `data-action="navToItem" ${dataArgsAttr([safeId, true])}`}>
         <div class="drawer-item-grid-media">
           ${thumb
         ? `<img class="drawer-item-grid-img" src="${escapeHtml(thumb)}" alt="${escapeHtml(item.name)}" loading="lazy">`
@@ -1349,7 +1386,7 @@ function renderDrawerItemCard(item, mode = 'list') {
           ${menuHtml}
         </div>
         <div class="drawer-item-grid-body">
-          ${isInlineRenaming ? inlineRenameHtml : `<h4 class="drawer-item-title">${escapeHtml(toSentenceCase(item.name))}</h4>`}
+          ${isInlineRenaming ? inlineRenameHtml : `<h4 class="drawer-item-title"><button type="button" class="card-title-btn" data-action="navToItem" ${dataArgsAttr([safeId, true])} data-stop-propagation>${escapeHtml(toSentenceCase(item.name))}</button></h4>`}
           ${metaParts.length > 0 ? `<span class="drawer-item-inline-meta">${escapeHtml(metaParts.join(' · '))}</span>` : ''}
         </div>
       </div>
@@ -1375,9 +1412,9 @@ function renderDrawerItemCard(item, mode = 'list') {
       </div>
       <div class="drawer-item-row-right" data-action="noop" data-stop-propagation>
         <div class="drawer-inline-qty-stepper" aria-label="Quantity controls">
-          <button type="button" class="drawer-qty-step-btn" title="Decrease quantity" data-action="adjustDrawerItemQty" ${dataArgsAttr([safeId, -1])}>−</button>
+          <button type="button" class="drawer-qty-step-btn" title="Decrease quantity" aria-label="Decrease quantity" data-action="adjustDrawerItemQty" ${dataArgsAttr([safeId, -1])}>−</button>
           <span class="drawer-inline-qty-val">${qty}</span>
-          <button type="button" class="drawer-qty-step-btn" title="Increase quantity" data-action="adjustDrawerItemQty" ${dataArgsAttr([safeId, 1])}>+</button>
+          <button type="button" class="drawer-qty-step-btn" title="Increase quantity" aria-label="Increase quantity" data-action="adjustDrawerItemQty" ${dataArgsAttr([safeId, 1])}>+</button>
         </div>
         <button
           type="button"
@@ -1425,10 +1462,10 @@ export function renderExpandableSubBoxCard(box) {
 
   return `
     <div id="drawer-card-${safeBoxId}" class="subbox-expand-card ${isExpanded ? 'is-expanded' : ''}">
-      <div class="subbox-expand-header" role="button" tabindex="0" aria-expanded="${isExpanded ? 'true' : 'false'}" data-action="toggleExpandSubBox" ${dataArgsAttr([safeBoxId])}>
-        <span class="subbox-expand-chevron ${isExpanded ? 'is-open' : ''}" aria-hidden="true">
+      <div class="subbox-expand-header" data-action="toggleExpandSubBox" ${dataArgsAttr([safeBoxId])}>
+        <button type="button" class="subbox-expand-chevron ${isExpanded ? 'is-open' : ''}" aria-expanded="${isExpanded ? 'true' : 'false'}" aria-label="${isExpanded ? 'Collapse' : 'Expand'} ${escapeHtml(box.name)}" data-action="toggleExpandSubBox" ${dataArgsAttr([safeBoxId])} data-stop-propagation>
           ${lucideIcon('chevronRight', '', 16)}
-        </span>
+        </button>
         ${mainBoxPhoto ? `
           <div class="subbox-thumb-wrap">
             <button
@@ -1444,6 +1481,7 @@ export function renderExpandableSubBoxCard(box) {
                 class="subbox-expand-thumb"
                 src="${escapeHtml(mainBoxPhoto.thumb || mainBoxPhoto.url)}"
                 alt="${escapeHtml(box.name)}"
+                loading="lazy"
               >
             </button>
           </div>
@@ -1453,7 +1491,7 @@ export function renderExpandableSubBoxCard(box) {
         <div class="subbox-expand-info">
           <div class="subbox-expand-title-row">
             ${box.label ? `<span class="box-label-badge">${escapeHtml(box.label)}</span>` : ''}
-            <h4 class="subbox-expand-title">${escapeHtml(box.name)}</h4>
+            <h4 class="subbox-expand-title"><button type="button" class="card-title-btn" data-action="toggleExpandSubBox" ${dataArgsAttr([safeBoxId])} data-stop-propagation>${escapeHtml(box.name)}</button></h4>
             ${box.placement ? `<span class="placement-pill">📍 ${escapeHtml(box.placement)}</span>` : ''}
             <span class="drawer-badge-count">${escapeHtml(pluralize(partCount, 'item'))}</span>
           </div>
@@ -1467,6 +1505,7 @@ export function renderExpandableSubBoxCard(box) {
               type="button"
               class="btn btn-secondary btn-xs drawer-row-more-btn"
               aria-haspopup="menu"
+              aria-expanded="false"
               aria-label="Box actions"
               data-action="toggleBoxRowMenu"
               ${dataArgsAttr([safeBoxId, { $ref: 'event' }])}
@@ -1735,6 +1774,7 @@ export function renderDrawerView(drawerId, options = {}) {
               <input
                 type="text"
                 id="drawer-label-input-${safeDrawerId}"
+                aria-label="${escapeHtml(compNounCap)} name"
                 value="${escapeHtml(isCoordNamedOnly ? '' : drawer.name)}"
                 placeholder="${escapeHtml(slotCoord ? `Name ${slotCoord} (e.g., AA Batteries, M3 Screws)` : `${compNounCap} label`)}"
                 style="margin-bottom: 0.4rem;"
@@ -1744,6 +1784,7 @@ export function renderDrawerView(drawerId, options = {}) {
               <input
                 type="text"
                 id="drawer-label-code-input-${safeDrawerId}"
+                aria-label="Physical label or code"
                 value="${escapeHtml(drawer.label || '')}"
                 placeholder="Physical label / code (e.g. M2)"
                 maxlength="40"
@@ -1753,6 +1794,7 @@ export function renderDrawerView(drawerId, options = {}) {
               <input
                 type="text"
                 id="drawer-placement-input-${safeDrawerId}"
+                aria-label="Spot or placement"
                 value="${escapeHtml(drawer.placement || '')}"
                 placeholder="Spot / placement (e.g. On the desk, Under the desk)"
                 maxlength="200"
@@ -1762,6 +1804,7 @@ export function renderDrawerView(drawerId, options = {}) {
               <input
                 type="text"
                 id="drawer-desc-input-${safeDrawerId}"
+                aria-label="Notes"
                 value="${escapeHtml(drawer.description || '')}"
                 placeholder="Optional notes"
                 data-keydown-action="handleDrawerLabelKeydown"
@@ -1803,7 +1846,7 @@ export function renderDrawerView(drawerId, options = {}) {
                 data-action="openLightbox"
                 ${dataArgsAttr([spotPhoto, `${drawer.name} — Where it sits`])}
               >
-                <img src="${escapeHtml(spotPhoto)}" alt="Where ${escapeHtml(drawer.name)} sits">
+                <img src="${escapeHtml(spotPhoto)}" alt="Where ${escapeHtml(drawer.name)} sits" loading="lazy">
                 <span class="drawer-spot-photo-caption">Where it sits</span>
               </button>
               <button
@@ -1823,9 +1866,9 @@ export function renderDrawerView(drawerId, options = {}) {
             `}
           </div>
         ` : ''}
-        <input type="file" id="drawer-direct-upload-${safeDrawerId}" accept="image/*" multiple style="display: none;" data-change-action="handleDrawerDirectPhotoUpload" ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-change-args')}>
-        <input type="file" id="compartment-upload-scan-${safeDrawerId}" accept="image/*,application/pdf,.pdf" multiple style="display: none;" data-change-action="handleCompartmentUploadAndScan" ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-change-args')}>
-        <input type="file" id="compartment-upload-pdf-${safeDrawerId}" accept="application/pdf,.pdf" style="display: none;" data-change-action="handleCompartmentUploadPdf" ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-change-args')}>
+        <input type="file" id="drawer-direct-upload-${safeDrawerId}" accept="image/*" multiple class="sr-only" tabindex="-1" aria-label="Upload ${escapeHtml(compNoun)} photos" data-change-action="handleDrawerDirectPhotoUpload" ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-change-args')}>
+        <input type="file" id="compartment-upload-scan-${safeDrawerId}" accept="image/*,application/pdf,.pdf" multiple class="sr-only" tabindex="-1" aria-label="Upload and scan photos or PDFs" data-change-action="handleCompartmentUploadAndScan" ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-change-args')}>
+        <input type="file" id="compartment-upload-pdf-${safeDrawerId}" accept="application/pdf,.pdf" class="sr-only" tabindex="-1" aria-label="Upload PDF to import" data-change-action="handleCompartmentUploadPdf" ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-change-args')}>
       </div>
 
       <div class="drawer-quick-add-wrap">
@@ -1834,6 +1877,7 @@ export function renderDrawerView(drawerId, options = {}) {
           <input
             type="text"
             id="drawer-quick-add-${safeDrawerId}"
+            aria-label="Quick add items to ${escapeHtml(slotCoord || drawer.name)}"
             placeholder="Add items to ${escapeHtml(slotCoord || drawer.name)}, e.g., 'AA batteries x4' or 'tape measure, scissors'"
             data-keydown-action="handleDrawerQuickAddKeydown"
             ${dataArgsAttr([safeDrawerId, { $ref: 'event' }], 'data-keydown-args')}
@@ -1963,6 +2007,7 @@ export function renderDrawerView(drawerId, options = {}) {
                       <input
                         type="text"
                         id="drawer-box-group-name-${safeDrawerId}"
+                        aria-label="Container name (optional)"
                         value="${escapeHtml(nameDraft)}"
                         placeholder="Container name (optional)"
                         data-input-action="updateDrawerPhotoBoxDraft"
@@ -1971,6 +2016,7 @@ export function renderDrawerView(drawerId, options = {}) {
                       <input
                         type="text"
                         id="drawer-box-group-label-${safeDrawerId}"
+                        aria-label="Container label (optional)"
                         value="${escapeHtml(labelDraft)}"
                         maxlength="40"
                         placeholder="Label (e.g. M2)"
@@ -2239,9 +2285,7 @@ export function renderDrawerView(drawerId, options = {}) {
     </div>
   `;
   setupDrawerPhotoMagnifier(safeDrawerId);
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(syncAllSlotCarousels);
-  }
+  scheduleSyncAllSlotCarousels();
 }
 
 

@@ -178,19 +178,78 @@
     }
     .status-pill.success {
       background: rgba(16, 185, 129, 0.16);
-      color: var(--success);
+      color: #047857;
     }
     .status-pill.info {
       background: rgba(14, 165, 233, 0.16);
-      color: var(--accent);
+      color: #0369a1;
     }
     .status-pill.error {
       background: rgba(239, 68, 68, 0.16);
-      color: var(--danger);
+      color: #b91c1c;
+    }
+    @media (prefers-color-scheme: dark) {
+      .status-pill.success { color: #6ee7b7; }
+      .status-pill.info { color: #7dd3fc; }
+      .status-pill.error { color: #fca5a5; }
+    }
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+      padding: 0;
+      margin: -1px;
+    }
+    label:focus-within {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .retry-btn {
+      display: inline-block;
+      margin-top: 0.65rem;
+      padding: 0.6rem 1.15rem;
+      border-radius: 999px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .offline-banner {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 9999;
+      padding: 0.55rem 1rem;
+      background: #b45309;
+      color: #ffffff;
+      text-align: center;
+      font-size: 0.85rem;
+      font-weight: 600;
     }
   </style>
 </head>
 <body>
+  <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden>
+    You are offline — changes and photo uploads cannot be saved until Wi-Fi reconnects.
+  </div>
   <main class="capture-card">
     <div class="brand">WhereIsMyStuff · Auto-Label</div>
     <h1 id="capture-title">Snap Container Labels</h1>
@@ -208,19 +267,19 @@
         <circle cx="12" cy="13" r="4"></circle>
       </svg>
       <span id="capture-btn-label">Tap to open camera</span>
-      <input type="file" id="mobile-camera-input" accept="image/*" capture="environment" style="display: none;">
+      <input type="file" id="mobile-camera-input" accept="image/*" capture="environment" class="sr-only">
     </label>
 
     <label id="gallery-trigger" for="mobile-gallery-input" class="gallery-btn">
       <span>Choose from photo library</span>
-      <input type="file" id="mobile-gallery-input" accept="image/*" style="display: none;">
+      <input type="file" id="mobile-gallery-input" accept="image/*" class="sr-only">
     </label>
 
     <div id="preview-wrap" class="preview-wrap">
       <img id="preview-img" src="" alt="Captured organizer photo">
     </div>
 
-    <div id="status-area"></div>
+    <div id="status-area" role="status" aria-live="polite"></div>
   </main>
 
   <script type="module" src="/js/label-capture-page.js"></script>

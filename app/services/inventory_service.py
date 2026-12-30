@@ -4,14 +4,14 @@ from typing import List, Optional
 from fastapi import UploadFile
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
-from app.core.exceptions import BadRequestError, NotFoundError
+from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
 from app.models.audit import AuditLog
 from app.models.item import Item, ItemAttachment
 from app.models.location import Location, LocationPhoto
 from app.repositories.item_repository import item_repository
 from app.repositories.location_repository import location_repository
 from app.schemas.audit import AuditLogRead
-from app.schemas.common import ItemSortOrder
+from app.schemas.common import ItemSortOrder, ItemStatus
 from app.schemas.item import (
     ItemAttachmentRead,
     ItemBulkCreate,
@@ -172,7 +172,7 @@ class InventoryService:
 
         now = datetime.now(timezone.utc)
         photo_service.register_pending_reference(db, data.item_photo)
-        status_val = data.status.value if hasattr(data.status, "value") else (data.status or "stored")
+        status_val = data.status.value if data.status is not None and hasattr(data.status, "value") else (str(data.status) if data.status is not None else "stored")
         item = Item(
             name=data.name.strip(),
             description=data.description,
@@ -214,7 +214,9 @@ class InventoryService:
         for it_data in items_to_create:
             photo_service.register_pending_reference(db, it_data.item_photo)
             status_val = (
-                it_data.status.value if hasattr(it_data.status, "value") else (it_data.status or "stored")
+                it_data.status.value
+                if it_data.status is not None and hasattr(it_data.status, "value")
+                else (str(it_data.status) if it_data.status is not None else "stored")
             )
             item_rows.append(
                 {
@@ -449,7 +451,7 @@ class InventoryService:
                 unit="kit",
                 item_photo=group_photo,
                 location_id=data.location_id,
-                status="stored",
+                status=ItemStatus.stored,
             )
             created_kit = cls.create(db, kit_data)
             cls._link_source_attachment(db, [created_kit], data)
@@ -563,6 +565,22 @@ class InventoryService:
 
         old_photo = item.item_photo
         update_dict = data.model_dump(exclude_unset=True)
+        expected_updated_at = update_dict.pop("expected_updated_at", None)
+        if expected_updated_at is not None and item.updated_at is not None:
+            current_ts = (
+                item.updated_at.replace(tzinfo=timezone.utc)
+                if item.updated_at.tzinfo is None
+                else item.updated_at.astimezone(timezone.utc)
+            )
+            expected_ts = (
+                expected_updated_at.replace(tzinfo=timezone.utc)
+                if expected_updated_at.tzinfo is None
+                else expected_updated_at.astimezone(timezone.utc)
+            )
+            if current_ts != expected_ts:
+                raise ConflictError(
+                    "Item was modified by another request. Refresh and try again."
+                )
         now = datetime.now(timezone.utc)
         photo_service.register_pending_reference(db, update_dict.get("item_photo"))
 
@@ -947,7 +965,7 @@ class InventoryService:
                     if not box.container_photo:
                         box.container_photo = att.file_path
                     stem = Path(att.file_path).stem
-                    thumb_rel = att.thumbnail_path or (
+                    att_thumb_rel: Optional[str] = att.thumbnail_path or (
                         f"/uploads/thumbnails/{stem}_thumb.webp"
                         if att.file_path.startswith("/uploads/originals/")
                         else None
@@ -956,7 +974,7 @@ class InventoryService:
                         LocationPhoto(
                             location_id=box.id,
                             photo_path=att.file_path,
-                            thumbnail_path=thumb_rel,
+                            thumbnail_path=att_thumb_rel,
                             photo_type="container",
                         )
                     )

@@ -222,7 +222,7 @@ def test_structured_error_envelopes_and_backup_endpoint(client, tmp_path, monkey
     monkeypatch.setattr(settings, "BACKUP_RETENTION_COUNT", 2)
 
     for _ in range(3):
-        b_resp = client.post("/api/v1/system/backup")
+        b_resp = client.post("/api/v1/system/backup?include_uploads=false")
         assert b_resp.status_code == 201
         assert b_resp.json()["integrity_ok"] is True
 

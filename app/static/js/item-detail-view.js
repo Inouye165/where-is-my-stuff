@@ -81,7 +81,6 @@ export async function handleItemAttachmentUpload(itemId, e) {
     }
     showToast(`Added ${pluralize(files.length, 'file')}!`);
     await loadAllData();
-    await loadItemAttachmentsIntoView(itemId);
   } catch (err) {
     showToast(err.message || 'Could not upload file.', 'error');
   } finally {
@@ -90,11 +89,13 @@ export async function handleItemAttachmentUpload(itemId, e) {
 }
 
 export async function deleteItemAttachment(itemId, attachmentId) {
+  if (!(await confirmAction('Delete this file or photo permanently?', { title: 'Delete file?', confirmText: 'Delete' }))) {
+    return;
+  }
   try {
     await apiDelete(`/api/v1/items/${itemId}/attachments/${attachmentId}`, 'Could not delete file.');
     showToast('File removed.');
     await loadAllData();
-    await loadItemAttachmentsIntoView(itemId);
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -160,7 +161,6 @@ async function uploadAndAttachItemImage(itemId, file, { setAsMain = false, title
   );
   showToast(setAsMain ? 'Pasted screenshot as main item photo!' : 'Photo added to item!');
   await loadAllData();
-  await loadItemAttachmentsIntoView(safeId);
   return true;
 }
 
@@ -242,7 +242,6 @@ export async function handleItemExtraPhotoUpload(itemId, e) {
     }
     showToast(`Added ${pluralize(files.length, 'photo')}!`);
     await loadAllData();
-    await loadItemAttachmentsIntoView(safeId);
   } catch (err) {
     showToast(err.message || 'Could not upload photo.', 'error');
   }
@@ -272,7 +271,6 @@ export function openItemPhoneCapture(itemId) {
         }
         showToast(`Added ${pluralize(photos.length, 'phone photo')}!`);
         await loadAllData();
-        await loadItemAttachmentsIntoView(safeId);
       } catch (err) {
         showToast(err.message || 'Could not attach phone photos.', 'error');
       }
@@ -344,7 +342,9 @@ export function toggleItemPdfSelectMode(itemId, active = true) {
   if (!isActivating) {
     itemPdfSelectionByItem.set(safeId, []);
   }
-  renderItemView(safeId);
+  if (!refreshItemSavedPhotosSection(safeId)) {
+    renderItemView(safeId, { skipFetch: true });
+  }
 }
 
 export function updateItemPdfDraftTitle(itemId, value) {
@@ -369,7 +369,9 @@ export function toggleItemPdfPhotoSelection(itemId, photoUrl, checked = null) {
     current.splice(idx, 1);
   }
   itemPdfSelectionByItem.set(safeId, current);
-  renderItemView(safeId);
+  if (!refreshItemSavedPhotosSection(safeId)) {
+    renderItemView(safeId, { skipFetch: true });
+  }
 }
 
 export function selectAllItemPdfPhotos(itemId, selectAll = true) {
@@ -383,7 +385,9 @@ export function selectAllItemPdfPhotos(itemId, selectAll = true) {
     const all = collectItemSavedPhotos(item, loc).map(p => p.url);
     itemPdfSelectionByItem.set(safeId, all);
   }
-  renderItemView(safeId);
+  if (!refreshItemSavedPhotosSection(safeId)) {
+    renderItemView(safeId, { skipFetch: true });
+  }
 }
 
 export async function setItemMainPhotoFromSaved(itemId, photoUrl, e = null) {
@@ -429,7 +433,11 @@ export async function convertSelectedItemPhotosToPdf(itemId) {
       itemPdfTitleDraftByItem.delete(safeId);
       showToast(`Created "${created.title || created.filename}" (${pluralize(selected.length, 'page')})!`);
       await loadAllData();
-      renderItemView(safeId);
+      if (typeof state.onWorkspaceRefresh !== 'function') {
+        if (!refreshItemSavedPhotosSection(safeId)) {
+          renderItemView(safeId, { skipFetch: true });
+        }
+      }
     } catch (err) {
       showToast(err.message || 'Could not create PDF.', 'error');
     }
@@ -645,7 +653,6 @@ export async function saveAttachmentViewerRotation() {
       if (modal) delete modal.dataset.closeAfterSave;
 
       showToast('Saved rotation permanently!');
-      await loadItemAttachmentsIntoView(itemId);
       await loadAllData();
 
       if (shouldClose) {
@@ -728,7 +735,7 @@ async function loadItemAttachmentsIntoView(itemId) {
         <div class="item-attachment-row">
           <div class="item-attachment-left" ${openViewerArgs ? `role="button" tabindex="0" style="cursor: pointer;" data-action="openAttachmentViewer" ${dataArgsAttr(openViewerArgs)} title="View inside app"` : ''}>
             ${isImg
-          ? `<img class="item-attachment-thumb" src="${escapeHtml(safeThumb || safeUrl)}" alt="${escapeHtml(att.filename)}">`
+          ? `<img class="item-attachment-thumb" src="${escapeHtml(safeThumb || safeUrl)}" alt="${escapeHtml(att.filename)}" loading="lazy">`
           : `<span class="item-attachment-badge">${escapeHtml(badge)}</span>`
         }
             <div style="min-width: 0;">
@@ -787,13 +794,19 @@ function renderItemSavedPhotoTilesHtml(item, savedPhotos, selectedPdfPaths, isPd
     }
     return `
       <div class="item-saved-photo-tile ${isMain ? 'is-main' : ''}">
-        <img
-          src="${escapeHtml(p.thumb || p.url)}"
-          alt="Photo ${idx + 1}"
-          loading="lazy"
+        <button
+          type="button"
+          class="img-lightbox-btn"
+          aria-label="View full-size photo ${idx + 1} of ${savedPhotos.length} for ${escapeHtml(item.name)}"
           data-action="openLightbox"
           ${dataArgsAttr([p.url, `${item.name} (${idx + 1}/${savedPhotos.length})`])}
         >
+          <img
+            src="${escapeHtml(p.thumb || p.url)}"
+            alt="Photo ${idx + 1}"
+            loading="lazy"
+          >
+        </button>
         ${isMain ? `<span class="item-saved-photo-corner-pill">Main</span>` : ''}
         <div class="item-saved-photo-hover-bar">
           ${!isMain ? `
@@ -821,6 +834,7 @@ function renderItemSavedPhotoTilesHtml(item, savedPhotos, selectedPdfPaths, isPd
               ${dataArgsAttr([safeItemId, Number(p.attachmentId)])}
               data-stop-propagation
               title="Remove photo"
+              aria-label="Remove photo"
             >✕</button>
           ` : ''}
         </div>
@@ -845,7 +859,176 @@ function refreshItemSavedPhotosGallery(itemId) {
   grid.innerHTML = renderItemSavedPhotoTilesHtml(item, savedPhotos, selectedPdfPaths, isPdfSelectMode);
 }
 
-export function renderItemView(itemId) {
+function renderItemSavedPhotosSectionInnerHtml(item, savedPhotos, selectedPdfPaths, isPdfSelectMode, pdfDraftTitle = '', pdfRemoveSource = false) {
+  const safeItemId = Number(item.id);
+  return `
+          <input type="file" id="item-extra-photo-input-${safeItemId}" accept="image/*" multiple class="sr-only" tabindex="-1" aria-label="Upload additional item photos" data-change-action="handleItemExtraPhotoUpload" ${dataArgsAttr([safeItemId, { $ref: 'event' }], 'data-change-args')}>
+          ${isPdfSelectMode ? `
+            <div class="item-saved-photos-select-bar" role="toolbar" aria-label="Create PDF from photos">
+              <div class="item-saved-photos-select-left">
+                <span class="item-pdf-select-status">
+                  ${selectedPdfPaths.length > 0
+        ? `${selectedPdfPaths.length} ${selectedPdfPaths.length === 1 ? 'page' : 'pages'} selected`
+        : 'Tap photos in page order'}
+                </span>
+              </div>
+              <div class="item-saved-photos-toolbar">
+                <input
+                  type="text"
+                  id="item-pdf-title-${safeItemId}"
+                  class="item-pdf-title-input"
+                  aria-label="PDF title (optional)"
+                  value="${escapeHtml(pdfDraftTitle)}"
+                  placeholder="PDF title (optional)"
+                  data-input-action="updateItemPdfDraftTitle"
+                  ${dataArgsAttr([safeItemId, { $ref: 'value' }], 'data-input-args')}
+                >
+                <label class="item-pdf-remove-label" title="Remove the original photos from this container after creating the PDF">
+                  <input
+                    type="checkbox"
+                    id="item-pdf-remove-src-${safeItemId}"
+                    ${pdfRemoveSource ? 'checked' : ''}
+                    data-change-action="toggleItemPdfRemoveSource"
+                    ${dataArgsAttr([safeItemId, { $ref: 'checked' }], 'data-change-args')}
+                  >
+                  <span>Remove original photos</span>
+                </label>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  data-action="selectAllItemPdfPhotos"
+                  ${dataArgsAttr([safeItemId, selectedPdfPaths.length < savedPhotos.length])}
+                >${selectedPdfPaths.length < savedPhotos.length ? 'Select all' : 'Deselect all'}</button>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-xs"
+                  id="item-convert-pdf-btn-${safeItemId}"
+                  data-action="convertSelectedItemPhotosToPdf"
+                  ${dataArgsAttr([safeItemId])}
+                  ${selectedPdfPaths.length === 0 ? 'disabled' : ''}
+                >${lucideIcon('fileText', '', 13)} Create PDF${selectedPdfPaths.length > 0 ? ` (${selectedPdfPaths.length})` : ''}</button>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  data-action="toggleItemPdfSelectMode"
+                  ${dataArgsAttr([safeItemId, false])}
+                >Cancel</button>
+              </div>
+            </div>
+          ` : `
+            <div class="item-saved-photos-header">
+              <div class="item-saved-photos-heading">
+                <span class="detail-section-title" style="margin-bottom: 0;">Photos</span>
+                <span class="drawer-carousel-count" id="item-photos-count-${safeItemId}">${savedPhotos.length}</span>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  data-action="openItemPhoneCapture"
+                  ${dataArgsAttr([safeItemId])}
+                  title="Add photos from your phone camera"
+                >${lucideIcon('smartphone', '', 13)} Phone</button>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  data-action="triggerItemExtraPhotoUpload"
+                  ${dataArgsAttr([safeItemId])}
+                  title="Add photo file(s) from computer"
+                >${lucideIcon('upload', '', 13)} File</button>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  data-action="pasteItemExtraPhoto"
+                  ${dataArgsAttr([safeItemId])}
+                  title="Paste image from clipboard (Ctrl+V)"
+                >${lucideIcon('clipboard', '', 13)} Paste</button>
+                <div class="drawer-row-more-wrap">
+                  <button
+                    type="button"
+                    id="item-photos-more-btn-${safeItemId}"
+                    class="btn btn-secondary btn-xs unit-more-btn"
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    aria-label="Photo actions"
+                    title="More photo actions"
+                    data-action="toggleItemPhotosMoreMenu"
+                    ${dataArgsAttr([safeItemId, { $ref: 'event' }])}
+                  >${lucideIcon('moreHorizontal', '', 15)}</button>
+                  <div id="item-photos-more-menu-${safeItemId}" class="unit-more-menu drawer-row-menu" role="menu" hidden>
+                    <button
+                      type="button"
+                      class="unit-more-item"
+                      role="menuitem"
+                      data-action="runItemPhotosMoreAction"
+                      ${dataArgsAttr([safeItemId, 'toggleItemPdfSelectMode', [safeItemId, true]])}
+                    >${lucideIcon('fileText', '', 14)} Convert photos to PDF…</button>
+                    <button
+                      type="button"
+                      class="unit-more-item"
+                      role="menuitem"
+                      data-action="runItemPhotosMoreAction"
+                      ${dataArgsAttr([safeItemId, 'openItemSavedPhotosInDocumentStudio', [safeItemId]])}
+                    >${lucideIcon('maximize', '', 14)} Enhance &amp; Scan as Document…</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `}
+          <div class="item-saved-photos-grid" id="item-saved-photos-grid-${safeItemId}">
+            ${renderItemSavedPhotoTilesHtml(item, savedPhotos, selectedPdfPaths, isPdfSelectMode)}
+          </div>
+  `;
+}
+
+function refreshItemSavedPhotosSection(itemId) {
+  const safeId = Number(itemId);
+  const section = document.getElementById(`item-saved-photos-section-${safeId}`);
+  if (!section) return false;
+  const item = state.items.find(i => Number(i.id) === safeId);
+  if (!item) return false;
+  const loc = item.location_id ? state.locationMap.get(item.location_id) : null;
+  const savedPhotos = collectItemSavedPhotos(item, loc);
+  const savedUrlSet = new Set(savedPhotos.map(p => p.url));
+  const selectedPdfPaths = (itemPdfSelectionByItem.get(safeId) || []).filter(u => savedUrlSet.has(u));
+  if (selectedPdfPaths.length !== (itemPdfSelectionByItem.get(safeId) || []).length) {
+    itemPdfSelectionByItem.set(safeId, selectedPdfPaths);
+  }
+  const pdfDraftTitle = itemPdfTitleDraftByItem.get(safeId) || '';
+  const pdfRemoveSource = Boolean(itemPdfRemoveSourceByItem.get(safeId));
+  const isPdfSelectMode = Boolean(itemPdfSelectModeByItem.get(safeId));
+  section.classList?.toggle?.('is-select-mode', isPdfSelectMode);
+  section.innerHTML = renderItemSavedPhotosSectionInnerHtml(
+    item,
+    savedPhotos,
+    selectedPdfPaths,
+    isPdfSelectMode,
+    pdfDraftTitle,
+    pdfRemoveSource
+  );
+  return true;
+}
+
+function refreshItemPartsContainer(itemId) {
+  const safeId = Number(itemId);
+  const container = document.getElementById(`item-parts-container-${safeId}`);
+  if (!container) return false;
+  const item = state.items.find(i => Number(i.id) === safeId);
+  if (!item) return false;
+  const hasParts = parseItemDescriptionAndParts(item.description).parts.length > 0;
+  const isEditingParts = Boolean(itemPartsEditorState && itemPartsEditorState.itemId === safeId);
+  const partsSectionHtml = (hasParts || isEditingParts) ? renderItemPartsSection(item) : '';
+  container.innerHTML = partsSectionHtml;
+  const chipSlot = document.getElementById(`item-parts-chip-slot-${safeId}`);
+  if (chipSlot) {
+    chipSlot.innerHTML = partsSectionHtml
+      ? ''
+      : `<button type="button" class="item-add-chip" data-action="toggleItemPartsEditor" ${dataArgsAttr([safeId, true])}>${lucideIcon('plus', '', 13)} Add parts list</button>`;
+  }
+  return true;
+}
+
+export function renderItemView(itemId, options = {}) {
   bindItemViewGlobalPaste();
   if (shouldUseLimitedItemView(itemId)) {
     renderLimitedItemView(itemId);
@@ -954,6 +1137,7 @@ export function renderItemView(itemId) {
                   type="text"
                   id="item-rename-input-${safeItemId}"
                   class="mobile-limited-rename-input"
+                  aria-label="Item name"
                   value="${escapeHtml(item.name)}"
                   placeholder="Item name"
                   data-keydown-action="handleItemRenameKeydown"
@@ -1063,122 +1247,8 @@ export function renderItemView(itemId) {
           </div>
         </div>
 
-        <div class="item-saved-photos-section ${isPdfSelectMode ? 'is-select-mode' : ''}">
-          <input type="file" id="item-extra-photo-input-${safeItemId}" accept="image/*" multiple style="display: none;" data-change-action="handleItemExtraPhotoUpload" ${dataArgsAttr([safeItemId, { $ref: 'event' }], 'data-change-args')}>
-          ${isPdfSelectMode ? `
-            <div class="item-saved-photos-select-bar" role="toolbar" aria-label="Create PDF from photos">
-              <div class="item-saved-photos-select-left">
-                <span class="item-pdf-select-status">
-                  ${selectedPdfPaths.length > 0
-        ? `${selectedPdfPaths.length} ${selectedPdfPaths.length === 1 ? 'page' : 'pages'} selected`
-        : 'Tap photos in page order'}
-                </span>
-              </div>
-              <div class="item-saved-photos-toolbar">
-                <input
-                  type="text"
-                  id="item-pdf-title-${safeItemId}"
-                  class="item-pdf-title-input"
-                  value="${escapeHtml(pdfDraftTitle)}"
-                  placeholder="PDF title (optional)"
-                  data-input-action="updateItemPdfDraftTitle"
-                  ${dataArgsAttr([safeItemId, { $ref: 'value' }], 'data-input-args')}
-                >
-                <label class="item-pdf-remove-label" title="Remove the original photos from this container after creating the PDF">
-                  <input
-                    type="checkbox"
-                    id="item-pdf-remove-src-${safeItemId}"
-                    ${pdfRemoveSource ? 'checked' : ''}
-                    data-change-action="toggleItemPdfRemoveSource"
-                    ${dataArgsAttr([safeItemId, { $ref: 'checked' }], 'data-change-args')}
-                  >
-                  <span>Remove original photos</span>
-                </label>
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-xs"
-                  data-action="selectAllItemPdfPhotos"
-                  ${dataArgsAttr([safeItemId, selectedPdfPaths.length < savedPhotos.length])}
-                >${selectedPdfPaths.length < savedPhotos.length ? 'Select all' : 'Deselect all'}</button>
-                <button
-                  type="button"
-                  class="btn btn-primary btn-xs"
-                  id="item-convert-pdf-btn-${safeItemId}"
-                  data-action="convertSelectedItemPhotosToPdf"
-                  ${dataArgsAttr([safeItemId])}
-                  ${selectedPdfPaths.length === 0 ? 'disabled' : ''}
-                >${lucideIcon('fileText', '', 13)} Create PDF${selectedPdfPaths.length > 0 ? ` (${selectedPdfPaths.length})` : ''}</button>
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-xs"
-                  data-action="toggleItemPdfSelectMode"
-                  ${dataArgsAttr([safeItemId, false])}
-                >Cancel</button>
-              </div>
-            </div>
-          ` : `
-            <div class="item-saved-photos-header">
-              <div class="item-saved-photos-heading">
-                <span class="detail-section-title" style="margin-bottom: 0;">Photos</span>
-                <span class="drawer-carousel-count" id="item-photos-count-${safeItemId}">${savedPhotos.length}</span>
-              </div>
-              <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-xs"
-                  data-action="openItemPhoneCapture"
-                  ${dataArgsAttr([safeItemId])}
-                  title="Add photos from your phone camera"
-                >${lucideIcon('smartphone', '', 13)} Phone</button>
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-xs"
-                  data-action="triggerItemExtraPhotoUpload"
-                  ${dataArgsAttr([safeItemId])}
-                  title="Add photo file(s) from computer"
-                >${lucideIcon('upload', '', 13)} File</button>
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-xs"
-                  data-action="pasteItemExtraPhoto"
-                  ${dataArgsAttr([safeItemId])}
-                  title="Paste image from clipboard (Ctrl+V)"
-                >${lucideIcon('clipboard', '', 13)} Paste</button>
-                <div class="drawer-row-more-wrap">
-                  <button
-                    type="button"
-                    id="item-photos-more-btn-${safeItemId}"
-                    class="btn btn-secondary btn-xs unit-more-btn"
-                    aria-haspopup="menu"
-                    aria-expanded="false"
-                    aria-label="Photo actions"
-                    title="More photo actions"
-                    data-action="toggleItemPhotosMoreMenu"
-                    ${dataArgsAttr([safeItemId, { $ref: 'event' }])}
-                  >${lucideIcon('moreHorizontal', '', 15)}</button>
-                  <div id="item-photos-more-menu-${safeItemId}" class="unit-more-menu drawer-row-menu" role="menu" hidden>
-                    <button
-                      type="button"
-                      class="unit-more-item"
-                      role="menuitem"
-                      data-action="runItemPhotosMoreAction"
-                      ${dataArgsAttr([safeItemId, 'toggleItemPdfSelectMode', [safeItemId, true]])}
-                    >${lucideIcon('fileText', '', 14)} Convert photos to PDF…</button>
-                    <button
-                      type="button"
-                      class="unit-more-item"
-                      role="menuitem"
-                      data-action="runItemPhotosMoreAction"
-                      ${dataArgsAttr([safeItemId, 'openItemSavedPhotosInDocumentStudio', [safeItemId]])}
-                    >${lucideIcon('maximize', '', 14)} Enhance &amp; Scan as Document…</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          `}
-          <div class="item-saved-photos-grid" id="item-saved-photos-grid-${safeItemId}">
-            ${renderItemSavedPhotoTilesHtml(item, savedPhotos, selectedPdfPaths, isPdfSelectMode)}
-          </div>
+        <div class="item-saved-photos-section ${isPdfSelectMode ? 'is-select-mode' : ''}" id="item-saved-photos-section-${safeItemId}">
+          ${renderItemSavedPhotosSectionInnerHtml(item, savedPhotos, selectedPdfPaths, isPdfSelectMode, pdfDraftTitle, pdfRemoveSource)}
         </div>
 
         <div class="item-where-grid">
@@ -1327,11 +1397,11 @@ export function renderItemView(itemId) {
             ` : ''}
           </section>
 
-          ${partsSectionHtml}
+          <div id="item-parts-container-${safeItemId}">${partsSectionHtml}</div>
 
           <div class="item-add-chips" id="item-add-chips-${safeItemId}">
-            <input type="file" id="item-attachment-input-${safeItemId}" multiple accept="image/*,.pdf,.svg,.csv,.txt,.md,.json,.xlsx,.xls,.doc,.docx,.zip" style="display: none;" data-change-action="handleItemAttachmentUpload" ${dataArgsAttr([safeItemId, { $ref: 'event' }], 'data-change-args')}>
-            ${partsSectionHtml ? '' : `<button type="button" class="item-add-chip" data-action="toggleItemPartsEditor" ${dataArgsAttr([safeItemId, true])}>${lucideIcon('plus', '', 13)} Add parts list</button>`}
+            <input type="file" id="item-attachment-input-${safeItemId}" multiple accept="image/*,.pdf,.svg,.csv,.txt,.md,.json,.xlsx,.xls,.doc,.docx,.zip" class="sr-only" tabindex="-1" aria-label="Attach files to item" data-change-action="handleItemAttachmentUpload" ${dataArgsAttr([safeItemId, { $ref: 'event' }], 'data-change-args')}>
+            <span id="item-parts-chip-slot-${safeItemId}" style="display: contents;">${partsSectionHtml ? '' : `<button type="button" class="item-add-chip" data-action="toggleItemPartsEditor" ${dataArgsAttr([safeItemId, true])}>${lucideIcon('plus', '', 13)} Add parts list</button>`}</span>
             ${notesHtml ? '' : `<button type="button" class="item-add-chip" data-action="editItemFromView" ${dataArgsAttr([safeItemId, { focusId: 'item-description' }])}>${lucideIcon('plus', '', 13)} Add notes</button>`}
             <button type="button" class="item-add-chip" id="item-attach-chip-${safeItemId}" data-action="triggerItemAttachmentUpload" ${dataArgsAttr([safeItemId])}>${lucideIcon('plus', '', 13)} Attach file</button>
             <button type="button" class="item-add-chip" id="item-doc-studio-chip-${safeItemId}" data-action="openDocumentStudioModal" ${dataArgsAttr([safeItemId])}>${lucideIcon('fileText', '', 13)} Scan / Add Document</button>
@@ -1365,8 +1435,10 @@ export function renderItemView(itemId) {
     </div>
   `;
 
-  loadItemAuditHistory(safeItemId);
-  loadItemAttachmentsIntoView(safeItemId);
+  if (!options?.skipFetch) {
+    loadItemAuditHistory(safeItemId);
+    loadItemAttachmentsIntoView(safeItemId);
+  }
 }
 
 let itemAuditLoadSeq = 0;
@@ -1503,6 +1575,7 @@ function renderItemPartsSection(item) {
           <input
             type="text"
             id="item-part-quick-add-${safeItemId}"
+            aria-label="Add part to list"
             placeholder="Add items (e.g., 20x M3 screws, 10mm socket, #1 Phillips)..."
             data-keydown-action="handleItemPartQuickAddKeydown"
             ${dataArgsAttr([safeItemId, { $ref: 'event' }], 'data-keydown-args')}
@@ -1552,7 +1625,9 @@ export function toggleItemPartsEditor(itemId, open) {
   } else {
     itemPartsEditorState = null;
   }
-  renderItemView(safeId);
+  if (!refreshItemPartsContainer(safeId)) {
+    renderItemView(safeId, { skipFetch: true });
+  }
   if (open) {
     requestAnimationFrame(() => {
       document.getElementById(`item-part-quick-add-${safeId}`)?.focus();
@@ -1584,7 +1659,9 @@ export function addItemPartToEditor(itemId) {
   const raw = (input?.value || '').trim();
   if (!raw) {
     itemPartsEditorState.parts.push({ qty: 1, name: '', partNumber: '', specs: '' });
-    renderItemView(safeId);
+    if (!refreshItemPartsContainer(safeId)) {
+      renderItemView(safeId, { skipFetch: true });
+    }
     return;
   }
   const chunks = raw.includes('\n') ? raw.split(/\r?\n/) : raw.split(',');
@@ -1595,7 +1672,9 @@ export function addItemPartToEditor(itemId) {
     }
   }
   if (input) input.value = '';
-  renderItemView(safeId);
+  if (!refreshItemPartsContainer(safeId)) {
+    renderItemView(safeId, { skipFetch: true });
+  }
   requestAnimationFrame(() => {
     document.getElementById(`item-part-quick-add-${safeId}`)?.focus();
   });
@@ -1607,7 +1686,9 @@ export function removeItemPartFromEditor(itemId, idx) {
   const index = Number(idx);
   if (index < 0 || index >= itemPartsEditorState.parts.length) return;
   itemPartsEditorState.parts.splice(index, 1);
-  renderItemView(safeId);
+  if (!refreshItemPartsContainer(safeId)) {
+    renderItemView(safeId, { skipFetch: true });
+  }
 }
 
 export async function saveItemPartsList(itemId) {
@@ -1752,7 +1833,7 @@ export async function verifyItemFromView(itemId) {
 
 export function toggleItemRenameEdit(itemId, editing) {
   itemRenameEditId = editing ? Number(itemId) : null;
-  renderItemView(Number(itemId));
+  renderItemView(Number(itemId), { skipFetch: true });
   if (editing) {
     requestAnimationFrame(() => {
       const input = document.getElementById(`item-rename-input-${Number(itemId)}`);
@@ -1796,8 +1877,8 @@ export async function deleteItemFromView(itemId) {
   try {
     await apiDelete(`/api/v1/items/${item.id}`, 'Could not delete item.');
     showToast(`Deleted "${item.name}".`);
-    await loadAllData();
     handleGlobalBack();
+    await loadAllData();
   } catch (err) {
     showToast(err.message, 'error');
   }

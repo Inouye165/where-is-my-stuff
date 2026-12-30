@@ -45,6 +45,7 @@ class HealthResponse(BaseModel):
     database: str
     uploads_writable: bool
     schema_version: int
+    expected_schema_version: Optional[int] = None
     app_version: str = "1.1.0"
 
 
@@ -68,6 +69,11 @@ class BackupStatusResponse(BaseModel):
     retention_count: int
     latest_backup: Optional[BackupSummary] = None
     backups: List[BackupSummary] = Field(default_factory=list)
+    last_attempt_at: Optional[str] = None
+    last_success_at: Optional[str] = None
+    last_error: Optional[str] = None
+    last_error_at: Optional[str] = None
+    consecutive_failures: int = 0
 
 
 class VisionProviderInfo(BaseModel):

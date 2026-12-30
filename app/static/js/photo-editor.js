@@ -2,7 +2,8 @@
  * Client-Side Crop, Fine Rotate, Scale & 4-Corner Perspective Straighten Editor
  */
 import { apiUpload } from './api.js';
-import { sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
+import { closeModal, registerModalForceCloseHook, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
+import { registerModalDirtyCheck } from './unsaved-guard.js';
 
 let editorState = {
   img: null,
@@ -614,7 +615,7 @@ export function resetPhotoEditorCrop() {
   renderEditorCanvas();
 }
 
-export function closePhotoEditorModal() {
+function cleanupPhotoEditorResources() {
   editorOpenSeq += 1;
   if (editorState.objectUrl) {
     URL.revokeObjectURL(editorState.objectUrl);
@@ -623,7 +624,17 @@ export function closePhotoEditorModal() {
   editorState.img = null;
   editorState.originalImg = null;
   editorState.dragMode = null;
-  document.getElementById('photo-editor-modal')?.classList.remove('open');
+}
+
+registerModalForceCloseHook('photo-editor-modal', cleanupPhotoEditorResources);
+registerModalDirtyCheck('photo-editor-modal', {
+  isDirty: () => Boolean(editorState.img && !isUnmodified()),
+  canSave: () => Boolean(editorState.img),
+  onSave: () => applyPhotoEditor(),
+});
+
+export function closePhotoEditorModal(force = false) {
+  closeModal('photo-editor-modal', force === true);
 }
 
 export function closePhotoEditorOnScrim(e) {
@@ -654,7 +665,7 @@ export async function applyPhotoEditor() {
   const sourcePhoto = editorState.sourcePhoto;
 
   if (isUnmodified() && sourcePhoto && sourcePhoto.original_path) {
-    closePhotoEditorModal();
+    closePhotoEditorModal(true);
     if (typeof onApply === 'function') {
       try {
         await onApply(sourcePhoto);
@@ -707,7 +718,7 @@ export async function applyPhotoEditor() {
       fd.append('file', file);
       const uploaded = await apiUpload('/api/v1/photos/upload', fd, 'Could not upload edited photo.');
 
-      closePhotoEditorModal();
+      closePhotoEditorModal(true);
       if (typeof onApply === 'function') {
         await onApply(uploaded, file);
       }

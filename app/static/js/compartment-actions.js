@@ -199,6 +199,8 @@ export async function updateCompartmentLabel(locationId, { name, label, descript
   }
 }
 
+const pendingQuickAddLocations = new Set();
+
 export async function quickAddItemsToCompartment(locationId, rawInput) {
   const safeId = Number(locationId);
   const raw = String(rawInput || '').trim();
@@ -206,6 +208,8 @@ export async function quickAddItemsToCompartment(locationId, rawInput) {
     showToast('Type an item name or paste a list first.', 'error');
     return null;
   }
+  if (pendingQuickAddLocations.has(safeId)) return null;
+  pendingQuickAddLocations.add(safeId);
 
   const jsonResult = parseJsonInventoryInput(raw);
   try {
@@ -255,6 +259,8 @@ export async function quickAddItemsToCompartment(locationId, rawInput) {
   } catch (err) {
     showToast(err.message || 'Could not add items.', 'error');
     return null;
+  } finally {
+    pendingQuickAddLocations.delete(safeId);
   }
 }
 

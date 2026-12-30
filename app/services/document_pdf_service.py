@@ -160,7 +160,7 @@ def extract_vector_structures(
     # 1. Detect subtle shaded header/callout boxes (uniform low-variance tinted regions)
     shaded_rects: list[VectorShadedRect] = []
     # Paper is near-white (>242); tinted boxes sit around 175..238
-    tint_mask = np.where((gray >= 165) & (gray <= 238) & (text_mask == 0), 255, 0).astype(np.uint8)
+    tint_mask: np.ndarray = np.where((gray >= 165) & (gray <= 238) & (text_mask == 0), 255, 0).astype(np.uint8)
     tint_mask = cv2.morphologyEx(tint_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (13, 9)))
     tint_mask = cv2.morphologyEx(tint_mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 7)))
     contours, _ = cv2.findContours(tint_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -261,7 +261,7 @@ def extract_non_text_figures(
 
     # Foreground mask based on distance from pure white paper (captures colored fills & diagram strokes)
     dist_white = np.max(255 - img_bgr, axis=2)
-    fg = np.where((dist_white > 22) & (text_mask == 0) & (line_mask == 0), 255, 0).astype(np.uint8)
+    fg: np.ndarray = np.where((dist_white > 22) & (text_mask == 0) & (line_mask == 0), 255, 0).astype(np.uint8)
     fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2)))
     grouped = cv2.dilate(fg, cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11)), iterations=1)
 

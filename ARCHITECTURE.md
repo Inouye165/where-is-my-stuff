@@ -35,7 +35,7 @@ d:\inventory\
 │   │   └── tls.py                   # Self-signed LAN TLS certificate generation & caching
 │   ├── db\
 │   │   ├── backup.py                # Online SQLite .backup() + PRAGMA integrity_check + retention pruning + scheduler
-│   │   └── migrations.py            # Idempotent versioned schema migrations (v1..v10)
+│   │   └── migrations.py            # Idempotent versioned schema migrations (v1..v13)
 │   ├── models\                      # SQLAlchemy 2.0 typed ORM entities (4 files)
 │   │   ├── audit.py                 # AuditLog (immutable presence/move log)
 │   │   ├── item.py                  # Item + ItemAttachment
@@ -96,6 +96,9 @@ d:\inventory\
 8. `008_persistent_sessions` — persists phone capture and guided unit setup sessions in SQLite tables.
 9. `009_label_scan_sessions` — persists auto-label camera sessions with expiry and container indexes.
 10. `010_photo_path_indexes` — indexes `items.item_photo`, `locations.container_photo`, `locations.context_photo`, `location_photos.photo_path`, and `item_attachments.file_path` so photo reference counting avoids full table scans.
+11. `011_placement_spot` — adds `placement` columns on `locations` and `items` for human-readable sub-locations.
+12. `012_auth_sessions_and_users` — creates `auth_sessions` (revocable server-side sessions) and `users` (opt-in `accounts` mode with `scrypt` hashes and RBAC roles).
+13. `013_query_perf_indexes` — adds composite/lookup indexes for paginated item sorting, status filtering, and location photo thumbnail reference checks.
 
 ### Query Efficiency & Caching
 - **Hierarchy Snapshot (`LocationHierarchySnapshot`):** Computes full breadcrumbs, inherited photos, and recursive `total_item_count` in `O(N)` memory from at most 2–3 SQL queries (`Location` rows, grouped `Item` counts, and optional `LocationPhoto` rows).
@@ -107,7 +110,7 @@ d:\inventory\
 - **Bounded Streaming & Image Verification:** `PhotoService` streams uploads in chunks up to `MAX_IMAGE_UPLOAD_SIZE_MB` (15 MB default), verifies decoded headers via Pillow (`MAX_IMAGE_PIXELS = 36MP`), applies EXIF orientation correction, generates WebP thumbnails, writes via `.tmp` + `os.replace()`, and registers SQLAlchemy `after_commit` / `after_rollback` cleanup hooks so orphan files never linger when reference counts hit zero.
 - **Local Ollama Vision Pipeline (`VisionService`, `ItemBundleService`, `LabelScanService`):** All Ollama `/api/chat` requests share a stateless `_build_ollama_chat_payload` builder (`qwen3-vl:8b-instruct` default, `num_ctx=16384` clamped to `[2048, 131072]`, `think=false` for fast JSON extraction). Image encoding runs in worker threads (`anyio.to_thread.run_sync`) with `MAX_IMAGE_PIXELS` decompression-bomb guards and lazy-header in-memory downscaling (`OLLAMA_SINGLE_IMAGE_MAX_DIM=1600` for single-photo detail, `OLLAMA_MULTI_IMAGE_MAX_DIM=1024` for multi-photo payloads) while keeping saved originals on disk untouched for bounding-box cropping. `extract_search_query` also falls back to local Ollama when no cloud key is configured so "Search by Photo" works completely offline.
 - **Document & OCR Pipeline:** OpenCV perspective warp, adaptive enhancement, multi-page image stitching, `rapidocr-onnxruntime` text extraction, and `reportlab` / `pypdf` PDF generation run in worker threads (`anyio.to_thread.run_sync`) with deterministic cleanup of intermediate temporary files.
-- **Hot SQLite Backups:** `BackupService` uses `sqlite3.Connection.backup()` + `PRAGMA integrity_check` to archive the live WAL database and uploads without stopping reads or writes.
+- **Hot SQLite Backups & Verified Restore:** `BackupService` uses `sqlite3.Connection.backup()` + `PRAGMA integrity_check` + `zipfile.testzip()` + SHA-256 manifests to archive the live WAL database and uploads without stopping reads or writes, and tracks runtime backup failure state. Use `restore_backup.py <archive.zip>` (`--verify-only` to validate without modifying files) to restore safely while WIMS is stopped.
 
 ## 5. Frontend Modules (`app/static/js/`)
 

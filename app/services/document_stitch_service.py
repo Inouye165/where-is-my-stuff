@@ -53,7 +53,10 @@ def _match_sift_homography(
     p_gray = clahe.apply(cv2.cvtColor(p_small, cv2.COLOR_BGR2GRAY))
     b_gray = clahe.apply(cv2.cvtColor(b_small, cv2.COLOR_BGR2GRAY))
 
-    sift = cv2.SIFT_create(nfeatures=5000)
+    sift_factory = getattr(cv2, "SIFT_create", None)
+    if sift_factory is None:
+        raise BadRequestError("SIFT feature detector is unavailable in this OpenCV build.")
+    sift = sift_factory(nfeatures=5000)
     kp_p, desc_p = sift.detectAndCompute(p_gray, None)
     kp_b, desc_b = sift.detectAndCompute(b_gray, None)
 
@@ -84,8 +87,8 @@ def _match_sift_homography(
 
     method = getattr(cv2, "USAC_MAGSAC", cv2.RANSAC)
     for candidates in match_sets:
-        src_pts = np.float32([kp_p[m.queryIdx].pt for m in candidates]).reshape(-1, 1, 2) / p_scale
-        dst_pts = np.float32([kp_b[m.trainIdx].pt for m in candidates]).reshape(-1, 1, 2) / b_scale
+        src_pts = np.asarray([kp_p[m.queryIdx].pt for m in candidates], dtype=np.float32).reshape(-1, 1, 2) / p_scale
+        dst_pts = np.asarray([kp_b[m.trainIdx].pt for m in candidates], dtype=np.float32).reshape(-1, 1, 2) / b_scale
 
         # 1. Try MAGSAC perspective homography first
         h_mat, mask = cv2.findHomography(

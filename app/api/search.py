@@ -11,7 +11,7 @@ router = APIRouter(prefix="/search", tags=["Search"])
 def search_inventory(
     q: str = Query(default="", max_length=300, description="Keyword search across items, tags, categories, and locations"),
     limit: int = Query(default=50, ge=1, le=200),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> SearchResult:
     items = search_service.search(db, query=q, limit=limit)
     return SearchResult(query=q, total=len(items), items=items)
@@ -21,7 +21,7 @@ def search_inventory(
 async def search_by_photo(
     file: UploadFile = File(...),
     limit: int = Query(default=20, ge=1, le=100),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> PhotoSearchResult:
     result = await search_service.search_by_photo(db, file=file, limit=limit)
     return PhotoSearchResult(**result)

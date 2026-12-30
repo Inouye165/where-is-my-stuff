@@ -6,7 +6,7 @@ from typing import List, Optional
 from fastapi import UploadFile, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
-from app.core.exceptions import AppError, NotFoundError
+from app.core.exceptions import AppError, BadRequestError, NotFoundError
 from app.core.network import build_qr_png, resolve_effective_base_url
 from app.models.session import CaptureSessionRecord
 from app.repositories.location_repository import location_repository
@@ -41,6 +41,7 @@ class CaptureSessionService:
 
     TTL_SECONDS = 600
     MAX_SESSIONS = 500
+    MAX_PHOTOS_PER_SESSION = 30
 
     @staticmethod
     def _to_snapshot(rec: CaptureSessionRecord) -> CaptureSession:
@@ -195,6 +196,11 @@ class CaptureSessionService:
         max_dimension: Optional[int] = None,
     ) -> dict:
         sess = self.require_active_session(db, token)
+        if len(sess.photos) >= self.MAX_PHOTOS_PER_SESSION:
+            raise BadRequestError(
+                f"Maximum photos reached for this capture session ({self.MAX_PHOTOS_PER_SESSION}). "
+                "Save or start a new session."
+            )
         result = photo_service.process_and_save(file, max_dimension=max_dimension)
         photo_service.schedule_rollback_cleanup(db, result["original_path"], result.get("thumbnail_path"))
 

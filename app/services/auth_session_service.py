@@ -23,8 +23,9 @@ _MAX_REVOKED_CACHE = 20_000
 
 def get_auth_engine() -> Optional[Engine]:
     main_mod = sys.modules.get("app.main")
-    if main_mod is not None and getattr(main_mod, "engine", None) is not None:
-        return main_mod.engine
+    eng = getattr(main_mod, "engine", None) if main_mod is not None else None
+    if isinstance(eng, Engine):
+        return eng
     return _BOUND_ENGINE
 
 

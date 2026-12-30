@@ -30,13 +30,13 @@ router = APIRouter(prefix="/items", tags=["Items"])
 
 
 @router.post("", response_model=ItemRead, status_code=status.HTTP_201_CREATED)
-def create_item(data: ItemCreate, db: Session = Depends(get_db)) -> ItemRead:
+def create_item(data: ItemCreate, db: Session = Depends(get_db, scope="function")) -> ItemRead:
     item = inventory_service.create(db, data)
     return inventory_service.to_read_schema(item, db=db)
 
 
 @router.post("/bulk", response_model=List[ItemRead], status_code=status.HTTP_201_CREATED)
-def create_items_bulk(data: ItemBulkCreate, db: Session = Depends(get_db)) -> List[ItemRead]:
+def create_items_bulk(data: ItemBulkCreate, db: Session = Depends(get_db, scope="function")) -> List[ItemRead]:
     items = inventory_service.bulk_create(db, data)
     return inventory_service.serialize_many(db, items)
 
@@ -65,13 +65,13 @@ async def analyze_item_bundle(
 @router.post("/from-bundle", response_model=ItemDetailRead, status_code=status.HTTP_201_CREATED)
 def create_item_from_bundle(
     data: ItemFromBundleCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ItemDetailRead:
     return item_bundle_service.create_item_from_bundle(db, data)
 
 
 @router.post("/group-into-box", response_model=ItemGroupIntoBoxResponse, status_code=status.HTTP_201_CREATED)
-def group_items_into_box(data: ItemGroupIntoBoxRequest, db: Session = Depends(get_db)) -> ItemGroupIntoBoxResponse:
+def group_items_into_box(data: ItemGroupIntoBoxRequest, db: Session = Depends(get_db, scope="function")) -> ItemGroupIntoBoxResponse:
     return inventory_service.group_items_into_box(db, data)
 
 
@@ -79,9 +79,9 @@ def group_items_into_box(data: ItemGroupIntoBoxRequest, db: Session = Depends(ge
 def convert_item_to_box(
     item_id: int,
     data: Optional[ItemConvertToBoxRequest] = None,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> LocationRead:
-    return inventory_service.convert_item_to_box(db, item_id, data or ItemConvertToBoxRequest())
+    return LocationRead.model_validate(inventory_service.convert_item_to_box(db, item_id, data or ItemConvertToBoxRequest()))
 
 
 @router.get("", response_model=List[ItemRead])
@@ -92,7 +92,7 @@ def list_items(
     sort: ItemSortOrder = Query(default=ItemSortOrder.last_seen_desc, description="Whitelisted sort order"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> List[ItemRead]:
     status_val = item_status.value if item_status is not None else None
     return inventory_service.list_items(
@@ -114,7 +114,7 @@ def list_items_page(
     sort: ItemSortOrder = Query(default=ItemSortOrder.last_seen_desc, description="Whitelisted sort order"),
     limit: int = Query(default=100, ge=1, le=200),
     cursor: Optional[str] = Query(default=None, max_length=256),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ItemPageResponse:
     status_val = item_status.value if item_status is not None else None
     return inventory_service.list_items_page(
@@ -129,13 +129,13 @@ def list_items_page(
 
 
 @router.get("/{item_id}", response_model=ItemDetailRead)
-def get_item(item_id: int, db: Session = Depends(get_db)) -> ItemDetailRead:
+def get_item(item_id: int, db: Session = Depends(get_db, scope="function")) -> ItemDetailRead:
     return inventory_service.get_detail(db, item_id)
 
 
 @router.patch("/{item_id}", response_model=ItemRead)
 @router.put("/{item_id}", response_model=ItemRead)
-def update_item(item_id: int, data: ItemUpdate, db: Session = Depends(get_db)) -> ItemRead:
+def update_item(item_id: int, data: ItemUpdate, db: Session = Depends(get_db, scope="function")) -> ItemRead:
     item = inventory_service.update(db, item_id, data)
     return inventory_service.to_read_schema(item, db=db)
 
@@ -144,7 +144,7 @@ def update_item(item_id: int, data: ItemUpdate, db: Session = Depends(get_db)) -
 def verify_item_presence(
     item_id: int,
     req: Optional[AuditVerifyRequest] = None,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ItemDetailRead:
     notes = req.notes if req else None
     new_loc = req.location_id if req else None
@@ -153,7 +153,7 @@ def verify_item_presence(
 
 
 @router.get("/{item_id}/attachments", response_model=List[ItemAttachmentRead])
-def list_item_attachments(item_id: int, db: Session = Depends(get_db)) -> List[ItemAttachmentRead]:
+def list_item_attachments(item_id: int, db: Session = Depends(get_db, scope="function")) -> List[ItemAttachmentRead]:
     return [ItemAttachmentRead.model_validate(a) for a in inventory_service.list_attachments(db, item_id)]
 
 
@@ -162,7 +162,7 @@ def upload_item_attachment(
     item_id: int,
     file: UploadFile = File(...),
     title: Optional[str] = Form(default=None, max_length=200),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ItemAttachmentRead:
     att = inventory_service.add_attachment(db=db, item_id=item_id, file=file, title=title)
     return ItemAttachmentRead.model_validate(att)
@@ -176,7 +176,7 @@ def upload_item_attachment(
 def attach_photo_to_item(
     item_id: int,
     data: ItemPhotoAttachmentCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ItemAttachmentRead:
     att = inventory_service.add_photo_attachment(db=db, item_id=item_id, data=data)
     return ItemAttachmentRead.model_validate(att)
@@ -190,24 +190,24 @@ def attach_photo_to_item(
 def convert_item_photos_to_pdf_attachment(
     item_id: int,
     data: ItemImagesToPdfRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ItemAttachmentRead:
     att = inventory_service.create_pdf_attachment_from_photos(db=db, item_id=item_id, data=data)
     return ItemAttachmentRead.model_validate(att)
 
 
 @router.delete("/{item_id}/attachments/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_item_attachment(item_id: int, attachment_id: int, db: Session = Depends(get_db)) -> None:
+def delete_item_attachment(item_id: int, attachment_id: int, db: Session = Depends(get_db, scope="function")) -> None:
     inventory_service.delete_attachment(db=db, item_id=item_id, attachment_id=attachment_id)
     return None
 
 
 @router.post("/{item_id}/find-image", response_model=FindItemImageResponse)
-async def find_and_import_item_image(item_id: int, db: Session = Depends(get_db)) -> FindItemImageResponse:
+async def find_and_import_item_image(item_id: int, db: Session = Depends(get_db, scope="function")) -> FindItemImageResponse:
     return await import_image_for_item(db.get_bind(), item_id)
 
 
 @router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_item(item_id: int, db: Session = Depends(get_db)) -> None:
+def delete_item(item_id: int, db: Session = Depends(get_db, scope="function")) -> None:
     inventory_service.delete(db, item_id)
     return None

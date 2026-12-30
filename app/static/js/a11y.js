@@ -106,11 +106,22 @@ export function deactivateDialogFocus(dialogEl, doc = typeof document !== 'undef
     const topDialog = openDialogStack[openDialogStack.length - 1].el;
     const active = doc?.activeElement;
     if (!active || (typeof topDialog.contains === 'function' && !topDialog.contains(active))) {
-      const focusables = getFocusableElements(topDialog);
-      if (focusables.length > 0) {
-        focusables[0].focus?.();
+      const prevOpener = removed?.opener;
+      if (
+        prevOpener &&
+        prevOpener.isConnected !== false &&
+        typeof topDialog.contains === 'function' &&
+        topDialog.contains(prevOpener) &&
+        typeof prevOpener.focus === 'function'
+      ) {
+        prevOpener.focus();
       } else {
-        focusFallbackContainer(topDialog);
+        const focusables = getFocusableElements(topDialog);
+        if (focusables.length > 0) {
+          focusables[0].focus?.();
+        } else {
+          focusFallbackContainer(topDialog);
+        }
       }
     }
     return;
@@ -201,6 +212,78 @@ function ensureDialogSemantics(doc) {
   }
 }
 
+function handleMenuAndTablistKeydown(e, doc) {
+  if (!e || !doc) return;
+  const active = doc.activeElement;
+  if (!active || typeof active.closest !== 'function') return;
+
+  // Menu trigger ArrowDown / ArrowUp opens focus onto menuitem
+  const key = e.key;
+  const openMenu = active.closest('[role="menu"]');
+  if (openMenu && isElementVisible(openMenu)) {
+    const items = Array.from(openMenu.querySelectorAll?.('[role="menuitem"]:not([disabled])') || []).filter(isElementVisible);
+    if (key === 'Escape') {
+      openMenu.classList?.remove?.('open');
+      openMenu.hidden = true;
+      if (openMenu.id) {
+        const trigger = doc.querySelector?.(`[aria-controls="${openMenu.id}"]`);
+        if (trigger) {
+          trigger.setAttribute?.('aria-expanded', 'false');
+          trigger.focus?.();
+        }
+      }
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      return;
+    }
+    if (!items.length) return;
+    const idx = items.indexOf(active);
+    let nextIdx = -1;
+    if (key === 'ArrowDown') nextIdx = idx < 0 ? 0 : (idx + 1) % items.length;
+    else if (key === 'ArrowUp') nextIdx = idx <= 0 ? items.length - 1 : idx - 1;
+    else if (key === 'Home') nextIdx = 0;
+    else if (key === 'End') nextIdx = items.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault?.();
+      items[nextIdx]?.focus?.();
+    }
+    return;
+  }
+
+  // Trigger button pressing ArrowDown/ArrowUp into its open menu
+  if ((key === 'ArrowDown' || key === 'ArrowUp') && active.getAttribute?.('aria-haspopup') === 'menu' && active.getAttribute?.('aria-expanded') === 'true') {
+    const menuId = active.getAttribute?.('aria-controls');
+    const menu = menuId ? doc.getElementById?.(menuId) : null;
+    if (menu && isElementVisible(menu)) {
+      const items = Array.from(menu.querySelectorAll?.('[role="menuitem"]:not([disabled])') || []).filter(isElementVisible);
+      if (items.length) {
+        e.preventDefault?.();
+        (key === 'ArrowDown' ? items[0] : items[items.length - 1])?.focus?.();
+      }
+    }
+    return;
+  }
+
+  // Tablist ArrowLeft / ArrowRight / Home / End navigation
+  const tabEl = active.closest('[role="tab"]');
+  const tablist = tabEl?.closest?.('[role="tablist"]');
+  if (tabEl && tablist && isElementVisible(tablist)) {
+    const tabs = Array.from(tablist.querySelectorAll?.('[role="tab"]:not([disabled])') || []).filter(isElementVisible);
+    if (!tabs.length) return;
+    const idx = tabs.indexOf(tabEl);
+    let nextIdx = -1;
+    if (key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (key === 'Home') nextIdx = 0;
+    else if (key === 'End') nextIdx = tabs.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault?.();
+      tabs[nextIdx]?.focus?.();
+      tabs[nextIdx]?.click?.();
+    }
+  }
+}
+
 export function initDialogA11y(doc = typeof document !== 'undefined' ? document : null) {
   if (!doc || typeof doc.addEventListener !== 'function') return;
   if (initializedDocs.has(doc)) return;
@@ -209,6 +292,7 @@ export function initDialogA11y(doc = typeof document !== 'undefined' ? document 
   ensureDialogSemantics(doc);
 
   doc.addEventListener('keydown', (e) => {
+    handleMenuAndTablistKeydown(e, doc);
     handleDialogFocusTrapKeydown(e, doc);
   });
 

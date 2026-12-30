@@ -38,7 +38,19 @@ By default, WIMS binds to `0.0.0.0:8000` (HTTP) and—when `HTTPS_ENABLED=true`�
 - **Phone QR Camera Handoff & Guided Unit Setup:** Scan temporary QR codes from desktop to capture container photos, batch drawer shots, or label close-ups directly from a phone (`capture.html`, `setup.html`, `label-capture.html`).
 - **Document Capture, OCR & PDF Studio:** Acquire manuals/labels from connected scanners, webcam, uploaded files, or phone handoff; run perspective enhancement, grayscale/contrast filters, stitch multi-page scans, extract text via `rapidocr-onnxruntime`, and save dual PDF attachments (`ItemAttachment`).
 - **Smart Bundle Import & Optional Vision AI:** Extract item lists, bounding-box crops, or product specs from photos, PDFs, URLs, and pasted text—and run visual "Search by Photo"—using local Ollama (`qwen3-vl:8b-instruct` default, `num_ctx=16384`, `think=false`) or optional Gemini / OpenAI keys. Plain-text multi-line quick entry (`4x M3 Brass Standoffs`) and manual CRUD work completely offline without AI.
-- **Presence Auditing & Automated Backups:** Creations, moves, and one-tap "Verified" actions update `item.last_seen_at` and append UTC rows to `audit_logs`. `POST /api/v1/system/backup` (plus a 24h background scheduler) writes verified hot SQLite `.backup()` archives and asset zips under `data/backups/`.
+- **Presence Auditing & Automated Backups:** Creations, moves, and one-tap "Verified" actions update `item.last_seen_at` and append UTC rows to `audit_logs`. `POST /api/v1/system/backup` (defaults to `include_uploads=true`, plus a 24h background scheduler) writes verified full `.zip` archives with SHA-256 manifests under `data/backups/`.
+
+### Restoring from a Backup
+1. Stop WIMS before restoring live data.
+2. Verify the archive checksums and SQLite integrity first:
+   ```powershell
+   .\.venv\Scripts\python.exe restore_backup.py data\backups\inventory_full_backup_<ts>.zip --verify-only
+   ```
+3. Restore the database and `uploads/` atomically (removes stale `-wal`/`-shm` sidecars and re-checks `PRAGMA integrity_check`):
+   ```powershell
+   .\.venv\Scripts\python.exe restore_backup.py data\backups\inventory_full_backup_<ts>.zip
+   ```
+4. Copy `data/backups/` periodically to an external drive, NAS, or encrypted cloud folder for off-disk protection.
 
 ## Configuration
 

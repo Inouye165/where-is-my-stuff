@@ -31,6 +31,24 @@ _MAX_REDIRECTS = 3
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _MAX_BATCH_ITEMS = 50
 _BATCH_CONCURRENCY = 4
+_TRANSIENT_HTTP_STATUSES = frozenset({502, 503, 504})
+
+
+async def _get_with_retry(client: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Response:
+    """Perform a metadata GET with one quick retry on transient transport errors or 502/503/504."""
+    for attempt in range(2):
+        try:
+            resp = await client.get(url, **kwargs)
+            if resp.status_code in _TRANSIENT_HTTP_STATUSES and attempt == 0:
+                await asyncio.sleep(0.25)
+                continue
+            return resp
+        except httpx.TransportError:
+            if attempt == 0:
+                await asyncio.sleep(0.25)
+                continue
+            raise
+    raise AssertionError("unreachable")
 
 
 def is_crop_or_missing_photo(item_photo: Optional[str]) -> bool:
@@ -257,7 +275,7 @@ async def _search_wikimedia_commons(client: httpx.AsyncClient, query: str) -> Op
         "iiurlwidth": "640",
         "format": "json",
     }
-    resp = await client.get(_COMMONS_API_URL, params=params)
+    resp = await _get_with_retry(client, _COMMONS_API_URL, params=params)
     if resp.status_code != 200:
         return None
     payload = resp.json()
@@ -292,7 +310,7 @@ async def _search_wikipedia_pageimage(client: httpx.AsyncClient, query: str) -> 
         "pithumbsize": "640",
         "format": "json",
     }
-    resp = await client.get(_WIKIPEDIA_API_URL, params=params)
+    resp = await _get_with_retry(client, _WIKIPEDIA_API_URL, params=params)
     if resp.status_code != 200:
         return None
     payload = resp.json()
@@ -314,7 +332,7 @@ async def _search_wikipedia_pageimage(client: httpx.AsyncClient, query: str) -> 
 
 
 async def _search_openverse(client: httpx.AsyncClient, query: str) -> Optional[str]:
-    resp = await client.get(_OPENVERSE_API_URL, params={"q": query, "page_size": "5"})
+    resp = await _get_with_retry(client, _OPENVERSE_API_URL, params={"q": query, "page_size": "5"})
     if resp.status_code != 200:
         return None
     payload = resp.json()
@@ -415,7 +433,7 @@ async def download_and_save_image(client: httpx.AsyncClient, url: str) -> Option
     except AppError as exc:
         logger.debug("Downloaded image from %s rejected: %s", url, exc.detail)
         return None
-    return saved["original_path"]
+    return str(saved["original_path"])
 
 
 async def find_and_import_image(

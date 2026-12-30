@@ -125,8 +125,10 @@ def match_rate_limit_bucket(method: str, path: str) -> Optional[Tuple[str, int]]
         return None
     if upper != "POST":
         return None
-    if path in ("/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/register"):
+    if path in ("/api/v1/auth/login", "/api/v1/auth/register"):
         return ("auth", settings.RATE_LIMIT_AUTH_PER_MIN)
+    if path == "/api/v1/auth/logout":
+        return ("auth_logout", settings.RATE_LIMIT_AUTH_PER_MIN)
     if _UNIT_SETUP_CONNECT_RE.match(path):
         return ("unit_setup_connect", settings.RATE_LIMIT_AUTH_PER_MIN)
     if (

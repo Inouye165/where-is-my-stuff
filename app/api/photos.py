@@ -42,7 +42,7 @@ def upload_photo(
 def create_capture_session(
     request: Request,
     payload: Optional[CaptureSessionCreate] = Body(default=None),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> CaptureSessionCreateResponse:
     data = capture_session_service.create_session(
         db=db,
@@ -56,7 +56,7 @@ def create_capture_session(
 
 
 @router.get("/capture-sessions/{token}", response_model=CaptureSessionStatusResponse)
-def get_capture_session(token: str, db: Session = Depends(get_db)) -> CaptureSessionStatusResponse:
+def get_capture_session(token: str, db: Session = Depends(get_db, scope="function")) -> CaptureSessionStatusResponse:
     sess = capture_session_service.get_session(db=db, token=token)
     photos_list = [PhotoUploadResponse(**p) for p in sess.photos]
     return CaptureSessionStatusResponse(
@@ -75,7 +75,7 @@ def get_capture_session_qr(
     request: Request,
     base_url: Optional[str] = Query(default=None),
     hq: bool = Query(default=False),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     png_bytes = capture_session_service.generate_qr_png(
         db=db,
@@ -92,7 +92,7 @@ def upload_capture_session_photo(
     token: str,
     file: UploadFile = File(...),
     max_dimension: Optional[int] = Query(default=None, ge=400, le=4096),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> PhotoUploadResponse:
     clamped = min(max_dimension, settings.MAX_LABEL_SCAN_DIMENSION) if max_dimension is not None else None
     result = capture_session_service.process_upload(db=db, token=token, file=file, max_dimension=clamped)

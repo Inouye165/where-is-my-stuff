@@ -2,6 +2,7 @@
  * Room View, Storage Unit View, Unit Quick Search, Grid Zoom & Global View Options
  */
 import { apiDelete, apiPatch } from './api.js';
+import { markModalClean } from './unsaved-guard.js';
 import {
   closeModal,
   confirmAction,
@@ -12,7 +13,7 @@ import {
   showToast,
   withSubmitLock
 } from './dom.js';
-import { renderDrawerCard, renderExpandableSubBoxCard } from './drawer-view.js';
+import { renderDrawerCard, renderExpandableSubBoxCard, scheduleSyncAllSlotCarousels } from './drawer-view.js';
 import { renderItemCard } from './catalog-view.js';
 import { formatSlotCoord, isInlineGridEditing, mountInlineGridDesigner, renderContainerGridHtml, renderInlineGridDesignerHtml } from './grid-designer.js';
 import { getRoomIconName, lucideIcon } from './icons.js';
@@ -221,6 +222,9 @@ export function renderRoomView(roomId) {
       ` : ''}
     </div>
   `;
+  if (looseBins.length > 0) {
+    scheduleSyncAllSlotCarousels();
+  }
 }
 
 function renderContainerCard(container) {
@@ -232,7 +236,7 @@ function renderContainerCard(container) {
   const quickDrawers = drawers.slice(0, 3);
 
   return `
-    <div class="container-card is-rich" role="button" tabindex="0" data-action="navToStorageUnit" ${dataArgsAttr([safeId, true])}>
+    <div class="container-card is-rich" data-action="navToStorageUnit" ${dataArgsAttr([safeId, true])}>
       <div class="container-card-media">
         ${photo ? `
           <img class="container-card-thumb" src="${escapeHtml(photo)}" alt="${escapeHtml(container.name)}" loading="lazy">
@@ -252,7 +256,7 @@ function renderContainerCard(container) {
       </div>
       <div class="container-card-body">
         <div class="container-card-top">
-          <h3 class="container-card-title">${escapeHtml(container.name)}</h3>
+          <h3 class="container-card-title"><button type="button" class="card-title-btn" data-action="navToStorageUnit" ${dataArgsAttr([safeId, true])} data-stop-propagation>${escapeHtml(container.name)}</button></h3>
           <span class="room-tile-count-badge">${escapeHtml(pluralize(itemCount, 'item'))}</span>
         </div>
 
@@ -412,6 +416,10 @@ export function unitViewerCropPhoto() {
 export async function unitViewerRemovePhoto() {
   if (!activeUnitViewerId) return;
   const id = activeUnitViewerId;
+  const unit = state.locationMap.get(id);
+  if (!(await confirmAction(`Remove the cover photo from "${unit ? unit.name : 'this container'}"?`, { title: 'Remove photo?', confirmText: 'Remove' }))) {
+    return;
+  }
   return withSubmitLock('unit-viewer-remove-btn', 'Removing...', async () => {
     try {
       await apiPatch(`/api/v1/locations/${id}`, { container_photo: null, context_photo: null }, 'Could not remove photo.');
@@ -440,6 +448,7 @@ export function openMoveContainerModal(unitId) {
       ),
     ].join('');
   }
+  markModalClean('move-container-modal');
   document.getElementById('move-container-modal')?.classList.add('open');
 }
 
@@ -452,7 +461,7 @@ export async function submitMoveContainer() {
   return withSubmitLock('move-container-save-btn', 'Moving...', async () => {
     try {
       await apiPatch(`/api/v1/locations/${id}`, { parent_id: parentId }, 'Could not move container.');
-      closeModal('move-container-modal');
+      closeModal('move-container-modal', true);
       showToast(parentId ? 'Container attached to space.' : 'Container detached to Loose boxes.');
       await loadAllData();
     } catch (err) {
@@ -499,7 +508,30 @@ export async function deleteContainerFromMenu(unitId) {
   closeUnitMoreMenu(false);
   const unit = state.locationMap.get(unitId);
   if (!unit) return;
-  if (!(await confirmAction(`Delete "${unit.name}" and its drawers?`, { title: 'Delete container?', confirmText: 'Delete' }))) return;
+  const childQueue = [Number(unitId)];
+  const visited = new Set(childQueue);
+  let nestedDrawers = 0;
+  let nestedBoxes = 0;
+  let photoCount = (Array.isArray(unit.photos) ? unit.photos.length : 0) || (unit.container_photo || unit.context_photo ? 1 : 0);
+  while (childQueue.length > 0) {
+    const pid = childQueue.shift();
+    for (const loc of state.locations || []) {
+      if (Number(loc.parent_id) !== pid || visited.has(Number(loc.id))) continue;
+      visited.add(Number(loc.id));
+      childQueue.push(Number(loc.id));
+      if (loc.location_type === 'box' || loc.location_type === 'kit') nestedBoxes += 1;
+      else nestedDrawers += 1;
+      photoCount += (Array.isArray(loc.photos) ? loc.photos.length : 0) || (loc.container_photo || loc.context_photo ? 1 : 0);
+    }
+  }
+  const affectedItems = (state.items || []).filter((it) => visited.has(Number(it.location_id))).length;
+  const details = [];
+  if (nestedDrawers > 0) details.push(`${nestedDrawers} drawer${nestedDrawers === 1 ? '' : 's'}`);
+  if (nestedBoxes > 0) details.push(`${nestedBoxes} nested box${nestedBoxes === 1 ? '' : 'es'}`);
+  if (photoCount > 0) details.push(`${photoCount} photo${photoCount === 1 ? '' : 's'}`);
+  const summaryParts = details.length ? ` This will permanently delete ${details.join(', ')}.` : '';
+  const itemNote = affectedItems > 0 ? ` ${affectedItems} item${affectedItems === 1 ? '' : 's'} will be moved to "Needs a home".` : '';
+  if (!(await confirmAction(`Delete "${unit.name}"?${summaryParts}${itemNote}`, { title: 'Delete container?', confirmText: 'Delete' }))) return;
   try {
     await apiDelete(`/api/v1/locations/${unitId}`, 'Could not delete container.');
     showToast('Container deleted.');
@@ -690,6 +722,7 @@ export function renderStorageUnitView(unitId) {
                   type="text"
                   id="unit-quick-search-input"
                   class="unit-quick-search-input"
+                  aria-label="Quick find label, drawer, or coordinate"
                   placeholder="Quick find label, drawer, or coordinate (e.g., A1, M2, screws)..."
                   value="${escapeHtml(state.unitQuickSearchQuery || '')}"
                   autocomplete="off"
@@ -710,7 +743,7 @@ export function renderStorageUnitView(unitId) {
                   ${lucideIcon('x', '', 14)}
                 </button>
               </div>
-              <div id="unit-quick-search-results" class="unit-quick-search-results"></div>
+              <div id="unit-quick-search-results" class="unit-quick-search-results" aria-live="polite"></div>
             </div>
           ` : ''}
         </div>
@@ -813,11 +846,16 @@ export function renderStorageUnitView(unitId) {
 
   if (isEditingGrid) {
     mountInlineGridDesigner();
-  } else if (hasGrid) {
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => applyUnitGridZoom(safeUnitId));
-    } else {
-      applyUnitGridZoom(safeUnitId);
+  } else {
+    if (hasGrid) {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => applyUnitGridZoom(safeUnitId));
+      } else {
+        applyUnitGridZoom(safeUnitId);
+      }
+    }
+    if (unplacedDrawers.length > 0 || (!hasGrid && drawers.length > 0)) {
+      scheduleSyncAllSlotCarousels();
     }
   }
 

@@ -19,14 +19,14 @@
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
 
-  --accent-primary: #0ea5e9;
-  --accent-primary-hover: #0284c7;
+  --accent-primary: #0369a1;
+  --accent-primary-hover: #075985;
   --accent-text: #38bdf8;
   --accent-subtle: rgba(56, 189, 248, 0.14);
 
   --success: #10b981;
   --success-bg: rgba(16, 185, 129, 0.14);
-  --danger: #ef4444;
+  --danger: #f87171;
   --danger-bg: rgba(239, 68, 68, 0.14);
 
   --radius-sm: 10px;
@@ -50,10 +50,14 @@
   --text-secondary: #334155;
   --text-muted: #475569;
 
-  --accent-primary: #0284c7;
-  --accent-primary-hover: #0369a1;
+  --accent-primary: #0369a1;
+  --accent-primary-hover: #075985;
   --accent-text: #0369a1;
   --accent-subtle: rgba(2, 132, 199, 0.1);
+  --success: #047857;
+  --success-bg: #ecfdf5;
+  --danger: #b91c1c;
+  --danger-bg: rgba(220, 38, 38, 0.1);
   --shadow-card: 0 4px 16px -4px rgba(15, 23, 42, 0.08);
 }
 
@@ -699,7 +703,7 @@ body {
 }
 
 .setup-btn-success {
-  background: var(--success);
+  background: #047857;
   color: #ffffff;
   flex: 1;
 }
@@ -1593,6 +1597,32 @@ body {
   background: var(--danger-bg);
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  padding: 0;
+  margin: -1px;
+}
+
+.setup-capture-btn,
+.setup-library-btn,
+.setup-secondary-action {
+  position: relative;
+}
+
+.setup-capture-btn:focus-within,
+.setup-library-btn:focus-within,
+.setup-secondary-action:focus-within {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
 :focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
@@ -1605,4 +1635,33 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+.offline-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 9999;
+  padding: 0.5rem 1rem;
+  background: #b45309;
+  color: #ffffff;
+  text-align: center;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.setup-thumb-retry {
+  position: absolute;
+  bottom: 0.3rem;
+  left: 0.3rem;
+  right: 0.3rem;
+  min-height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-primary);
+  background: rgba(2, 132, 199, 0.92);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
 }

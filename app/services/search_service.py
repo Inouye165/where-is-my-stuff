@@ -157,10 +157,12 @@ class SearchService:
         except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
             raise BadRequestError("Uploaded file is not a valid image.") from exc
 
+        vision_service.reset_last_search_vision_error()
         extracted_query, has_vision_api = await vision_service.extract_search_query(
             raw_bytes,
             mime_type=file.content_type or "image/jpeg",
         )
+        vision_error = vision_service.get_last_search_vision_error()
         if not extracted_query:
             extracted_query = _keywords_from_filename(file.filename)
 
@@ -174,6 +176,7 @@ class SearchService:
             "total": len(items),
             "items": items,
             "has_vision_api": has_vision_api,
+            "vision_error": vision_error,
         }
 
 

@@ -4,7 +4,7 @@ import hmac
 import re
 import secrets
 import time
-from typing import Any, Optional
+from typing import Any, MutableMapping, Optional
 from urllib.parse import urlsplit
 from starlette.datastructures import Headers
 from starlette.responses import Response
@@ -71,7 +71,10 @@ def verify_pin(candidate: Optional[str]) -> bool:
     pin = (settings.WIMS_ACCESS_PIN or "").strip()
     if not pin or not candidate:
         return False
-    return secrets.compare_digest(candidate.strip(), pin)
+    return secrets.compare_digest(
+        candidate.strip().encode("utf-8"),
+        pin.encode("utf-8"),
+    )
 
 
 def _signing_key() -> bytes:
@@ -283,13 +286,14 @@ def get_request_identity(headers: Headers, client_host: Optional[str]) -> Option
 
 
 def resolve_request_identity(
-    scope: dict[str, Any],
+    scope: MutableMapping[str, Any],
     headers: Headers,
     client_host: Optional[str],
 ) -> Optional[SessionIdentity]:
     state = scope.setdefault("state", {})
     if state.get(_STATE_IDENTITY_RESOLVED_KEY):
-        return state.get(_STATE_IDENTITY_KEY)
+        cached = state.get(_STATE_IDENTITY_KEY)
+        return cached if isinstance(cached, SessionIdentity) else None
     ident = get_request_identity(headers, client_host)
     state[_STATE_IDENTITY_KEY] = ident
     state[_STATE_IDENTITY_RESOLVED_KEY] = True

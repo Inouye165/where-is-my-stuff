@@ -5,6 +5,7 @@ import { apiPatch, apiPost } from './api.js';
 import { closeModal, escapeHtml, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
 import { navToDrawer } from './router.js';
 import { formatHumanPath, getLocationHierarchy, isUnknownPlaceholder, loadAllData, state } from './state.js';
+import { markModalClean } from './unsaved-guard.js';
 
 /**
  * Creates a child Box / Container (`location_type: "box"`) inside `parentLocationId`
@@ -59,7 +60,7 @@ export function openConvertItemToBoxModal(itemId) {
   if (nameEl) nameEl.value = item.name || '';
   if (labelEl) labelEl.value = '';
   if (placementEl) placementEl.value = item.placement || '';
-  if (keepEl) keepEl.checked = false;
+  if (keepEl) keepEl.checked = true;
 
   if (previewEl) {
     const thumb = sanitizePhotoUrl(item.item_photo || '');
@@ -73,6 +74,7 @@ export function openConvertItemToBoxModal(itemId) {
     `;
   }
 
+  markModalClean('convert-to-box-modal');
   document.getElementById('convert-to-box-modal')?.classList.add('open');
   if (typeof requestAnimationFrame === 'function') {
     requestAnimationFrame(() => {
@@ -161,6 +163,7 @@ export function openMoveBoxModal(boxId) {
     ].join('');
   }
 
+  markModalClean('move-box-modal');
   document.getElementById('move-box-modal')?.classList.add('open');
 }
 

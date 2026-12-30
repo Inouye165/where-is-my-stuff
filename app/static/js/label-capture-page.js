@@ -21,6 +21,18 @@ let activeZoneId = null;
 let lastPreviewUrl = null;
 let pollTimer = null;
 let uploadCount = 0;
+let lastFailedFile = null;
+
+function syncOfflineBanner() {
+  const banner = document.getElementById('offline-banner');
+  if (!banner) return;
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  banner.hidden = !offline;
+}
+
+syncOfflineBanner();
+window.addEventListener('offline', syncOfflineBanner);
+window.addEventListener('online', syncOfflineBanner);
 
 window.addEventListener('pagehide', () => {
   if (pollTimer) clearInterval(pollTimer);
@@ -43,38 +55,23 @@ function isSafeHttpUrl(url) {
   return typeof url === 'string' && /^https?:\/\/[^/\s]+/i.test(url);
 }
 
-async function tryAutoJoinActiveSetupSession() {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch('/api/v1/unit-setup/active');
-    if (!res.ok) return false;
-    const active = await res.json().catch(() => null);
-    if (!active || !isSafeHttpUrl(active.mobile_url)) return false;
-
-    const unitSuffix = active.unit_name ? `: ${active.unit_name}` : '';
-    subtitleEl.textContent = `Found active capture session${unitSuffix} — connecting…`;
-    statusArea.innerHTML = '';
-    const link = document.createElement('a');
-    link.href = active.mobile_url;
-    link.className = 'status-pill info';
-    link.style.display = 'inline-block';
-    link.style.textDecoration = 'none';
-    link.textContent = 'Open Active Session →';
-    statusArea.appendChild(link);
-    window.location.replace(active.mobile_url);
-    return true;
-  } catch {
-    return false;
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-async function showExpired(msg) {
+function showExpired(msg) {
   if (pollTimer) clearInterval(pollTimer);
+  lastFailedFile = null;
   triggerEl.style.display = 'none';
   galleryTriggerEl.style.display = 'none';
   zoneBanner.classList.remove('active');
-  const redirected = await tryAutoJoinActiveSetupSession();
-  if (redirected) return;
-  subtitleEl.textContent = msg || 'This QR link has expired. Open a new one on your computer.';
+  subtitleEl.textContent = msg || 'This label scan link is missing or expired. Re-scan the QR code on your computer screen.';
   setStatus('Link expired', 'error');
 }
 
@@ -128,7 +125,7 @@ function renderZoneBanner(session) {
 async function fetchStatus() {
   if (!token) return;
   try {
-    const res = await fetch(`/api/v1/label-scan/sessions/${encodeURIComponent(token)}`);
+    const res = await fetchWithTimeout(`/api/v1/label-scan/sessions/${encodeURIComponent(token)}`, {}, 15000);
     if (!res.ok) {
       if (res.status === 404 || res.status === 410) {
         showExpired();
@@ -164,10 +161,10 @@ async function handleFile(file) {
     if (activeZoneId) {
       fd.append('zone_id', activeZoneId);
     }
-    const res = await fetch(`/api/v1/label-scan/sessions/${encodeURIComponent(token)}/upload`, {
+    const res = await fetchWithTimeout(`/api/v1/label-scan/sessions/${encodeURIComponent(token)}/upload`, {
       method: 'POST',
       body: fd,
-    });
+    }, 45000);
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       if (res.status === 410 || res.status === 404) {
@@ -178,6 +175,7 @@ async function handleFile(file) {
     }
 
     uploadCount += 1;
+    lastFailedFile = null;
     if (lastPreviewUrl) {
       try { URL.revokeObjectURL(lastPreviewUrl); } catch {}
     }
@@ -191,10 +189,20 @@ async function handleFile(file) {
     setStatus('Photo sent to computer! Check your screen.', 'success');
     await fetchStatus();
   } catch (err) {
+    lastFailedFile = file;
     triggerEl.classList.remove('disabled');
     galleryTriggerEl.style.pointerEvents = 'auto';
     btnLabelEl.textContent = 'Tap to open camera';
     setStatus(err.message || 'Upload failed. Try again.', 'error');
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.id = 'retry-upload-btn';
+    retryBtn.className = 'retry-btn';
+    retryBtn.textContent = 'Retry Upload';
+    retryBtn.addEventListener('click', () => {
+      if (lastFailedFile) handleFile(lastFailedFile);
+    });
+    statusArea.appendChild(retryBtn);
   }
 }
 

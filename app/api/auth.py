@@ -53,7 +53,7 @@ def login_with_pin(
     payload: AuthLoginRequest,
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> AuthStatusResponse:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
@@ -141,7 +141,7 @@ def login_with_pin(
 def register_account(
     payload: AuthRegisterRequest,
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> AuthUserResponse:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
@@ -175,7 +175,7 @@ def register_account(
 
 
 @router.get("/me", response_model=AuthUserResponse)
-def get_current_user_info(request: Request, db: Session = Depends(get_db)) -> AuthUserResponse:
+def get_current_user_info(request: Request, db: Session = Depends(get_db, scope="function")) -> AuthUserResponse:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
     ident = resolve_request_identity(request.scope, headers, client_host)
@@ -200,7 +200,7 @@ def get_current_user_info(request: Request, db: Session = Depends(get_db)) -> Au
 
 
 @router.get("/sessions", response_model=AuthSessionListResponse)
-def list_active_auth_sessions(request: Request, db: Session = Depends(get_db)) -> AuthSessionListResponse:
+def list_active_auth_sessions(request: Request, db: Session = Depends(get_db, scope="function")) -> AuthSessionListResponse:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
     ident = resolve_request_identity(request.scope, headers, client_host)
@@ -216,7 +216,7 @@ def list_active_auth_sessions(request: Request, db: Session = Depends(get_db)) -
 def revoke_auth_session(
     session_id: int,
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, str]:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
@@ -242,7 +242,7 @@ def revoke_auth_session(
 def revoke_all_auth_sessions(
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, int]:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
@@ -265,7 +265,7 @@ def revoke_all_auth_sessions(
 def logout(
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> AuthStatusResponse:
     headers = Headers(scope=request.scope)
     cookie_val = extract_cookie(headers.get("cookie") or "", SESSION_COOKIE_NAME)

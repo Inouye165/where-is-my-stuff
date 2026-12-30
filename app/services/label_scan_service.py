@@ -791,6 +791,12 @@ class LabelScanService:
     """Database-backed coordinator for container auto-labeling QR sessions."""
 
     TTL_SECONDS = 1800
+    MAX_LIFETIME_SECONDS = 4 * 3600
+
+    def _clamped_expiry(self, db: Session, created_at: datetime, now: datetime) -> datetime:
+        candidate = now + timedelta(seconds=self.TTL_SECONDS)
+        cap = _as_utc(created_at) + timedelta(seconds=self.MAX_LIFETIME_SECONDS)
+        return _db_ts(db, min(candidate, cap))
     MAX_SESSIONS = 500
     MAX_CELLS = 256
 
@@ -1031,7 +1037,7 @@ class LabelScanService:
             rec.overview_photo_path = result["original_path"]
             rec.status = "overview_uploaded"
 
-        rec.expires_at = _db_ts(db, now + timedelta(seconds=self.TTL_SECONDS))
+        rec.expires_at = self._clamped_expiry(db, rec.created_at, now)
         db.flush()
         for old_url in superseded_urls:
             photo_service.schedule_photo_cleanup(db, old_url)
@@ -1049,7 +1055,7 @@ class LabelScanService:
             rec.active_zone_json = None
             if rec.results_json and rec.results_json != "[]":
                 rec.status = "ready_for_review"
-            rec.expires_at = _db_ts(db, now + timedelta(seconds=self.TTL_SECONDS))
+            rec.expires_at = self._clamped_expiry(db, rec.created_at, now)
             db.flush()
             return self.get_session_status(db, token)
 
@@ -1096,7 +1102,7 @@ class LabelScanService:
 
         rec.active_zone_json = chosen.model_dump_json()
         rec.status = "awaiting_closeup"
-        rec.expires_at = _db_ts(db, now + timedelta(seconds=self.TTL_SECONDS))
+        rec.expires_at = self._clamped_expiry(db, rec.created_at, now)
         db.flush()
         return self.get_session_status(db, token)
 
@@ -1361,7 +1367,7 @@ class LabelScanService:
                         proposed_description=p_desc,
                         raw_text=raw_txt,
                         confidence=conf,
-                        confidence_tier=tier,
+                        confidence_tier=tier,  # type: ignore[arg-type]
                         reason=reason,
                         crop_photo_path=crop_url,
                         source=source,  # type: ignore[arg-type]
@@ -1413,7 +1419,7 @@ class LabelScanService:
                     elif not zones:
                         rec.active_zone_json = None
                     rec.status = "ready_for_review"
-                    rec.expires_at = _db_ts(thread_db, now + timedelta(seconds=self.TTL_SECONDS))
+                    rec.expires_at = self._clamped_expiry(thread_db, rec.created_at, now)
                     thread_db.flush()
                     for stale_crop in (prev_crops | generated_crops) - kept_crops:
                         photo_service.schedule_photo_cleanup(thread_db, stale_crop)

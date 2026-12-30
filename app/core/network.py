@@ -1,5 +1,5 @@
 from io import BytesIO
-from ipaddress import ip_address, ip_network
+from ipaddress import IPv6Address, ip_address, ip_network
 import os
 import re
 import socket
@@ -47,9 +47,8 @@ def is_allowed_local_host(hostname: str) -> bool:
         return True
 
     try:
-        ip = ip_address(host)
-        if getattr(ip, "ipv4_mapped", None) is not None:
-            ip = ip.ipv4_mapped  # type: ignore[assignment]
+        parsed_ip = ip_address(host)
+        ip = parsed_ip.ipv4_mapped if isinstance(parsed_ip, IPv6Address) and parsed_ip.ipv4_mapped is not None else parsed_ip
         return bool(
             ip.is_private
             or ip.is_loopback
@@ -148,7 +147,7 @@ def get_lan_ip() -> str:
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 s.connect(("8.8.8.8", 80))
-                detected_ip = s.getsockname()[0]
+                detected_ip = str(s.getsockname()[0])
         except Exception:
             detected_ip = "127.0.0.1"
         _LAN_IP_CACHE = (detected_ip, time.monotonic() + _LAN_IP_CACHE_TTL_SECONDS)

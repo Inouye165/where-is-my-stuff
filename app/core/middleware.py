@@ -97,7 +97,7 @@ class SecurityAndRateLimitMiddleware:
         if is_auth_enabled():
             if settings.RATE_LIMIT_ENABLED and has_pin_header_credentials(headers):
                 blocked, retry_after = rate_limiter.is_limited(
-                    effective_ip, "auth_header", settings.RATE_LIMIT_AUTH_PER_MIN
+                    effective_ip, "auth", settings.RATE_LIMIT_AUTH_PER_MIN
                 )
                 if blocked:
                     log_security_event("auth_header_rate_limited", client_ip=effective_ip, path=redact_log_path(path))
@@ -114,7 +114,7 @@ class SecurityAndRateLimitMiddleware:
                 ident = await anyio.to_thread.run_sync(resolve_request_identity, scope, headers, client_ip)
                 if not is_request_authenticated(headers, client_ip, identity=ident):
                     allowed, retry_after = rate_limiter.check(
-                        effective_ip, "auth_header", settings.RATE_LIMIT_AUTH_PER_MIN
+                        effective_ip, "auth", settings.RATE_LIMIT_AUTH_PER_MIN
                     )
                     if not allowed:
                         log_security_event("auth_header_rate_limited", client_ip=effective_ip, path=redact_log_path(path))

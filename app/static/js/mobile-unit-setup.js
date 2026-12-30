@@ -223,8 +223,20 @@ function showSetupToast(msg, isError = false) {
   }, 2400);
 }
 
-async function apiJson(url, options = {}) {
-  const res = await fetch(url, options);
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function apiJson(url, options = {}, timeoutMs = 0) {
+  const isUpload = options && options.body && typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const effectiveTimeout = timeoutMs > 0 ? timeoutMs : (isUpload ? 45000 : 15000);
+  const res = await fetchWithTimeout(url, options, effectiveTimeout);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(body.detail || body.message || `Request failed (${res.status})`);
@@ -427,13 +439,13 @@ function renderStep1UnitAndPhoto() {
         ` : ''}
         <div class="setup-camera-grid">
           <label class="setup-capture-btn">
-            <input type="file" id="setup-exterior-camera" accept="image/*" capture="environment" style="display: none;">
+            <input type="file" id="setup-exterior-camera" accept="image/*" capture="environment" class="sr-only">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></svg>
             <span>${extPreview ? 'Retake Photo' : 'Take Photo'}</span>
           </label>
 
           <label class="setup-library-btn">
-            <input type="file" id="setup-exterior-gallery" accept="image/*" style="display: none;">
+            <input type="file" id="setup-exterior-gallery" accept="image/*" class="sr-only">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" x2="12" y1="3" y2="15"></line></svg>
             <span>Choose Photo</span>
           </label>
@@ -517,6 +529,7 @@ function renderSlotInspectorCard(layout) {
           type="text"
           id="setup-slot-name-input"
           class="setup-input"
+          aria-label="Compartment name"
           placeholder="${escapeHtml(visual?.displayName || 'Custom drawer name')}"
           value="${escapeHtml(found.slot.name || '')}"
           maxlength="120"
@@ -573,6 +586,7 @@ function renderStep2DiagramBuilder() {
             type="text"
             id="setup-describe-input"
             class="setup-input"
+            aria-label="Layout description"
             placeholder="e.g. 5x1, 4x3, or 3, 2, 2, 2"
             value="${escapeHtml(setupState.diagramDescribeText)}"
             autocomplete="off"
@@ -762,7 +776,7 @@ function renderStep3DrawerPhotos() {
 
       ${setupState.renamingDrawer ? `
         <form id="setup-rename-form" class="setup-rename-row">
-          <input type="text" id="setup-rename-input" class="setup-input" value="${escapeHtml(drawer.name)}" maxlength="120" required>
+          <input type="text" id="setup-rename-input" class="setup-input" aria-label="Rename compartment" value="${escapeHtml(drawer.name)}" maxlength="120" required>
           <button type="submit" class="setup-btn setup-btn-primary setup-btn-sm" style="flex: 0 0 auto;">Save</button>
         </form>
       ` : ''}
@@ -786,7 +800,7 @@ function renderStep3DrawerPhotos() {
 
           <div class="setup-secondary-actions-row">
             <label class="setup-secondary-action">
-              <input type="file" id="setup-drawer-gallery" accept="image/*" multiple style="display: none;">
+              <input type="file" id="setup-drawer-gallery" accept="image/*" multiple class="sr-only">
               <span>Choose from photo library</span>
             </label>
             ${totalPhotos > 0 ? `
@@ -799,7 +813,7 @@ function renderStep3DrawerPhotos() {
       ` : `
         <div class="setup-camera-primary-wrap">
           <label class="setup-capture-btn setup-capture-btn-hero">
-            <input type="file" id="setup-drawer-camera" accept="image/*" capture="environment" style="display: none;">
+            <input type="file" id="setup-drawer-camera" accept="image/*" capture="environment" class="sr-only">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></svg>
             <span>Take Photo</span>
             <span class="setup-btn-hint">Tap again to add more angles</span>
@@ -807,7 +821,7 @@ function renderStep3DrawerPhotos() {
 
           <div class="setup-secondary-actions-row">
             <label class="setup-secondary-action">
-              <input type="file" id="setup-drawer-gallery" accept="image/*" multiple style="display: none;">
+              <input type="file" id="setup-drawer-gallery" accept="image/*" multiple class="sr-only">
               <span>Choose from photo library</span>
             </label>
             ${totalPhotos > 0 ? `
@@ -820,7 +834,7 @@ function renderStep3DrawerPhotos() {
       `}
 
       ${uploadingCount > 0 ? `
-        <div class="setup-transfer-banner">
+        <div class="setup-transfer-banner" role="status" aria-live="polite">
           <span class="setup-mini-spinner" aria-hidden="true"></span>
           <span>Uploading ${pluralize(uploadingCount, 'photo')}…</span>
         </div>
@@ -839,14 +853,17 @@ function renderStep3DrawerPhotos() {
               <span class="setup-thumb-status ${p.status === 'error' ? 'is-error' : ''}">
                 ${p.status === 'error' ? 'Failed' : 'Uploading…'}
               </span>
-              ${p.status === 'error' ? `<button type="button" class="setup-thumb-remove" data-dismiss-upload="${Number(p.localId)}" aria-label="Dismiss failed upload" title="Dismiss">×</button>` : ''}
+              ${p.status === 'error' ? `
+                ${p.rawFile ? `<button type="button" class="setup-thumb-retry" data-retry-upload="${Number(p.localId)}" aria-label="Retry failed upload" title="Retry">Retry</button>` : ''}
+                <button type="button" class="setup-thumb-remove" data-dismiss-upload="${Number(p.localId)}" aria-label="Dismiss failed upload" title="Dismiss">×</button>
+              ` : ''}
             </div>
           `).join('')}
           ${savedPhotos.map((p) => {
             const thumbSrc = sanitizePhotoUrl(p.thumbnail_path || p.photo_path || '');
             return `
               <div class="setup-thumb-card is-sent">
-                ${thumbSrc ? `<img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(drawer.name)} photo">` : ''}
+                ${thumbSrc ? `<img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(drawer.name)} photo" loading="lazy">` : ''}
                 <span class="setup-thumb-sent-pill">✓</span>
                 <button
                   type="button"
@@ -916,7 +933,7 @@ function isSafeHttpUrl(url) {
 
 async function fetchActiveSetupSession() {
   try {
-    const res = await fetch('/api/v1/unit-setup/active');
+    const res = await fetchWithTimeout('/api/v1/unit-setup/active', {}, 15000);
     if (!res.ok) return null;
     const data = await res.json().catch(() => null);
     if (!data || !data.token || !isSafeHttpUrl(data.mobile_url)) return null;
@@ -1121,7 +1138,7 @@ async function retakeLastPhoto(drawer) {
 
     if (targetShot.serverPhotoId) {
       try {
-        const res = await fetch(`/api/v1/locations/${drawer.id}/photos/${targetShot.serverPhotoId}`, { method: 'DELETE' });
+        const res = await fetchWithTimeout(`/api/v1/locations/${drawer.id}/photos/${targetShot.serverPhotoId}`, { method: 'DELETE' }, 15000);
         if (!res.ok) throw new Error('Could not remove photo');
         await refreshSession();
       } catch (err) {
@@ -1138,7 +1155,7 @@ async function retakeLastPhoto(drawer) {
   if (savedPhotos.length > 0) {
     const lastSaved = savedPhotos[savedPhotos.length - 1];
     try {
-      const res = await fetch(`/api/v1/locations/${drawer.id}/photos/${lastSaved.id}`, { method: 'DELETE' });
+      const res = await fetchWithTimeout(`/api/v1/locations/${drawer.id}/photos/${lastSaved.id}`, { method: 'DELETE' }, 15000);
       if (!res.ok) throw new Error('Could not remove photo');
       await refreshSession();
       const updatedDrawers = getCaptureTargets();
@@ -1302,7 +1319,7 @@ async function snapLiveFrame() {
 async function enqueueDrawerUpload(drawerId, rawFile, existingPreviewUrl = null, alreadyCompressed = false) {
   const localId = ++localUploadSeq;
   const previewUrl = existingPreviewUrl || URL.createObjectURL(rawFile);
-  const entry = { localId, drawerId, previewUrl, status: 'uploading' };
+  const entry = { localId, drawerId, previewUrl, status: 'uploading', rawFile, alreadyCompressed };
   const shotEntry = { localId, serverPhotoId: null, previewUrl, deleted: false };
   getDrawerShotStack(drawerId).push(shotEntry);
   setupState.pendingUploads.unshift(entry);
@@ -1320,12 +1337,28 @@ async function enqueueDrawerUpload(drawerId, rawFile, existingPreviewUrl = null,
     fd.append('photo_type', 'container');
     const saved = await apiJson(`/api/v1/locations/${drawerId}/photos`, { method: 'POST', body: fd });
     shotEntry.serverPhotoId = Number(saved?.id) || null;
+    const serverUrl = sanitizePhotoUrl(saved?.thumbnail_path || saved?.photo_path || '');
+    const oldBlobUrl = (shotEntry.previewUrl && String(shotEntry.previewUrl).startsWith('blob:')) ? shotEntry.previewUrl : '';
+    if (serverUrl) {
+      shotEntry.previewUrl = serverUrl;
+      if (setupState.lastSnapPreview === oldBlobUrl) {
+        setupState.lastSnapPreview = serverUrl;
+      }
+    } else if (shotEntry.deleted) {
+      shotEntry.previewUrl = '';
+      if (setupState.lastSnapPreview === oldBlobUrl) {
+        setupState.lastSnapPreview = '';
+      }
+    }
+    if (oldBlobUrl && (serverUrl || shotEntry.deleted)) {
+      try { URL.revokeObjectURL(oldBlobUrl); } catch {}
+    }
 
     setupState.pendingUploads = setupState.pendingUploads.filter((u) => u.localId !== localId);
 
     // If user clicked Retake while upload was still in flight, immediately remove on server
     if (shotEntry.deleted && shotEntry.serverPhotoId) {
-      await fetch(`/api/v1/locations/${drawerId}/photos/${shotEntry.serverPhotoId}`, { method: 'DELETE' }).catch(() => {});
+      await fetchWithTimeout(`/api/v1/locations/${drawerId}/photos/${shotEntry.serverPhotoId}`, { method: 'DELETE' }, 15000).catch(() => {});
     }
 
     await refreshSession();
@@ -1337,6 +1370,14 @@ async function enqueueDrawerUpload(drawerId, rawFile, existingPreviewUrl = null,
   } catch (err) {
     entry.status = 'error';
     entry.error = err?.message || 'Upload failed';
+    if (err?.status === 404 || err?.status === 410) {
+      setupState.errorMessage = 'This setup session expired. Re-scan the QR code on your computer screen.';
+      if (setupState.liveCameraOpen) {
+        stopLiveCamera();
+      }
+      render();
+      return;
+    }
     if (!shotEntry.deleted) {
       showSetupToast(entry.error, true);
     }
@@ -1689,10 +1730,35 @@ function bindStep3Handlers() {
     retakeLastPhoto(drawer);
   });
 
+  document.querySelectorAll('[data-retry-upload]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const localId = Number(btn.getAttribute('data-retry-upload'));
+      const failed = setupState.pendingUploads.find((u) => u.localId === localId);
+      if (!failed || !failed.rawFile) return;
+      setupState.pendingUploads = setupState.pendingUploads.filter((u) => u.localId !== localId);
+      void enqueueDrawerUpload(failed.drawerId, failed.rawFile, failed.previewUrl || null, Boolean(failed.alreadyCompressed));
+    });
+  });
+
   document.querySelectorAll('[data-dismiss-upload]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const localId = Number(btn.getAttribute('data-dismiss-upload'));
+      const dismissed = setupState.pendingUploads.find((u) => u.localId === localId);
+      const dismissedBlob = (dismissed?.previewUrl && String(dismissed.previewUrl).startsWith('blob:')) ? dismissed.previewUrl : '';
       setupState.pendingUploads = setupState.pendingUploads.filter((u) => u.localId !== localId);
+      if (dismissedBlob) {
+        for (const stack of Object.values(setupState.shotStacks)) {
+          for (const shot of stack) {
+            if (shot.localId === localId && shot.previewUrl === dismissedBlob) {
+              shot.previewUrl = '';
+            }
+          }
+        }
+        if (setupState.lastSnapPreview === dismissedBlob) {
+          setupState.lastSnapPreview = '';
+        }
+        try { URL.revokeObjectURL(dismissedBlob); } catch {}
+      }
       render();
     });
   });
@@ -1748,7 +1814,7 @@ function bindStep3Handlers() {
       const drawer = drawers[setupState.currentDrawerIdx];
       if (!drawer || !photoId) return;
       try {
-        const res = await fetch(`/api/v1/locations/${drawer.id}/photos/${photoId}`, { method: 'DELETE' });
+        const res = await fetchWithTimeout(`/api/v1/locations/${drawer.id}/photos/${photoId}`, { method: 'DELETE' }, 15000);
         if (!res.ok) throw new Error('Could not delete photo');
         await refreshSession();
         showSetupToast('Photo removed');
@@ -1887,6 +1953,40 @@ function bindFooterHandlers() {
   document.getElementById('setup-finish-drawers-btn')?.addEventListener('click', finishToComputer);
 }
 
+function revokeAllSetupBlobUrls() {
+  const urls = new Set();
+  const collect = (val) => {
+    if (val && String(val).startsWith('blob:')) {
+      urls.add(val);
+    }
+  };
+  collect(setupState.pendingExteriorPreview);
+  if (setupState.pendingExteriorPreview && String(setupState.pendingExteriorPreview).startsWith('blob:')) {
+    setupState.pendingExteriorPreview = '';
+  }
+  collect(setupState.lastSnapPreview);
+  if (setupState.lastSnapPreview && String(setupState.lastSnapPreview).startsWith('blob:')) {
+    setupState.lastSnapPreview = '';
+  }
+  for (const entry of setupState.pendingUploads) {
+    collect(entry?.previewUrl);
+    if (entry?.previewUrl && String(entry.previewUrl).startsWith('blob:')) {
+      entry.previewUrl = '';
+    }
+  }
+  for (const stack of Object.values(setupState.shotStacks)) {
+    for (const shot of stack) {
+      collect(shot?.previewUrl);
+      if (shot?.previewUrl && String(shot.previewUrl).startsWith('blob:')) {
+        shot.previewUrl = '';
+      }
+    }
+  }
+  for (const url of urls) {
+    try { URL.revokeObjectURL(url); } catch {}
+  }
+}
+
 function bindGlobalHeaderControls() {
   document.getElementById('setup-finish-early-btn')?.addEventListener('click', finishToComputer);
   document.getElementById('setup-theme-btn')?.addEventListener('click', () => {
@@ -1897,7 +1997,10 @@ function bindGlobalHeaderControls() {
       localStorage.setItem('wims_theme_pref', next);
     } catch {}
   });
-  window.addEventListener('pagehide', stopLiveCamera);
+  window.addEventListener('pagehide', () => {
+    stopLiveCamera();
+    revokeAllSetupBlobUrls();
+  });
 }
 
 async function init() {
@@ -1960,6 +2063,19 @@ async function init() {
     setupState.errorMessage = err.message || 'This setup link is invalid or has expired.';
   }
   render();
+}
+
+function syncOfflineBanner() {
+  const banner = document.getElementById('offline-banner');
+  if (!banner) return;
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  banner.hidden = !offline;
+}
+
+if (typeof window !== 'undefined') {
+  syncOfflineBanner();
+  window.addEventListener('offline', syncOfflineBanner);
+  window.addEventListener('online', syncOfflineBanner);
 }
 
 init();

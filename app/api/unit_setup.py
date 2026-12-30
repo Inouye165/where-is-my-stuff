@@ -37,7 +37,7 @@ router = APIRouter(prefix="/unit-setup", tags=["Unit Setup"])
 def create_unit_setup_session(
     request: Request,
     payload: Optional[UnitSetupSessionCreate] = Body(default=None),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupSessionCreateResponse:
     data = unit_setup_service.create_session(
         db=db,
@@ -53,7 +53,7 @@ def create_unit_setup_session(
 @router.get("/active", response_model=UnitSetupActiveSessionResponse)
 def get_active_unit_setup_session(
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupActiveSessionResponse:
     active = unit_setup_service.get_latest_active_session(
         db=db,
@@ -68,7 +68,7 @@ def get_active_unit_setup_session(
 def get_unit_setup_session(
     token: str,
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupSessionStatusResponse:
     return unit_setup_service.get_session_status(
         db=db,
@@ -82,7 +82,7 @@ def get_unit_setup_qr(
     token: str,
     request: Request,
     base_url: Optional[str] = Query(default=None, max_length=300),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     png_bytes = unit_setup_service.generate_qr_png(
         db=db,
@@ -98,7 +98,7 @@ def connect_unit_setup_phone(
     token: str,
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupSessionStatusResponse:
     status_resp = unit_setup_service.connect_phone(
         db=db,
@@ -135,7 +135,7 @@ def connect_unit_setup_phone(
 def create_unit_setup_unit(
     token: str,
     data: UnitSetupCreateUnitRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupSessionStatusResponse:
     return unit_setup_service.create_unit_for_session(db=db, token=token, data=data)
 
@@ -146,7 +146,7 @@ def update_unit_setup_progress(
     data: UnitSetupProgressUpdate,
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupSessionStatusResponse:
     res = unit_setup_service.update_progress(db=db, token=token, data=data)
     if data.status == "completed":

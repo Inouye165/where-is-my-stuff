@@ -48,7 +48,7 @@ class LocationBase(BaseModel):
         return validate_safe_photo_ref(v)
 
     @model_validator(mode="after")
-    def reject_explicit_nulls(self) -> "LocationUpdate":
+    def reject_explicit_nulls(self) -> "LocationBase":
         if "name" in self.model_fields_set and self.name is None:
             raise ValueError("name cannot be null.")
         if "location_type" in self.model_fields_set and self.location_type is None:
