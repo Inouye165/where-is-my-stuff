@@ -159,10 +159,20 @@ class ItemRead(BaseModel):
 
 class ItemPageResponse(BaseModel):
     items: List[ItemRead] = Field(default_factory=list)
-    total: int
+    total: Optional[int] = None
     limit: int
     next_cursor: Optional[str] = None
     has_more: bool = False
+
+
+class CategoryCount(BaseModel):
+    name: str
+    count: int
+
+
+class InventorySummaryResponse(BaseModel):
+    total_items: int
+    categories: List[CategoryCount] = Field(default_factory=list)
 
 
 class ItemAttachmentRead(BaseModel):

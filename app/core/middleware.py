@@ -93,6 +93,10 @@ class SecurityAndRateLimitMiddleware:
                     return
 
         if is_auth_enabled():
+            # PERF-09: resolve identity at most ONCE per request and reuse across header/auth/RBAC checks.
+            ident_resolved = False
+            ident = None
+
             if settings.RATE_LIMIT_ENABLED and has_pin_header_credentials(headers):
                 blocked, retry_after = rate_limiter.is_limited(
                     effective_ip, "auth", settings.RATE_LIMIT_AUTH_PER_MIN
@@ -110,6 +114,7 @@ class SecurityAndRateLimitMiddleware:
                     await resp(scope, receive, send)
                     return
                 ident = await anyio.to_thread.run_sync(resolve_request_identity, scope, headers, client_ip)
+                ident_resolved = True
                 if not is_request_authenticated(headers, client_ip, identity=ident):
                     allowed, retry_after = rate_limiter.check(
                         effective_ip, "auth", settings.RATE_LIMIT_AUTH_PER_MIN
@@ -136,11 +141,11 @@ class SecurityAndRateLimitMiddleware:
                         return
 
             if not is_public_or_qr_scoped_path(method, path):
-                ident = await anyio.to_thread.run_sync(resolve_request_identity, scope, headers, client_ip)
-                authorized = await anyio.to_thread.run_sync(
-                    lambda: is_request_authorized(headers, client_ip, method, path, identity=ident)
-                )
-                if not authorized:
+                if not ident_resolved:
+                    ident = await anyio.to_thread.run_sync(resolve_request_identity, scope, headers, client_ip)
+                    ident_resolved = True
+                # identity=ident is already resolved — no extra threadpool/DB hop needed
+                if not is_request_authorized(headers, client_ip, method, path, identity=ident):
                     log_security_event("auth_unauthorized", client_ip=effective_ip, path=redact_log_path(path))
                     resp = JSONResponse(
                         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -150,7 +155,9 @@ class SecurityAndRateLimitMiddleware:
                     return
 
             if path.startswith("/api/v1/system/"):
-                ident = await anyio.to_thread.run_sync(resolve_request_identity, scope, headers, client_ip)
+                if not ident_resolved:
+                    ident = await anyio.to_thread.run_sync(resolve_request_identity, scope, headers, client_ip)
+                    ident_resolved = True
                 if ident is None or ident.scope != SESSION_SCOPE_FULL or ident.role != "admin":
                     log_security_event(
                         "rbac_forbidden",

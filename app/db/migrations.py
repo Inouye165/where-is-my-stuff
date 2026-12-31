@@ -424,6 +424,147 @@ def _migration_014_session_fks_and_utc_timestamps(conn: Connection) -> None:
                 )
 
 
+def sqlite_has_fts5(conn: Connection) -> bool:
+    if conn.dialect.name != "sqlite":
+        return False
+    try:
+        rows = conn.execute(text("PRAGMA compile_options")).fetchall()
+        if any("ENABLE_FTS5" in str(r[0]).upper() for r in rows):
+            return True
+    except Exception as exc:
+        logger.debug("SQLite PRAGMA compile_options probe failed: %s", exc)
+    try:
+        conn.execute(text("CREATE VIRTUAL TABLE IF NOT EXISTS _wims_fts5_probe USING fts5(x)"))
+        conn.execute(text("DROP TABLE IF EXISTS _wims_fts5_probe"))
+        return True
+    except Exception:
+        return False
+
+
+def _ensure_sqlite_fts5(conn: Connection) -> bool:
+    if not sqlite_has_fts5(conn):
+        logger.warning("SQLite FTS5 not available; search will use indexed ILIKE fallback.")
+        return False
+    inspector = inspect(conn)
+    if "items" not in inspector.get_table_names():
+        return False
+
+    conn.execute(
+        text(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
+                name,
+                description,
+                category,
+                tags,
+                serial_or_part_number,
+                placement,
+                content='items',
+                content_rowid='id',
+                tokenize="unicode61 tokenchars '-_.'"
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TRIGGER IF NOT EXISTS items_ai AFTER INSERT ON items BEGIN
+                INSERT INTO items_fts(rowid, name, description, category, tags, serial_or_part_number, placement)
+                VALUES (new.id, new.name, new.description, new.category, new.tags, new.serial_or_part_number, new.placement);
+            END
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TRIGGER IF NOT EXISTS items_ad AFTER DELETE ON items BEGIN
+                INSERT INTO items_fts(items_fts, rowid, name, description, category, tags, serial_or_part_number, placement)
+                VALUES ('delete', old.id, old.name, old.description, old.category, old.tags, old.serial_or_part_number, old.placement);
+            END
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TRIGGER IF NOT EXISTS items_au AFTER UPDATE OF name, description, category, tags, serial_or_part_number, placement ON items BEGIN
+                INSERT INTO items_fts(items_fts, rowid, name, description, category, tags, serial_or_part_number, placement)
+                VALUES ('delete', old.id, old.name, old.description, old.category, old.tags, old.serial_or_part_number, old.placement);
+                INSERT INTO items_fts(rowid, name, description, category, tags, serial_or_part_number, placement)
+                VALUES (new.id, new.name, new.description, new.category, new.tags, new.serial_or_part_number, new.placement);
+            END
+            """
+        )
+    )
+    conn.execute(text("INSERT INTO items_fts(items_fts) VALUES('rebuild')"))
+    return True
+
+
+def _ensure_pg_search_gin(conn: Connection) -> bool:
+    inspector = inspect(conn)
+    if "items" not in inspector.get_table_names():
+        return False
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS ix_items_search_tsv_gin ON items
+            USING gin (
+                to_tsvector(
+                    'simple',
+                    coalesce(name, '') || ' ' ||
+                    coalesce(serial_or_part_number, '') || ' ' ||
+                    coalesce(category, '') || ' ' ||
+                    coalesce(tags, '') || ' ' ||
+                    coalesce(placement, '') || ' ' ||
+                    coalesce(description, '')
+                )
+            )
+            """
+        )
+    )
+    return True
+
+
+def _migration_015_search_indexes_and_query_perf(conn: Connection) -> None:
+    inspector = inspect(conn)
+    if "items" not in inspector.get_table_names():
+        return
+    # Composite pagination/filter indexes (PERF-08)
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_lower_name_id ON items (lower(name), id)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_qty_id ON items (coalesce(quantity, 0), id)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_category_id ON items (category, id)"))
+
+    if conn.dialect.name == "sqlite":
+        _ensure_sqlite_fts5(conn)
+    elif conn.dialect.name == "postgresql":
+        _ensure_pg_search_gin(conn)
+
+
+def rebuild_search_index(bind: Engine | Connection) -> dict[str, object]:
+    """Rebuild derived search index from authoritative items rows."""
+
+    def _run(conn: Connection) -> dict[str, object]:
+        if conn.dialect.name == "sqlite":
+            ok = _ensure_sqlite_fts5(conn)
+            if not ok:
+                return {"engine": "sqlite_like_fallback", "rebuilt": False, "indexed_items": 0}
+            count = int(conn.execute(text("SELECT COUNT(*) FROM items")).scalar() or 0)
+            return {"engine": "sqlite_fts5", "rebuilt": True, "indexed_items": count}
+        if conn.dialect.name == "postgresql":
+            _ensure_pg_search_gin(conn)
+            conn.execute(text("REINDEX INDEX ix_items_search_tsv_gin"))
+            count = int(conn.execute(text("SELECT COUNT(*) FROM items")).scalar() or 0)
+            return {"engine": "postgresql_tsvector_gin", "rebuilt": True, "indexed_items": count}
+        return {"engine": conn.dialect.name, "rebuilt": False, "indexed_items": 0}
+
+    if isinstance(bind, Connection):
+        return _run(bind)
+    with bind.begin() as conn:
+        return _run(conn)
+
+
 MIGRATIONS: List[MigrationStep] = [
     (1, "001_initial_schema", _migration_001_initial_schema),
     (2, "002_performance_indexes", _migration_002_performance_indexes),
@@ -439,6 +580,7 @@ MIGRATIONS: List[MigrationStep] = [
     (12, "012_auth_sessions_and_users", _migration_012_auth_sessions_and_users),
     (13, "013_query_perf_indexes", _migration_013_query_perf_indexes),
     (14, "014_session_fks_and_utc_timestamps", _migration_014_session_fks_and_utc_timestamps),
+    (15, "015_search_indexes_and_query_perf", _migration_015_search_indexes_and_query_perf),
 ]
 
 LATEST_SCHEMA_VERSION: int = MIGRATIONS[-1][0]

@@ -40,7 +40,8 @@ _PLAIN_SYNONYMS = {
 
 def _split_query_tokens(query: str) -> tuple[List[str], List[str]]:
     """Return (primary tokens typed by the user, synonym expansions)."""
-    raw = re.findall(r"[a-zA-Z0-9\-_.]+", query.lower())
+    raw = [t.strip("-_.") for t in re.findall(r"[\w\-_.]+", query.lower())]
+    raw = [t for t in raw if t]
     primary = [t for t in raw if t not in _STOP_WORDS and len(t) > 1]
     if not primary:
         primary = [t for t in raw if len(t) > 0]

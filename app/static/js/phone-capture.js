@@ -60,7 +60,7 @@ function startSessionPolling(tokenForPoll, handleStatus) {
       if (pollTimer === timer) pollTimer = null;
       return;
     }
-    if (pollInFlight) return;
+    if (pollInFlight || (typeof document !== 'undefined' && document.hidden)) return;
     pollInFlight = true;
     try {
       const res = await apiGet(`/api/v1/photos/capture-sessions/${encodeURIComponent(tokenForPoll)}`);

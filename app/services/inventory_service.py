@@ -15,6 +15,8 @@ from app.repositories.location_repository import location_repository
 from app.schemas.audit import AuditLogRead
 from app.schemas.common import ItemSortOrder, ItemStatus
 from app.schemas.item import (
+    CategoryCount,
+    InventorySummaryResponse,
     ItemAttachmentRead,
     ItemBulkCreate,
     ItemConvertToBoxRequest,
@@ -181,25 +183,56 @@ class InventoryService:
         return cls.serialize_many(db, items)
 
     @classmethod
+    def get_summary(cls, db: Session) -> InventorySummaryResponse:
+        total, cats = item_repository.summarize_inventory(db)
+        return InventorySummaryResponse(
+            total_items=total,
+            categories=[CategoryCount(name=name, count=count) for name, count in cats],
+        )
+
+    @classmethod
     def list_items_page(
         cls,
         db: Session,
         category: Optional[str] = None,
         location_id: Optional[int] = None,
+        include_descendants: bool = False,
         status: Optional[str] = None,
         sort: ItemSortOrder = ItemSortOrder.last_seen_desc,
         limit: int = 100,
         cursor: Optional[str] = None,
+        q: Optional[str] = None,
+        include_total: bool = True,
         include_breadcrumbs: bool = True,
     ) -> ItemPageResponse:
+        location_ids = None
+        if location_id is not None and include_descendants:
+            location_ids = location_repository.get_descendant_ids(db, [location_id])
+
+        search_tokens = None
+        search_desc_ids = None
+        cleaned_q = (q or "").strip()
+        if cleaned_q:
+            from app.services.search_service import _extract_meaningful_tokens
+
+            search_tokens = _extract_meaningful_tokens(cleaned_q)
+            if search_tokens:
+                search_desc_ids = location_repository.search_matching_and_descendant_ids(db, search_tokens)
+            else:
+                return ItemPageResponse(items=[], total=0 if include_total else None, limit=limit, next_cursor=None, has_more=False)
+
         rows, total, next_cursor, has_more = item_repository.list_page(
             db,
             category=category,
             location_id=location_id,
+            location_ids=location_ids,
             status=status,
             sort=sort,
             limit=limit,
             cursor=cursor,
+            search_tokens=search_tokens,
+            search_descendant_ids=search_desc_ids,
+            include_total=include_total,
         )
         return ItemPageResponse(
             items=cls.serialize_many(db, rows, include_breadcrumbs=include_breadcrumbs),

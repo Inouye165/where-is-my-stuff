@@ -78,6 +78,39 @@ def test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement():
             assert loaded.last_seen_at.utcoffset() == timedelta(0)
             assert loaded.last_seen_at.hour == 4 and loaded.last_seen_at.minute == 30
 
+        # Verify v15 GIN tsvector search index & search_items() on PostgreSQL
+        from app.db.migrations import rebuild_search_index
+        from app.repositories.item_repository import item_repository
+
+        pg_insp = inspect(eng)
+        pg_indexes = {ix["name"] for ix in pg_insp.get_indexes("items")}
+        assert "ix_items_search_tsv_gin" in pg_indexes
+        assert "ix_items_lower_name_id" in pg_indexes
+
+        with SessionCls() as s:
+            loc = Location(name="PG Search Room", location_type="room")
+            s.add(loc)
+            s.flush()
+            s.add(
+                Item(
+                    name="ESP32-S3 DevKit",
+                    serial_or_part_number="TP4056",
+                    category="Electronics",
+                    tags="microcontroller,100uF",
+                    location_id=loc.id,
+                )
+            )
+            s.commit()
+
+        with SessionCls() as s:
+            hits = item_repository.search_items(s, ["esp32-s3"], set(), limit=10)
+            assert any(h.name == "ESP32-S3 DevKit" for h in hits)
+            sub_hits = item_repository.search_items(s, ["4056"], set(), limit=10)
+            assert any(h.name == "ESP32-S3 DevKit" for h in sub_hits)
+            rebuilt = rebuild_search_index(s.connection())
+            assert rebuilt["engine"] == "postgresql_tsvector_gin"
+            assert rebuilt["rebuilt"] is True
+
         # Invalid FK on label_scan_sessions must be rejected by PostgreSQL (SQLSTATE 23503)
         with SessionCls() as s:
             s.add(

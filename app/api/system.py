@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.logging_config import log_security_event
 from app.db.backup import backup_service
-from app.db.migrations import LATEST_SCHEMA_VERSION, get_current_schema_version
+from app.db.migrations import LATEST_SCHEMA_VERSION, get_current_schema_version, rebuild_search_index
 from app.schemas.system import (
     BackupResponse,
     BackupStatusResponse,
@@ -19,6 +19,7 @@ from app.schemas.system import (
     CleanupOrphanUploadsResponse,
     CleanupUnusedCropsResponse,
     HealthResponse,
+    RebuildSearchIndexResponse,
 )
 from app.services.photo_service import photo_service
 
@@ -178,4 +179,18 @@ def cleanup_orphan_uploads(
         bytes_reclaimed=result["bytes_reclaimed"],
     )
     return CleanupOrphanUploadsResponse(**result)
+
+
+@router.post("/system/rebuild-search-index", response_model=RebuildSearchIndexResponse)
+def rebuild_search_index_endpoint(
+    db: Session = Depends(get_db, scope="function"),
+) -> RebuildSearchIndexResponse:
+    result = rebuild_search_index(db.connection())
+    log_security_event(
+        "search_index_rebuilt",
+        engine=result["engine"],
+        rebuilt=result["rebuilt"],
+        indexed_items=result["indexed_items"],
+    )
+    return RebuildSearchIndexResponse(**result)  # type: ignore[arg-type]
 

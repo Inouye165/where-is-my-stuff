@@ -872,7 +872,7 @@ function startHintRotation() {
   if (prefersReduced) return;
 
   setInterval(() => {
-    if (state.activeTab !== 'places' || state.currentView !== 'home' || state.homeSearchQuery) return;
+    if ((typeof document !== 'undefined' && document.hidden) || state.activeTab !== 'places' || state.currentView !== 'home' || state.homeSearchQuery) return;
     state.homeSearchHintIndex = (state.homeSearchHintIndex + 1) % HOME_SEARCH_HINTS.length;
     const sub = document.getElementById('home-search-subtext');
     if (sub) sub.textContent = HOME_SEARCH_HINTS[state.homeSearchHintIndex];

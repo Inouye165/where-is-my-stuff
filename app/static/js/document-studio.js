@@ -1167,7 +1167,7 @@ async function startPhoneQrSession() {
     const token = sess.token;
     let inFlight = false;
     studioState.qrPollTimer = setInterval(async () => {
-      if (studioState.qrToken !== token || inFlight) return;
+      if (studioState.qrToken !== token || inFlight || (typeof document !== 'undefined' && document.hidden)) return;
       inFlight = true;
       try {
         const res = await apiGet(`/api/v1/photos/capture-sessions/${encodeURIComponent(token)}`);
