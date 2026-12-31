@@ -219,7 +219,7 @@ def revoke_auth_session(
     session_id: int,
     request: Request,
     db: Session = Depends(get_db, scope="function"),
-) -> dict[str, str]:
+) -> SessionRevokeResponse:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
     ident = resolve_request_identity(request.scope, headers, client_host)

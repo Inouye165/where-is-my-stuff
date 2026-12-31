@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from typing import Any, List, Optional
 from fastapi import UploadFile
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import acquire_write_lock
@@ -900,7 +900,7 @@ class InventoryService:
         now = datetime.now(timezone.utc)
         now_db = now.replace(tzinfo=None) if db.get_bind().dialect.name == "sqlite" else now
         db.execute(
-            IdempotencyKey.__table__.delete().where(IdempotencyKey.expires_at < now_db)
+            delete(IdempotencyKey).where(IdempotencyKey.expires_at < now_db)
         )
         canonical = json.dumps(payload_obj, sort_keys=True, separators=(",", ":"), default=str)
         req_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()

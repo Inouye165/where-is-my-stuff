@@ -558,7 +558,7 @@ class BackupService:
             db_swapped = False
             uploads_swapped = False
             had_prev_db = False
-            sidecar_backups: list[tuple[Path, Path]] = []
+            sidecar_backups = []
 
             try:
                 shutil.copy2(staged_db, tmp_db)
