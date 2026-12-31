@@ -8,7 +8,7 @@ import time
 from typing import Callable, Iterator, List, Optional, Tuple
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
-from app.core.database import Base
+from app.core.database import Base, format_sqlite_utc
 from app.core.logging_config import logger
 import app.models  # noqa: F401 - ensure all models are registered on Base.metadata
 
@@ -78,7 +78,7 @@ def _migration_004_location_photos(conn: Connection) -> None:
         (int(r[0]), str(r[1]))
         for r in conn.execute(text("SELECT location_id, photo_path FROM location_photos")).fetchall()
     }
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = format_sqlite_utc(datetime.now(timezone.utc))
     rows = conn.execute(text("SELECT id, container_photo, context_photo FROM locations")).fetchall()
     for loc_id, container_photo, context_photo in rows:
         for photo_path, photo_type in ((container_photo, "container"), (context_photo, "context")):
@@ -214,6 +214,189 @@ def _migration_013_query_perf_indexes(conn: Connection) -> None:
         )
 
 
+def _normalize_table_timestamps_sqlite(conn: Connection, table_name: str, columns: List[str]) -> None:
+    inspector = inspect(conn)
+    if table_name not in inspector.get_table_names():
+        return
+    existing = {c["name"] for c in inspector.get_columns(table_name)}
+    for col in columns:
+        if col not in existing:
+            continue
+        rows = conn.execute(
+            text(f"SELECT rowid, {col} FROM {table_name} WHERE {col} LIKE '%T%' OR {col} LIKE '%+%' OR {col} LIKE '%Z'")  # noqa: S608
+        ).fetchall()
+        for rowid, raw_val in rows:
+            if not raw_val or not isinstance(raw_val, str):
+                continue
+            try:
+                parsed = datetime.fromisoformat(raw_val.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            canonical = format_sqlite_utc(parsed)
+            conn.execute(
+                text(f"UPDATE {table_name} SET {col} = :val WHERE rowid = :rid"),  # noqa: S608
+                {"val": canonical, "rid": rowid},
+            )
+
+
+def _migration_014_session_fks_and_utc_timestamps(conn: Connection) -> None:
+    inspector = inspect(conn)
+    table_names = set(inspector.get_table_names())
+    dialect_name = conn.dialect.name
+
+    # Clean up dangling session location references before enforcing foreign keys.
+    if "locations" in table_names:
+        if "capture_sessions" in table_names:
+            conn.execute(
+                text(
+                    "UPDATE capture_sessions SET location_id = NULL "
+                    "WHERE location_id IS NOT NULL AND location_id NOT IN (SELECT id FROM locations)"
+                )
+            )
+        if "unit_setup_sessions" in table_names:
+            conn.execute(
+                text(
+                    "UPDATE unit_setup_sessions SET room_id = NULL "
+                    "WHERE room_id IS NOT NULL AND room_id NOT IN (SELECT id FROM locations)"
+                )
+            )
+            conn.execute(
+                text(
+                    "UPDATE unit_setup_sessions SET unit_id = NULL "
+                    "WHERE unit_id IS NOT NULL AND unit_id NOT IN (SELECT id FROM locations)"
+                )
+            )
+        if "label_scan_sessions" in table_names:
+            conn.execute(
+                text(
+                    "DELETE FROM label_scan_sessions "
+                    "WHERE container_id NOT IN (SELECT id FROM locations)"
+                )
+            )
+
+    if dialect_name == "sqlite":
+        # Rebuild the 3 session tables only if any expected FK is missing.
+        def _has_fk(tbl: str, col: str, ref: str) -> bool:
+            return any(
+                r[2] == ref and r[3] == col
+                for r in conn.execute(text(f"PRAGMA foreign_key_list({tbl})")).fetchall()
+            )
+
+        if "capture_sessions" in table_names and not _has_fk("capture_sessions", "location_id", "locations"):
+            conn.execute(
+                text(
+                    "CREATE TABLE capture_sessions_new ("
+                    "token VARCHAR(64) PRIMARY KEY, "
+                    "label VARCHAR(80) NOT NULL, "
+                    "location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL, "
+                    "status VARCHAR(32) NOT NULL DEFAULT 'pending', "
+                    "photos_json TEXT NOT NULL DEFAULT '[]', "
+                    "created_at DATETIME NOT NULL, "
+                    "expires_at DATETIME NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO capture_sessions_new (token, label, location_id, status, photos_json, created_at, expires_at) "
+                    "SELECT token, label, location_id, status, photos_json, created_at, expires_at FROM capture_sessions"
+                )
+            )
+            conn.execute(text("DROP TABLE capture_sessions"))
+            conn.execute(text("ALTER TABLE capture_sessions_new RENAME TO capture_sessions"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_capture_sessions_expires_at ON capture_sessions (expires_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_capture_sessions_location_id ON capture_sessions (location_id)"))
+
+        if "unit_setup_sessions" in table_names and (
+            not _has_fk("unit_setup_sessions", "room_id", "locations")
+            or not _has_fk("unit_setup_sessions", "unit_id", "locations")
+        ):
+            conn.execute(
+                text(
+                    "CREATE TABLE unit_setup_sessions_new ("
+                    "token VARCHAR(64) PRIMARY KEY, "
+                    "room_id INTEGER REFERENCES locations(id) ON DELETE SET NULL, "
+                    "room_name VARCHAR(120), "
+                    "status VARCHAR(32) NOT NULL DEFAULT 'waiting_for_phone', "
+                    "unit_id INTEGER REFERENCES locations(id) ON DELETE SET NULL, "
+                    "unit_name VARCHAR(120), "
+                    "current_drawer_index INTEGER NOT NULL DEFAULT 0, "
+                    "unit_creating BOOLEAN NOT NULL DEFAULT 0, "
+                    "created_at DATETIME NOT NULL, "
+                    "expires_at DATETIME NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO unit_setup_sessions_new "
+                    "(token, room_id, room_name, status, unit_id, unit_name, current_drawer_index, unit_creating, created_at, expires_at) "
+                    "SELECT token, room_id, room_name, status, unit_id, unit_name, current_drawer_index, unit_creating, created_at, expires_at "
+                    "FROM unit_setup_sessions"
+                )
+            )
+            conn.execute(text("DROP TABLE unit_setup_sessions"))
+            conn.execute(text("ALTER TABLE unit_setup_sessions_new RENAME TO unit_setup_sessions"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_unit_setup_sessions_expires_at ON unit_setup_sessions (expires_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_unit_setup_sessions_room_id ON unit_setup_sessions (room_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_unit_setup_sessions_unit_id ON unit_setup_sessions (unit_id)"))
+
+        if "label_scan_sessions" in table_names and not _has_fk("label_scan_sessions", "container_id", "locations"):
+            conn.execute(
+                text(
+                    "CREATE TABLE label_scan_sessions_new ("
+                    "token VARCHAR(64) PRIMARY KEY, "
+                    "container_id INTEGER NOT NULL REFERENCES locations(id) ON DELETE CASCADE, "
+                    "container_name VARCHAR(120) NOT NULL, "
+                    "status VARCHAR(32) NOT NULL DEFAULT 'waiting_for_photo', "
+                    "overview_photo_path VARCHAR(300), "
+                    "active_zone_json TEXT, "
+                    "closeup_photos_json TEXT NOT NULL DEFAULT '[]', "
+                    "results_json TEXT NOT NULL DEFAULT '[]', "
+                    "created_at DATETIME NOT NULL, "
+                    "expires_at DATETIME NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO label_scan_sessions_new "
+                    "(token, container_id, container_name, status, overview_photo_path, active_zone_json, closeup_photos_json, results_json, created_at, expires_at) "
+                    "SELECT token, container_id, container_name, status, overview_photo_path, active_zone_json, closeup_photos_json, results_json, created_at, expires_at "
+                    "FROM label_scan_sessions"
+                )
+            )
+            conn.execute(text("DROP TABLE label_scan_sessions"))
+            conn.execute(text("ALTER TABLE label_scan_sessions_new RENAME TO label_scan_sessions"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_label_scan_sessions_expires_at ON label_scan_sessions (expires_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_label_scan_sessions_container_id ON label_scan_sessions (container_id)"))
+
+        # Normalize any legacy ISO 'T'/'+'/Z timestamps to canonical naive UTC strings.
+        for tbl, cols in (
+            ("locations", ["created_at", "updated_at"]),
+            ("location_photos", ["created_at"]),
+            ("items", ["last_seen_at", "created_at", "updated_at"]),
+            ("item_attachments", ["created_at"]),
+            ("audit_logs", ["recorded_at"]),
+            ("users", ["created_at"]),
+            ("auth_sessions", ["created_at", "expires_at", "revoked_at"]),
+            ("capture_sessions", ["created_at", "expires_at"]),
+            ("unit_setup_sessions", ["created_at", "expires_at"]),
+            ("label_scan_sessions", ["created_at", "expires_at"]),
+        ):
+            _normalize_table_timestamps_sqlite(conn, tbl, cols)
+    elif dialect_name == "postgresql":
+        # Add foreign keys idempotently on PostgreSQL.
+        for stmt in (
+            "ALTER TABLE capture_sessions DROP CONSTRAINT IF EXISTS fk_capture_sessions_location_id",
+            "ALTER TABLE capture_sessions ADD CONSTRAINT fk_capture_sessions_location_id FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE SET NULL",
+            "ALTER TABLE unit_setup_sessions DROP CONSTRAINT IF EXISTS fk_unit_setup_sessions_room_id",
+            "ALTER TABLE unit_setup_sessions ADD CONSTRAINT fk_unit_setup_sessions_room_id FOREIGN KEY (room_id) REFERENCES locations(id) ON DELETE SET NULL",
+            "ALTER TABLE unit_setup_sessions DROP CONSTRAINT IF EXISTS fk_unit_setup_sessions_unit_id",
+            "ALTER TABLE unit_setup_sessions ADD CONSTRAINT fk_unit_setup_sessions_unit_id FOREIGN KEY (unit_id) REFERENCES locations(id) ON DELETE SET NULL",
+            "ALTER TABLE label_scan_sessions DROP CONSTRAINT IF EXISTS fk_label_scan_sessions_container_id",
+            "ALTER TABLE label_scan_sessions ADD CONSTRAINT fk_label_scan_sessions_container_id FOREIGN KEY (container_id) REFERENCES locations(id) ON DELETE CASCADE",
+        ):
+            conn.execute(text(stmt))
+
+
 MIGRATIONS: List[MigrationStep] = [
     (1, "001_initial_schema", _migration_001_initial_schema),
     (2, "002_performance_indexes", _migration_002_performance_indexes),
@@ -228,6 +411,7 @@ MIGRATIONS: List[MigrationStep] = [
     (11, "011_placement_spot", _migration_011_placement_spot),
     (12, "012_auth_sessions_and_users", _migration_012_auth_sessions_and_users),
     (13, "013_query_perf_indexes", _migration_013_query_perf_indexes),
+    (14, "014_session_fks_and_utc_timestamps", _migration_014_session_fks_and_utc_timestamps),
 ]
 
 LATEST_SCHEMA_VERSION: int = MIGRATIONS[-1][0]
@@ -426,7 +610,7 @@ def run_migrations(engine: Engine) -> int:
                     continue
                 logger.info("Applying database migration v%d (%s)", version, name)
                 step_fn(conn)
-                now_iso = datetime.now(timezone.utc).isoformat()
+                now_iso = format_sqlite_utc(datetime.now(timezone.utc))
                 conn.execute(
                     text(
                         "INSERT INTO schema_migrations (version, name, applied_at) "

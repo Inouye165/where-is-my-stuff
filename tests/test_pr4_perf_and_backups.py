@@ -230,6 +230,7 @@ def test_pr4_14_wal_race_location_delete_vs_save_grid_layout(tmp_path):
             with LocalSession() as s:
                 barrier.wait(timeout=5)
                 location_service.delete(s, cont_id)
+                s.commit()
                 return "deleted"
 
         def _do_save_grid():
@@ -245,8 +246,10 @@ def test_pr4_14_wal_race_location_delete_vs_save_grid_layout(tmp_path):
                 barrier.wait(timeout=5)
                 try:
                     location_service.save_grid_layout(s, cont_id, payload)
+                    s.commit()
                     return "saved"
                 except NotFoundError:
+                    s.rollback()
                     return "not_found"
 
         with ThreadPoolExecutor(max_workers=2) as pool:

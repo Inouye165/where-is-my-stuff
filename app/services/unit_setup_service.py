@@ -9,6 +9,7 @@ from fastapi import status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
+from app.core.database import acquire_write_lock
 from app.core.exceptions import AppError, BadRequestError, NotFoundError
 from app.core.network import (
     build_qr_png,
@@ -328,28 +329,25 @@ class UnitSetupService:
         data: UnitSetupCreateUnitRequest,
     ) -> UnitSetupSessionStatusResponse:
         with _UNIT_CREATE_LOCK:
+            acquire_write_lock(db, "unit_setup")
             db.expire_all()
             self.require_active_session(db, token)
-            reserved = cast(
-                CursorResult[Any],
-                db.execute(
-                    update(UnitSetupSessionRecord)
-                    .where(
-                        UnitSetupSessionRecord.token == token,
-                        UnitSetupSessionRecord.unit_id.is_(None),
-                        UnitSetupSessionRecord.unit_creating.is_(False),
-                    )
-                    .values(unit_creating=True)
-                ),
-            )
-            if reserved.rowcount != 1:
-                db.rollback()
-                raise BadRequestError("A storage unit has already been created for this setup session.")
-            try:
+            with db.begin_nested():
+                reserved = cast(
+                    CursorResult[Any],
+                    db.execute(
+                        update(UnitSetupSessionRecord)
+                        .where(
+                            UnitSetupSessionRecord.token == token,
+                            UnitSetupSessionRecord.unit_id.is_(None),
+                            UnitSetupSessionRecord.unit_creating.is_(False),
+                        )
+                        .values(unit_creating=True)
+                    ),
+                )
+                if reserved.rowcount != 1:
+                    raise BadRequestError("A storage unit has already been created for this setup session.")
                 return self._create_unit_reserved(db, token, data)
-            except Exception:
-                db.rollback()
-                raise
 
     def _create_unit_reserved(
         self,
@@ -459,7 +457,7 @@ class UnitSetupService:
         rec.current_drawer_index = 0
         rec.unit_creating = False
         rec.expires_at = self._clamped_expiry(db, rec.created_at, now)
-        db.commit()
+        db.flush()
         db.refresh(unit)
 
         return self._build_enriched_response(db, self._to_snapshot(rec))

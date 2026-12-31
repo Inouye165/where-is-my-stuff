@@ -6,7 +6,7 @@ import anyio
 from fastapi import UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.core.database import session_scope
+from app.core.database import acquire_write_lock, session_scope
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.core.network import build_qr_png, resolve_effective_base_url, validate_http_url
 from app.models.audit import AuditLog
@@ -279,9 +279,10 @@ class LocationService:
     def create(cls, db: Session, data: LocationCreate) -> Location:
         if data.parent_id is not None and (data.grid_row is not None or data.grid_col is not None):
             with _GRID_SLOT_LOCK:
+                acquire_write_lock(db, "grid_slot")
                 db.expire_all()
                 loc = cls._create_unlocked(db, data)
-                db.commit()
+                db.flush()
                 db.refresh(loc)
                 return loc
         return cls._create_unlocked(db, data)
@@ -375,15 +376,17 @@ class LocationService:
         if needs_reparent:
             # Serialize reparenting so concurrent moves can't each pass the cycle check and form a loop.
             with _REPARENT_LOCK, _GRID_SLOT_LOCK:
+                acquire_write_lock(db, "reparent_grid")
                 db.expire_all()
                 loc = cls._update_unlocked(db, location_id, data)
-                db.commit()
+                db.flush()
                 db.refresh(loc)
                 return loc
         with _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "grid_slot")
             db.expire_all()
             loc = cls._update_unlocked(db, location_id, data)
-            db.commit()
+            db.flush()
             db.refresh(loc)
             return loc
 
@@ -505,9 +508,10 @@ class LocationService:
     @classmethod
     def delete(cls, db: Session, location_id: int) -> None:
         with _REPARENT_LOCK, _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "reparent_grid")
             db.expire_all()
             cls._delete_unlocked(db, location_id)
-            db.commit()
+            db.flush()
 
     @classmethod
     def _delete_unlocked(cls, db: Session, location_id: int) -> None:
@@ -666,10 +670,11 @@ class LocationService:
     ) -> Tuple[Location, bool]:
         # Serialize check-then-insert so concurrent requests for one cell can't create overlapping slots.
         with _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "grid_slot")
             db.expire_all()
             slot, created = cls._ensure_grid_slot_locked(db, container_id, data)
             if created:
-                db.commit()
+                db.flush()
             return slot, created
 
     @classmethod
@@ -762,9 +767,10 @@ class LocationService:
     @classmethod
     def save_grid_layout(cls, db: Session, location_id: int, data: LocationGridSave) -> LocationTree:
         with _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "grid_slot")
             db.expire_all()
             tree = cls._save_grid_layout_locked(db, location_id, data)
-            db.commit()
+            db.flush()
             return tree
 
     @classmethod
@@ -980,9 +986,10 @@ class LocationService:
         data: GridSlotMoveRequest,
     ) -> LocationTree:
         with _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "grid_slot")
             db.expire_all()
             tree = cls._move_grid_slot_locked(db, location_id, data)
-            db.commit()
+            db.flush()
             return tree
 
     @classmethod
@@ -1259,9 +1266,11 @@ class LocationService:
             return [photo_service.resolve_safe_upload_path(by_id[pid].photo_path) for pid in parsed_ids], default_hint
 
         if file and file.filename:
+            # Uploaded photo is intentionally retained inside the worker thread's session_scope
+            # even if the subsequent AI vision call falls back or times out.
             photo_record = cls.add_photo(db=db, location_id=location_id, file=file, photo_type="container")
             photo_path = photo_record.photo_path
-            db.commit()
+            db.flush()
             return [photo_service.resolve_safe_upload_path(photo_path)], default_hint
         if photo_id is not None:
             found_photo = db.execute(
