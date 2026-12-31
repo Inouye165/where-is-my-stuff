@@ -58,7 +58,7 @@ def test_perf04_sw_and_app_update_banner_preserve_unsaved_input():
     sw_text = (static_dir / "sw.js").read_text(encoding="utf-8")
     app_text = (static_dir / "js" / "app.js").read_text(encoding="utf-8")
 
-    assert "wims-shell-v79" in sw_text
+    assert "wims-shell-v80" in sw_text
     assert "cache: 'no-cache'" in sw_text
     assert "SKIP_WAITING" in sw_text
     assert "updateViaCache: 'none'" in app_text

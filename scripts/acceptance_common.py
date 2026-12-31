@@ -9,8 +9,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
 import io
+import os
 from pathlib import Path
 import random
+import secrets
 import socket
 import subprocess
 import sys
@@ -311,12 +313,27 @@ def find_free_port() -> int:
 
 
 class IsolatedLiveServer:
-    def __init__(self, iso_env: IsolatedEnvironment, *, port: Optional[int] = None, extra_env: Optional[Dict[str, str]] = None) -> None:
+    def __init__(
+        self,
+        iso_env: IsolatedEnvironment,
+        *,
+        port: Optional[int] = None,
+        extra_env: Optional[Dict[str, str]] = None,
+        enable_test_telemetry: bool = False,
+        enable_mem_probe: bool = False,
+    ) -> None:
         self.iso_env = iso_env
         self.port = port or find_free_port()
         self.base_url = f"http://127.0.0.1:{self.port}"
         self.extra_env = extra_env or {}
+        self.enable_test_telemetry = enable_test_telemetry
+        self.enable_mem_probe = enable_mem_probe
+        self.monitor_nonce: str = secrets.token_hex(24) if enable_test_telemetry else ""
         self.proc: Optional[subprocess.Popen[str]] = None
+
+    @property
+    def launcher_pid(self) -> Optional[int]:
+        return self.proc.pid if self.proc is not None else None
 
     def start(self, timeout_s: float = 30.0) -> None:
         env = self.iso_env.child_env()
@@ -333,6 +350,11 @@ class IsolatedLiveServer:
                 **self.extra_env,
             }
         )
+        asgi_target = "app.main:app"
+        if self.enable_test_telemetry:
+            asgi_target = "scripts._test_worker_entry:app"
+            env["WIMS_TEST_MONITOR_NONCE"] = self.monitor_nonce
+            env["WIMS_TEST_ENABLE_MEM_PROBE"] = "1" if self.enable_mem_probe else "0"
         repo_root = Path(__file__).resolve().parent.parent
         env["PYTHONPATH"] = str(repo_root)
         self._stdout_path = self.iso_env.log_dir / f"server_{self.port}.out.log"
@@ -344,7 +366,7 @@ class IsolatedLiveServer:
                 sys.executable,
                 "-m",
                 "uvicorn",
-                "app.main:app",
+                asgi_target,
                 "--host",
                 "127.0.0.1",
                 "--port",
@@ -378,8 +400,18 @@ class IsolatedLiveServer:
     def stop(self, timeout_s: float = 10.0) -> None:
         if self.proc is None:
             return
+        pid = self.proc.pid
         if self.proc.poll() is None:
-            self.proc.terminate()
+            if os.name == "nt":
+                # Terminate full process tree so venv launcher child workers never leak.
+                subprocess.run(  # noqa: S603
+                    ["taskkill", "/T", "/F", "/PID", str(pid)],  # noqa: S607
+                    capture_output=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+            else:
+                self.proc.terminate()
             try:
                 self.proc.wait(timeout=timeout_s)
             except subprocess.TimeoutExpired:

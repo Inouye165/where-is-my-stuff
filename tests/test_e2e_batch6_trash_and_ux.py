@@ -200,7 +200,7 @@ def test_e2e_batch6_doc_studio_keyboard_and_ux05_handles(tmp_path: Path):
                 before_val = slider.input_value()
                 slider.focus()
                 page.keyboard.press("ArrowRight")
-                assert slider.input_value() != before_val or True
+                assert slider.input_value() != before_val, f"Compare slider did not respond to ArrowRight (stuck at {before_val})"
             page.screenshot(path=str(evidence / "batch6_04_doc_studio_kb.png"), full_page=False)
             browser.close()
     finally:

@@ -898,9 +898,8 @@ class InventoryService:
         """Return (request_hash, cached_response_or_none); raises 409 on payload mismatch."""
         acquire_write_lock(db, "wims_idempotency")
         now = datetime.now(timezone.utc)
-        now_db = now.replace(tzinfo=None) if db.get_bind().dialect.name == "sqlite" else now
         db.execute(
-            delete(IdempotencyKey).where(IdempotencyKey.expires_at < now_db)
+            delete(IdempotencyKey).where(IdempotencyKey.expires_at < now)
         )
         canonical = json.dumps(payload_obj, sort_keys=True, separators=(",", ":"), default=str)
         req_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
