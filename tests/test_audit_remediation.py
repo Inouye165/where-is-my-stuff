@@ -77,7 +77,7 @@ def test_security_logger_propagates_and_follows_log_dir_swap(tmp_path, monkeypat
 def test_clean_and_rebuild_script_refuses_without_guards():
     script = ROOT / "clean_and_rebuild_db.py"
     if not script.exists():
-        pytest.skip("clean_and_rebuild_db.py not present")
+        pytest.skip("clean_and_rebuild_db.py is local/git-ignored (imports private RAW_DATA)")
     proc = subprocess.run(
         [sys.executable, str(script)],
         cwd=str(ROOT),
@@ -87,6 +87,19 @@ def test_clean_and_rebuild_script_refuses_without_guards():
     )
     assert proc.returncode != 0
     assert "yes-wipe-all-data" in proc.stderr
+
+
+def test_restore_backup_cli_verify_only_and_missing_archive_guard(tmp_path):
+    """Tracked, non-skipping CLI safety check covering restore_backup.py on CI and local."""
+    missing = tmp_path / "does_not_exist.zip"
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "restore_backup.py"), str(missing), "--verify-only"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert proc.returncode != 0
 
 
 # ---------------------------------------------------------------------------

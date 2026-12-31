@@ -104,7 +104,7 @@ def test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard():
                   .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
                   .map(el => Number(el.tagName[1]))"""
             )
-            for prev, cur in zip(headings, headings[1:]):
+            for prev, cur in zip(headings, headings[1:], strict=False):
                 assert cur <= prev + 1, f"UX-09: Skipped heading level h{prev} -> h{cur} in {headings}"
 
             # Check accessible names on visible buttons

@@ -259,6 +259,36 @@ def create_app() -> FastAPI:
 
     application.state.asset_version = compute_static_asset_version(static_dir)
     application.state.uploads_static = uploads_mount
+
+    default_openapi = application.openapi
+
+    def _custom_openapi() -> dict:
+        if application.openapi_schema:
+            return application.openapi_schema
+        schema = default_openapi()
+        comps = schema.setdefault("components", {})
+        sec_schemes = comps.setdefault("securitySchemes", {})
+        sec_schemes.setdefault(
+            "BearerAuth",
+            {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Access PIN or issued session bearer token (Authorization: Bearer <token>).",
+            },
+        )
+        sec_schemes.setdefault(
+            "SessionCookie",
+            {
+                "type": "apiKey",
+                "in": "cookie",
+                "name": "wims_session",
+                "description": "HttpOnly SameSite=Lax session cookie issued by /api/v1/auth/login.",
+            },
+        )
+        application.openapi_schema = schema
+        return schema
+
+    application.openapi = _custom_openapi  # type: ignore[method-assign]
     return application
 
 

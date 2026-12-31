@@ -722,7 +722,7 @@ function showSwUpdateBanner(waitingWorker) {
   banner.id = 'sw-update-banner';
   banner.setAttribute('role', 'status');
   banner.setAttribute('aria-live', 'polite');
-  banner.style.cssText = 'position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);z-index:9999;background:#1e293b;color:#f8fafc;padding:0.65rem 1rem;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,0.3);display:flex;align-items:center;gap:0.75rem;font-size:0.875rem;max-width:calc(100vw - 2rem);';
+  banner.style.cssText = 'position:fixed;top:0.75rem;left:50%;transform:translateX(-50%);z-index:9999;background:#1e293b;color:#f8fafc;padding:0.65rem 1rem;border-radius:10px;border:1px solid #334155;box-shadow:0 6px 24px rgba(0,0,0,0.35);display:flex;align-items:center;gap:0.75rem;font-size:0.875rem;max-width:calc(100vw - 2rem);';
   const msg = document.createElement('span');
   msg.textContent = 'App update ready — save your changes, then reload.';
   const btn = document.createElement('button');

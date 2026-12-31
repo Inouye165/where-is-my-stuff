@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import io
-import os
 from pathlib import Path
 import shutil
 import socket
@@ -138,7 +137,7 @@ def start_isolated_server(
     )
     try:
         wait_for_health(base_url, timeout=20.0)
-    except Exception:
+    except Exception as exc:
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -149,7 +148,7 @@ def start_isolated_server(
         stderr = server_log.read_text(encoding="utf-8", errors="replace") if server_log.exists() else ""
         if owns_env:
             iso.cleanup()
-        raise RuntimeError(f"Failed starting isolated server on {base_url}. log:\n{stderr}")
+        raise RuntimeError(f"Failed starting isolated server on {base_url}. log:\n{stderr}") from exc
 
     return IsolatedServer(env=iso, port=use_port, base_url=base_url, proc=proc, _log_fh=log_fh), owns_env
 

@@ -6,7 +6,6 @@ curated screenshots to audit/browser_evidence/. Zero personal browser profiles.
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import time
 
 import pytest
