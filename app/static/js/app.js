@@ -33,7 +33,7 @@ import {
   resolveConfirmModal,
   showToast
 } from './dom.js';
-import { closeScanAbortOnScrim, hasAnyUnsavedChanges, initUnsavedGuard, resolveScanAbortPrompt, resolveUnsavedPrompt } from './unsaved-guard.js';
+import { allowUnloadOnce, closeScanAbortOnScrim, hasAnyUnsavedChanges, initUnsavedGuard, resolveScanAbortPrompt, resolveUnsavedPrompt } from './unsaved-guard.js';
 import { closeUnitSetupWizard, launchMobileUnitSetup, openExistingUnitCaptureWizard, openUnitSetupWizard } from './unit-setup-wizard.js';
 import { closeLabelScanModal, openLabelScanModal } from './label-scan.js';
 import { openConvertItemToBoxModal, openMoveBoxModal, submitConvertItemToBox, submitMoveBox } from './box-actions.js';
@@ -731,8 +731,12 @@ function showSwUpdateBanner(waitingWorker) {
   btn.textContent = 'Reload';
   btn.addEventListener('click', () => {
     userApprovedSwReload = true;
-    if (waitingWorker) {
+    allowUnloadOnce();
+    if (waitingWorker && waitingWorker.state !== 'activated' && waitingWorker.state !== 'redundant') {
       waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 1200);
     } else {
       window.location.reload();
     }

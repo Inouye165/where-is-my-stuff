@@ -26,6 +26,11 @@ export function registerModalDirtyCheck(modalId, handler) {
 let gridDirtyCheckFn = null;
 let gridSaveFn = null;
 let gridDiscardFn = null;
+let suppressBeforeUnloadOnce = false;
+
+export function allowUnloadOnce() {
+  suppressBeforeUnloadOnce = true;
+}
 
 let activePromptResolve = null;
 let activeScanAbortResolve = null;
@@ -251,6 +256,10 @@ export function initUnsavedGuard() {
   }
 
   window.addEventListener('beforeunload', e => {
+    if (suppressBeforeUnloadOnce) {
+      suppressBeforeUnloadOnce = false;
+      return;
+    }
     if (hasAnyUnsavedChanges()) {
       e.preventDefault();
       e.returnValue = '';

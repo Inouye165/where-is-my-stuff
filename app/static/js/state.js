@@ -775,9 +775,11 @@ export async function loadAllData() {
     }
   } catch (err) {
     if (reqSeq !== loadAllDataSeq) return;
-    console.error('Data load error:', err);
-
     const msg = (err && err.message) ? err.message : '';
+    if (err?.status === 401 || msg === 'Authentication required.') {
+      return;
+    }
+    console.error('Data load error:', err);
     const isConnectionError = msg.startsWith('Cannot reach the server') || msg.startsWith('Request timed out');
 
     if (!hasCompletedInitialLoad && isConnectionError && initialRetryCount < MAX_INITIAL_RETRIES) {
