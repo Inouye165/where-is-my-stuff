@@ -16,7 +16,7 @@ from app.core.config import settings  # noqa: E402
 from app.core.database import Base, get_db  # noqa: E402
 from app.core.rate_limit import rate_limiter  # noqa: E402
 from app.db.migrations import run_migrations  # noqa: E402
-from app.services.auth_session_service import reset_revocation_cache  # noqa: E402
+from app.services.auth_session_service import bind_auth_engine, reset_revocation_cache  # noqa: E402
 import app.main as main_module  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -37,6 +37,7 @@ def set_test_sqlite_pragma(dbapi_connection, connection_record):
 
 
 main_module.engine = test_engine
+bind_auth_engine(test_engine)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
 
 

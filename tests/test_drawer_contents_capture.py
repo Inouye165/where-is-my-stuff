@@ -217,12 +217,7 @@ def test_existing_unit_capture_pin_auth_and_frontend_syntax(client, monkeypatch)
     assert "live-cam-retake-btn" in mobile_js
     assert "setup-jump-toggle-btn" in mobile_js
     assert "Open Camera" in mobile_js
-
-    node_exe = shutil.which("node")
-    if node_exe:
-        for js_name in ("mobile-unit-setup.js", "label-capture-page.js", "unit-setup-wizard.js", "views.js", "app.js"):
-            proc = subprocess.run([node_exe, "--check", str(js_dir / js_name)], capture_output=True, text=True)
-            assert proc.returncode == 0, f"Syntax error in {js_name}:\n{proc.stderr}"
+    # JS syntax checking is consolidated in test_phase10_batch3_reliability.py (TEST-08).
 
 
 def test_active_session_discovery_and_phone_shortcut(client, monkeypatch):

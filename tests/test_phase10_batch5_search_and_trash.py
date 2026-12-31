@@ -161,6 +161,16 @@ def test_batch5_health_di08_and_openapi_doc06(client):
     spec = client.get("/openapi.json").json()
     assert "/api/v1/items/trash" in spec["paths"]
     assert "/api/v1/items/{item_id}/restore" in spec["paths"]
+    assert "ErrorResponse" in spec["components"]["schemas"]
+    assert "securitySchemes" in spec["components"]
     del_op = spec["paths"]["/api/v1/items/{item_id}"]["delete"]
     assert "404" in del_op["responses"]
     assert "401" in del_op["responses"]
+    # DOC-06: 100% of API operations must have a summary
+    for path_key, path_item in spec["paths"].items():
+        for method_key, op in path_item.items():
+            if method_key.lower() in {"get", "post", "put", "patch", "delete"}:
+                assert op.get("summary"), f"Missing OpenAPI summary on {method_key.upper()} {path_key}"
+    # Binary responses explicitly declare format: binary
+    qr_schema = spec["paths"]["/api/v1/locations/{location_id}/qr"]["get"]["responses"]["200"]
+    assert qr_schema["content"]["image/png"]["schema"]["format"] == "binary"

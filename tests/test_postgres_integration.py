@@ -111,7 +111,25 @@ def test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement():
             assert rebuilt["engine"] == "postgresql_tsvector_gin"
             assert rebuilt["rebuilt"] is True
 
-        # Verify v16 soft-delete and restore on PostgreSQL
+        # Verify v17 weighted PG ts_rank_cd (name/part# outranks description) and CHECK constraints
+        with SessionCls() as s:
+            name_hit = Item(name="UniqueCalibratorX", description="Ordinary note")
+            desc_hit = Item(name="Ordinary Item", description="Mentions UniqueCalibratorX in description only")
+            s.add_all([desc_hit, name_hit])
+            s.commit()
+
+        with SessionCls() as s:
+            ranked = item_repository.search_items(s, ["uniquecalibratorx"], set(), limit=10)
+            assert len(ranked) >= 2
+            assert ranked[0].name == "UniqueCalibratorX"
+
+        with SessionCls() as s:
+            s.add(Item(name="Bad PG Qty", quantity=-5))
+            with pytest.raises(IntegrityError):
+                s.flush()
+            s.rollback()
+
+        # Verify v16/v17 soft-delete and restore on PostgreSQL
         from app.services.inventory_service import inventory_service
 
         with SessionCls() as s:

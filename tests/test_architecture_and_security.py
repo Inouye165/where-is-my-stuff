@@ -251,6 +251,78 @@ def test_cors_blocks_untrusted_origins_by_default(client):
     assert "access-control-allow-origin" not in {k.lower(): v for k, v in resp.headers.items()}
 
 
+def test_arch01_no_core_to_services_inversion_or_sys_modules_main():
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "app"
+    core_dir = root / "core"
+    for py_file in sorted(core_dir.glob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("app.services"):
+                raise AssertionError(f"ARCH-01 inversion: {py_file.name} imports {node.module}")
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("app.services"):
+                        raise AssertionError(f"ARCH-01 inversion: {py_file.name} imports {alias.name}")
+
+    for py_file in sorted(root.rglob("*.py")):
+        src = py_file.read_text(encoding="utf-8")
+        assert 'sys.modules.get("app.main")' not in src and "sys.modules.get('app.main')" not in src, (
+            f"ARCH-01 hidden main lookup in {py_file}"
+        )
+
+
+def test_arch04_zero_circular_js_es_module_imports():
+    from pathlib import Path
+    import re
+
+    js_dir = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
+    files = {p.name for p in js_dir.glob("*.js")}
+    graph = {
+        f.name: sorted(
+            d
+            for d in set(re.findall(r"from\s+['\"]\.\/([a-zA-Z0-9_-]+\.js)['\"]", f.read_text(encoding="utf-8")))
+            if d in files
+        )
+        for f in sorted(js_dir.glob("*.js"))
+    }
+    state = {"idx": 0}
+    stack: list[str] = []
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    on_stack: set[str] = set()
+    sccs: list[list[str]] = []
+
+    def strongconnect(v: str) -> None:
+        indices[v] = lowlink[v] = state["idx"]
+        state["idx"] += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in graph.get(v, []):
+            if w not in indices:
+                strongconnect(w)
+                lowlink[v] = min(lowlink[v], lowlink[w])
+            elif w in on_stack:
+                lowlink[v] = min(lowlink[v], indices[w])
+        if lowlink[v] == indices[v]:
+            comp: list[str] = []
+            while True:
+                w = stack.pop()
+                on_stack.remove(w)
+                comp.append(w)
+                if w == v:
+                    break
+            if len(comp) > 1 or v in graph.get(v, []):
+                sccs.append(sorted(comp))
+
+    for node in sorted(graph):
+        if node not in indices:
+            strongconnect(node)
+    assert sccs == [], f"ARCH-04 circular JS imports detected: {sccs}"
+
+
 def test_empty_state_has_no_fake_starter_rooms():
     from pathlib import Path
 

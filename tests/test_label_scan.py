@@ -453,12 +453,7 @@ def test_label_scan_frontend_csp_syntax_and_sw(client):
     for asset in ("/label-capture.html", "/js/label-capture-page.js", "/js/label-scan.js"):
         assert asset in sw_src
         assert (static_dir / asset.lstrip("/")).exists()
-
-    node_exe = shutil.which("node")
-    if node_exe:
-        for js_name in ("label-scan.js", "label-capture-page.js", "views.js", "app.js"):
-            proc = subprocess.run([node_exe, "--check", str(js_dir / js_name)], capture_output=True, text=True)
-            assert proc.returncode == 0, f"Syntax error in {js_name}:\n{proc.stderr}"
+    # JS syntax checking is consolidated in test_phase10_batch3_reliability.py (TEST-08).
 
 
 def test_label_scan_non_uniform_row_boundaries(client):

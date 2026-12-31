@@ -127,13 +127,13 @@ def test_pr4_12_auth_lookup_executes_once_per_request_on_system_backups(client, 
         assert login.status_code == 200, login.text
 
         calls = [0]
-        orig_get_role = security_mod.get_active_user_role
+        orig_get_role = security_mod._get_active_user_role_hook
 
         def _counting_get_role(user_id: int):
             calls[0] += 1
             return orig_get_role(user_id)
 
-        monkeypatch.setattr(security_mod, "get_active_user_role", _counting_get_role)
+        monkeypatch.setattr(security_mod, "_get_active_user_role_hook", _counting_get_role)
 
         resp_backups = client.get("/api/v1/system/backups")
         assert resp_backups.status_code == 200, resp_backups.text

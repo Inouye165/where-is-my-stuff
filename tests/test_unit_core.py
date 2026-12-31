@@ -108,10 +108,7 @@ def test_frontend_dom_escaping_and_es_modules():
     js_files = sorted(js_dir.glob("*.js"))
     assert len(js_files) >= 5, f"Expected modular JS files under {js_dir}, found {[f.name for f in js_files]}"
 
-    # 1. Syntax check every ES module
-    for js_file in js_files:
-        proc = subprocess.run([node_exe, "--check", str(js_file)], capture_output=True, text=True)
-        assert proc.returncode == 0, f"Syntax error in {js_file.name}:\n{proc.stderr}"
+    # 1. JS syntax checking is consolidated in test_phase10_batch3_reliability.py (TEST-08).
 
     # 2. Verify all relative ES module imports resolve on disk
     import re
