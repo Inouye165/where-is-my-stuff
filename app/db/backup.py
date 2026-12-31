@@ -182,7 +182,11 @@ class BackupService:
             raise BadRequestError("Full backup requires an existing file-backed SQLite database.")
 
         target_dir = backup_dir or settings.BACKUP_DIR
-        target_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:
+            self._record_backup_failure(exc)
+            raise
         uploads_root = upload_dir or settings.UPLOAD_DIR
         keep = max_keep if max_keep is not None else settings.BACKUP_RETENTION_COUNT
 

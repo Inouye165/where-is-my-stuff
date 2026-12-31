@@ -2,9 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main, "fix/phase10-*"]
+    branches: [main]
   pull_request:
     branches: [main, "fix/phase10-*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -57,7 +61,9 @@ jobs:
           pip install -r requirements-dev.txt
           python -m playwright install --with-deps chromium
       - name: Run Playwright Chromium E2E, SW upgrade, and accessibility suite
-        run: pytest tests/test_e2e_browser.py tests/test_e2e_sw_upgrade.py tests/test_e2e_a11y_mobile.py -v
+        run: |
+          python -c "import playwright.sync_api"
+          pytest tests/test_e2e_browser.py tests/test_e2e_sw_upgrade.py tests/test_e2e_a11y_mobile.py -v
       - name: Upload browser screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -79,7 +85,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U wims -d wims_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -96,4 +102,6 @@ jobs:
       - name: Run PostgreSQL integration tests
         env:
           TEST_POSTGRES_URL: postgresql+psycopg2://wims:wims_test_pw@127.0.0.1:5432/wims_test
-        run: pytest tests/test_postgres_integration.py -v
+        run: |
+          test -n "$TEST_POSTGRES_URL"
+          pytest tests/test_postgres_integration.py -v

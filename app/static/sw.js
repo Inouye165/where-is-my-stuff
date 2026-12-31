@@ -120,7 +120,9 @@ self.addEventListener('fetch', (event) => {
       .catch(() =>
         caches.match(req, { ignoreSearch: true }).then((cached) => {
           if (cached) return cached;
-          if (req.mode === 'navigate') return caches.match('/index.html');
+          if (req.mode === 'navigate') {
+            return caches.match('/index.html').then((shell) => shell || new Response('Offline', { status: 503, statusText: 'Offline' }));
+          }
           return new Response('', { status: 504, statusText: 'Offline' });
         })
       )

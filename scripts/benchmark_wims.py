@@ -115,7 +115,7 @@ def _summarize(
     out: dict[str, Any] = {
         "samples": len(samples),
         "p50_ms": round(statistics.median(samples), 2) if samples else None,
-        "p95_ms": _percentile(samples, 95.0),
+        "p95_ms": _percentile(samples, 95.0) if len(samples) >= 20 else None,
         "min_ms": round(min(samples), 2) if samples else None,
         "max_ms": round(max(samples), 2) if samples else None,
         "raw_bytes": raw_bytes,
@@ -347,17 +347,20 @@ def _benchmark_scale(
         seed_info = _seed_synthetic_inventory(db_path, iso.upload_dir, item_count, seed=seed)
 
         eng = create_engine(s.DATABASE_URL, connect_args={"check_same_thread": False})
-        sql_stats = {"count": 0, "ms": 0.0, "t0": 0.0}
+        sql_stats = {"count": 0, "ms": 0.0}
         wire_counter = {"wire_bytes": 0}
 
         @event.listens_for(eng, "before_cursor_execute")
         def _before_sql(conn, cursor, statement, parameters, context, executemany):
             sql_stats["count"] += 1
-            sql_stats["t0"] = time.perf_counter()
+            if context is not None:
+                context._wims_sql_t0 = time.perf_counter()
 
         @event.listens_for(eng, "after_cursor_execute")
         def _after_sql(conn, cursor, statement, parameters, context, executemany):
-            sql_stats["ms"] += (time.perf_counter() - sql_stats["t0"]) * 1000.0
+            t_start = getattr(context, "_wims_sql_t0", None) if context is not None else None
+            if t_start is not None:
+                sql_stats["ms"] += (time.perf_counter() - t_start) * 1000.0
 
         local_session = sessionmaker(autocommit=False, autoflush=False, bind=eng)
         db_mod.engine = eng
@@ -603,6 +606,7 @@ def main() -> int:
             "initial_load_samples_10k": args.init_samples or 5,
             "wire_bytes_source": "ASGI http.response.body post-gzip counter",
             "rss_source": "Win32 GetProcessMemoryInfo" if sys.platform == "win32" else "resource.getrusage",
+            "sql_ms_scope": "cursor execute() only; excludes fetchall/ORM/commit",
             "frontend_uses_compact_mode": True,
         },
         "environment": {

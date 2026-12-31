@@ -159,9 +159,17 @@ def clone_static_dir_with_sw_version(dest: Path, *, cache_name: str, extra_js_ba
         shutil.rmtree(dest)
     shutil.copytree(src, dest)
     sw_path = dest / "sw.js"
+    import re
+
     sw_src = sw_path.read_text(encoding="utf-8")
-    sw_src = sw_src.replace("const CACHE_NAME = 'wims-shell-v76';", f"const CACHE_NAME = '{cache_name}';")
-    sw_path.write_text(sw_src, encoding="utf-8")
+    updated_sw, count = re.subn(
+        r"const CACHE_NAME = 'wims-shell-v\d+';",
+        f"const CACHE_NAME = '{cache_name}';",
+        sw_src,
+        count=1,
+    )
+    assert count == 1, f"Could not patch CACHE_NAME in {sw_path}"
+    sw_path.write_text(updated_sw, encoding="utf-8")
     if extra_js_banner:
         state_js = dest / "js" / "state.js"
         state_js.write_text(state_js.read_text(encoding="utf-8") + f"\n// {extra_js_banner}\n", encoding="utf-8")

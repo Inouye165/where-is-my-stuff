@@ -31,6 +31,7 @@ def configure_logging() -> logging.Logger:
             settings.BASE_DIR,
             data_dir=settings.DATA_DIR,
             log_dir=settings.LOG_DIR,
+            log_file=settings.LOG_DIR / "wims.log",
         )
     settings.LOG_DIR.mkdir(parents=True, exist_ok=True)
     target_log_file = (settings.LOG_DIR / "wims.log").resolve()

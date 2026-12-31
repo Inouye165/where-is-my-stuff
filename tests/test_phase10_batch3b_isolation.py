@@ -119,14 +119,44 @@ def test_validate_isolated_paths_rejects_direct_subpath_and_enclosing_overlap(tm
             log_dir=safe / "logs",
             database_url=f"sqlite:///{(repo / 'data' / 'inventory.db').as_posix()}",
         )
-    # SQLite URL targeting sentinel WAL/SHM or .env
-    with pytest.raises(RuntimeError, match="database_url"):
-        validate_isolated_paths(
-            repo,
-            data_dir=safe / "data",
-            log_dir=safe / "logs",
-            database_url=f"sqlite:///{(repo / 'data' / 'inventory.db-wal').as_posix()}",
-        )
+    # SQLite URL targeting sentinel WAL/SHM, driver-qualified, file:///, 4-slash, :memory:/..., loopback share
+    bad_urls = [
+        f"sqlite:///{(repo / 'data' / 'inventory.db-wal').as_posix()}",
+        f"sqlite+pysqlite:///{(repo / 'data' / 'inventory.db').as_posix()}",
+        f"sqlite:///file:///{(repo / 'data' / 'inventory.db').as_posix()}?uri=true",
+        f"sqlite:///file://localhost/{(repo / 'data' / 'inventory.db').as_posix()}?uri=true",
+        f"sqlite:////{(repo / 'data' / 'inventory.db').as_posix()}",
+        f"sqlite:///:memory:/{(repo / 'data' / 'inventory.db').as_posix()}",
+    ]
+    for bad_url in bad_urls:
+        with pytest.raises(RuntimeError, match="Isolation check failed"):
+            validate_isolated_paths(
+                repo,
+                data_dir=safe / "data",
+                log_dir=safe / "logs",
+                database_url=bad_url,
+            )
+    # Windows \\?\unc\ case preservation and loopback admin share check
+    if sys.platform == "win32":
+        assert canonical_path(r"\\?\unc\server\share\dir").startswith(r"\\?\unc\\") or canonical_path(
+            r"\\?\unc\server\share\dir"
+        ).startswith(r"\\?\unc")
+        drv = repo.drive.rstrip(":")
+        if drv:
+            loopback_unc = f"\\\\localhost\\{drv}$\\{repo.as_posix().split(':', 1)[1].lstrip('/')}/data/inventory.db"
+            with pytest.raises(RuntimeError, match="DATA_DIR"):
+                validate_isolated_paths(repo, data_dir=loopback_unc, log_dir=safe / "logs")
+    # File symlink inside safe_logs pointing at protected wims.log must fail closed
+    safe_logs = safe / "logs_file_link"
+    safe_logs.mkdir(parents=True, exist_ok=True)
+    log_link = safe_logs / "wims.log"
+    try:
+        log_link.symlink_to(repo / "logs" / "wims.log")
+    except OSError:
+        pass
+    else:
+        with pytest.raises(RuntimeError, match="LOG_FILE"):
+            validate_isolated_paths(repo, data_dir=safe / "data", log_dir=safe_logs, log_file=log_link)
     # Upload/backup/certs overlap
     with pytest.raises(RuntimeError, match="UPLOAD_DIR"):
         validate_isolated_paths(

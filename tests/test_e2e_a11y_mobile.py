@@ -137,6 +137,11 @@ def test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard():
                 }"""
             )
             assert focused_info and focused_info["inViewport"], f"Focus obscured or missing: {focused_info}"
+            has_visible_focus = (
+                focused_info["outlineWidth"] not in ("0px", "", None)
+                or (focused_info["boxShadow"] not in ("none", "", None))
+            )
+            assert has_visible_focus, f"Focus indicator not visible: {focused_info}"
 
             # Modal focus containment & restoration (UX-10)
             opener = page.get_by_role("button", name="Add to Inventory")
@@ -173,16 +178,17 @@ def test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard():
                     page.keyboard.press("Escape")
                     page.wait_for_timeout(150)
 
-            # Open Document Studio directly via registered UI action if button exists (UX-07)
+            # Open Document Studio directly (UX-07) and wait for fade-in
             attach_btn = page.locator("button[id^='item-doc-studio-chip-']").first
-            if attach_btn.count() > 0 and attach_btn.is_visible():
-                attach_btn.click()
-                page.wait_for_selector("#document-studio-modal", state="visible", timeout=5000)
-                canvas_tabindex = page.locator("#doc-studio-canvas").get_attribute("tabindex")
-                assert canvas_tabindex == "0", "UX-07: Document Studio canvas must be keyboard focusable"
-                page.screenshot(path=str(evidence / "a11y_03_doc_studio.png"), full_page=False)
-                page.keyboard.press("Escape")
-                page.wait_for_timeout(150)
+            attach_btn.wait_for(state="visible", timeout=5000)
+            attach_btn.click()
+            page.wait_for_selector("#document-studio-modal", state="visible", timeout=5000)
+            page.wait_for_function("() => getComputedStyle(document.getElementById('document-studio-modal')).opacity === '1'", timeout=5000)
+            canvas_tabindex = page.locator("#doc-studio-canvas").get_attribute("tabindex")
+            assert canvas_tabindex == "0", "UX-07: Document Studio canvas must be keyboard focusable"
+            page.screenshot(path=str(evidence / "a11y_03_doc_studio.png"), full_page=False)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
 
             # 3. 200% zoom simulation (683x384 effective CSS px at DPR 2 — triggers mobile layout <768px)
             page.evaluate("() => localStorage.removeItem('wims_last_route')")
@@ -199,17 +205,25 @@ def test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard():
             page.screenshot(path=str(evidence / "a11y_01_reflow_320px.png"), full_page=False)
             assert not overflow_320, "Horizontal overflow detected at 320px CSS viewport reflow"
 
-            # 5. Mobile emulation (390x844) + touch target dimensions (UX-05)
-            page.set_viewport_size({"width": 390, "height": 844})
-            page.wait_for_timeout(250)
-            page.screenshot(path=str(evidence / "a11y_02_mobile_390x844.png"), full_page=False)
-            small_targets = page.evaluate(
-                """() => [...document.querySelectorAll('#mobile-bottom-nav button, #mobile-find-clear-btn, #home-search-clear-btn')]
+            # 5. Mobile emulation with touch enabled (390x844) + real visible touch target check (UX-05)
+            mctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+            mpage = mctx.new_page()
+            mpage.on("pageerror", lambda exc: page_errors.append(str(exc)))
+            mpage.goto(f"{server.base_url}/#/", wait_until="domcontentloaded")
+            mpage.wait_for_selector("#mobile-find-input", timeout=10000)
+            # Fill search so #mobile-find-clear-btn becomes visible & measurable
+            mpage.locator("#mobile-find-input").fill("Hammer")
+            mpage.wait_for_timeout(200)
+            mpage.screenshot(path=str(evidence / "a11y_02_mobile_390x844.png"), full_page=False)
+            checked_targets = mpage.evaluate(
+                """() => [...document.querySelectorAll('button, #mobile-find-clear-btn')]
                   .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
-                  .map(el => { const r = el.getBoundingClientRect(); return { id: el.id || el.innerText.trim(), w: Math.round(r.width), h: Math.round(r.height) }; })
-                  .filter(t => t.w < 24 || t.h < 24)"""
+                  .map(el => { const r = el.getBoundingClientRect(); return { id: el.id || el.innerText.trim().slice(0, 24), w: Math.round(r.width), h: Math.round(r.height) }; })"""
             )
+            assert len(checked_targets) > 0, "UX-05: must measure at least one visible mobile target"
+            small_targets = [t for t in checked_targets if t["w"] < 24 or t["h"] < 24]
             assert not small_targets, f"UX-05: Touch targets below 24x24px minimum: {small_targets}"
+            mctx.close()
 
             browser.close()
     finally:

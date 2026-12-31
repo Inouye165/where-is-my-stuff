@@ -179,14 +179,15 @@ def test_e2e_full_inventory_workflow_and_persistence(tmp_path):
                 page.locator("#item-submit-btn").click()
                 page.wait_for_timeout(500)
 
-            # Verify Document Studio can open & close cleanly (UX-07)
+            # Verify Document Studio opens cleanly and wait for fade-in before screenshot (UX-07)
             doc_btn = page.locator("button[id^='item-doc-studio-chip-']").first
-            if doc_btn.count() > 0 and doc_btn.is_visible():
-                doc_btn.click()
-                page.wait_for_selector("#document-studio-modal", state="visible", timeout=5000)
-                page.screenshot(path=str(evidence / "e2e_04_doc_studio.png"), full_page=False)
-                page.keyboard.press("Escape")
-                page.wait_for_timeout(200)
+            doc_btn.wait_for(state="visible", timeout=5000)
+            doc_btn.click()
+            page.wait_for_selector("#document-studio-modal", state="visible", timeout=5000)
+            page.wait_for_function("() => getComputedStyle(document.getElementById('document-studio-modal')).opacity === '1'", timeout=5000)
+            page.screenshot(path=str(evidence / "e2e_04_doc_studio.png"), full_page=False)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
 
             # 9. Verify persistence after full browser reload
             page.reload(wait_until="domcontentloaded")
@@ -212,12 +213,19 @@ def test_e2e_full_inventory_workflow_and_persistence(tmp_path):
             resp_404 = page.request.get(f"{server.base_url}/api/v1/items/999999")
             assert resp_404.status == 404
 
-            # 12. Delete item cleanly via API-driven UI confirm or catalog verification
+            # 12. Verify moved location_id AND quantity via API, then delete and confirm removal
+            locs_tree = page.request.get(f"{server.base_url}/api/v1/locations/tree").json()
+            rack_id = next(
+                (child["id"] for r in locs_tree for child in r.get("children", []) if child["name"] == "Unit Rack A"),
+                None,
+            )
             items_res = page.request.get(f"{server.base_url}/api/v1/items/page?limit=50").json()
-            assert any(it["name"] == "Torque Wrench 3/8" and it["quantity"] == 5 for it in items_res["items"])
+            wrench = next(it for it in items_res["items"] if it["name"] == "Torque Wrench 3/8")
+            assert wrench["quantity"] == 5
+            if rack_id is not None:
+                assert wrench["location_id"] == rack_id, f"Expected move to Unit Rack A ({rack_id}), got {wrench['location_id']}"
 
-            # Delete created item via DELETE API check & confirm removed after reload
-            tid = next(it["id"] for it in items_res["items"] if it["name"] == "Torque Wrench 3/8")
+            tid = wrench["id"]
             del_resp = page.request.delete(f"{server.base_url}/api/v1/items/{tid}")
             assert del_resp.status == 204
             page.reload(wait_until="domcontentloaded")

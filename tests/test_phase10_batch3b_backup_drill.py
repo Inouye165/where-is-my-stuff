@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
-import sqlite3
 import zipfile
 
 from fastapi.testclient import TestClient
@@ -27,7 +27,6 @@ def _sha256(path: Path) -> str:
 
 
 def test_full_isolated_backup_restore_drill_and_app_boot(tmp_path, monkeypatch):
-    # Source environment
     src_data = tmp_path / "src_data"
     src_uploads = src_data / "uploads"
     src_orig = src_uploads / "originals"
@@ -101,6 +100,20 @@ def test_full_isolated_backup_restore_drill_and_app_boot(tmp_path, monkeypatch):
     archive = src_backups / backup_info["filename"]
     assert archive.exists() and archive.suffix == ".zip"
 
+    # CLI verify-only must pass on a valid archive
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parent.parent
+    cli = subprocess.run(
+        [sys.executable, str(root / "restore_backup.py"), str(archive), "--verify-only"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert cli.returncode == 0, f"stderr={cli.stderr}\nstdout={cli.stdout}"
+
     # Restore into a brand-new empty target environment
     dst_data = tmp_path / "dst_data"
     dst_uploads = dst_data / "uploads"
@@ -148,61 +161,98 @@ def test_full_isolated_backup_restore_drill_and_app_boot(tmp_path, monkeypatch):
     dst_eng.dispose()
 
 
-def test_backup_fault_simulations_unavailable_truncated_corrupt_and_sha_mismatch(tmp_path, monkeypatch):
+def test_backup_fault_simulations_unavailable_crc_symlink_extra_and_sha(tmp_path, monkeypatch):
     svc = BackupService()
     src_data = tmp_path / "fault_data"
-    src_data.mkdir()
+    src_uploads = src_data / "uploads"
+    src_uploads.mkdir(parents=True)
     db_file = src_data / "inventory.db"
     eng = create_engine(f"sqlite:///{db_file.as_posix()}")
     Base.metadata.create_all(eng)
     eng.dispose()
 
-    # 1. Unavailable / non-writable backup destination (file blocking dir path)
+    # 1. Unavailable / non-writable destination must record failure for BOTH hot and full backups
     blocking_file = tmp_path / "not_a_dir"
     blocking_file.write_bytes(b"block")
     monkeypatch.setattr(settings, "BACKUP_DIR", blocking_file)
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
     with pytest.raises((OSError, FileExistsError, NotADirectoryError)):
         svc.create_hot_backup(source_db_path=db_file, backup_dir=blocking_file)
-    assert svc.get_runtime_status()["consecutive_failures"] >= 1
+    assert svc.get_runtime_status()["consecutive_failures"] == 1
+    with pytest.raises((OSError, FileExistsError, NotADirectoryError)):
+        svc.create_full_backup_archive(source_db_path=db_file, upload_dir=src_uploads, backup_dir=blocking_file)
+    assert svc.get_runtime_status()["consecutive_failures"] == 2
 
     # 2. Valid baseline archive for tampering tests
     good_dir = tmp_path / "good_backups"
     good_dir.mkdir()
     monkeypatch.setattr(settings, "BACKUP_DIR", good_dir)
-    monkeypatch.setattr(settings, "UPLOAD_DIR", src_data / "uploads")
-    (src_data / "uploads").mkdir()
+    monkeypatch.setattr(settings, "UPLOAD_DIR", src_uploads)
     good_info = svc.create_full_backup_archive(
         source_db_path=db_file,
-        upload_dir=src_data / "uploads",
+        upload_dir=src_uploads,
         backup_dir=good_dir,
     )
     good_zip = good_dir / good_info["filename"]
-
-    dst_db = tmp_path / "dst" / "inventory.db"
+    dst_dir = tmp_path / "dst"
+    dst_db = dst_dir / "inventory.db"
 
     # 3. Truncated / interrupted zip archive must be rejected cleanly
     trunc_zip = tmp_path / "truncated.zip"
     raw = good_zip.read_bytes()
     trunc_zip.write_bytes(raw[: max(10, len(raw) // 2)])
     with pytest.raises((BadRequestError, zipfile.BadZipFile)):
-        svc.restore_backup(trunc_zip, target_data_dir=tmp_path / "dst", target_db_path=dst_db, verify_only=False)
+        svc.restore_backup(trunc_zip, target_data_dir=dst_dir, target_db_path=dst_db, verify_only=False)
     assert not dst_db.exists()
 
-    # 4. Tampered SHA-256 manifest entry must be rejected cleanly
+    # 4. Corrupt CRC inside an otherwise valid zip (flip a byte inside stored payload)
+    crc_zip = tmp_path / "bad_crc.zip"
+    with zipfile.ZipFile(good_zip, "r") as zin, zipfile.ZipFile(crc_zip, "w", compression=zipfile.ZIP_STORED) as zout:
+        for item in zin.infolist():
+            zout.writestr(item.filename, zin.read(item.filename))
+    crc_bytes = bytearray(crc_zip.read_bytes())
+    with zipfile.ZipFile(crc_zip, "r") as zchk:
+        target_info = zchk.getinfo("manifest.json")
+        offset = target_info.header_offset + 30 + len(target_info.filename.encode("utf-8"))
+        crc_bytes[offset] ^= 0xFF
+    crc_zip.write_bytes(bytes(crc_bytes))
+    with pytest.raises(BadRequestError, match="CRC"):
+        svc.restore_backup(crc_zip, target_data_dir=dst_dir, target_db_path=dst_db, verify_only=False)
+    assert not dst_db.exists()
+
+    # 5. Symlink entry traversal must be rejected
+    sym_zip = tmp_path / "symlink.zip"
+    with zipfile.ZipFile(good_zip, "r") as zin, zipfile.ZipFile(sym_zip, "w") as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        sym_info = zipfile.ZipInfo("uploads/evil_link")
+        sym_info.external_attr = 0o120777 << 16
+        zout.writestr(sym_info, "/etc/passwd")
+    with pytest.raises(BadRequestError, match="symlink"):
+        svc.restore_backup(sym_zip, target_data_dir=dst_dir, target_db_path=dst_db, verify_only=False)
+    assert not dst_db.exists()
+
+    # 6. Extra undeclared file not in manifest.json must be rejected
+    extra_zip = tmp_path / "extra.zip"
+    with zipfile.ZipFile(good_zip, "r") as zin, zipfile.ZipFile(extra_zip, "w") as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        zout.writestr("uploads/undeclared.txt", b"sneaky")
+    with pytest.raises(BadRequestError, match="not declared in manifest"):
+        svc.restore_backup(extra_zip, target_data_dir=dst_dir, target_db_path=dst_db, verify_only=False)
+    assert not dst_db.exists()
+
+    # 7. Tampered SHA-256 manifest entry must be rejected cleanly
     bad_sha_zip = tmp_path / "bad_sha.zip"
     with zipfile.ZipFile(good_zip, "r") as zin, zipfile.ZipFile(bad_sha_zip, "w") as zout:
         for item in zin.infolist():
             data = zin.read(item.filename)
             if item.filename == "manifest.json":
-                import json
-
                 m = json.loads(data.decode("utf-8"))
-                if "files" in m:
-                    for k in list(m["files"].keys()):
-                        m["files"][k] = "0" * 64
+                for k in list((m.get("files") or {}).keys()):
+                    m["files"][k] = "0" * 64
                 data = json.dumps(m).encode("utf-8")
             zout.writestr(item, data)
-    with pytest.raises((BadRequestError, sqlite3.Error, ValueError)):
-        svc.restore_backup(bad_sha_zip, target_data_dir=tmp_path / "dst", target_db_path=dst_db, verify_only=False)
+    with pytest.raises(BadRequestError, match="SHA-256"):
+        svc.restore_backup(bad_sha_zip, target_data_dir=dst_dir, target_db_path=dst_db, verify_only=False)
     assert not dst_db.exists()

@@ -5,8 +5,8 @@ disposable postgres:16 service container. Never connects to production DBs.
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
+import os
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
@@ -41,8 +41,10 @@ def test_postgres_migrations_v1_to_v14_and_idempotency():
             assert tbl in insp.get_table_names()
 
         # Verify v14 session FKs exist on PostgreSQL
-        fks = {fk["constrained_columns"][0] for fk in insp.get_foreign_keys("capture_sessions") if fk["constrained_columns"]}
-        assert "location_id" in fks
+        cap_fks = {fk["constrained_columns"][0] for fk in insp.get_foreign_keys("capture_sessions") if fk["constrained_columns"]}
+        assert "location_id" in cap_fks
+        us_fks = {fk["constrained_columns"][0] for fk in insp.get_foreign_keys("unit_setup_sessions") if fk["constrained_columns"]}
+        assert {"room_id", "unit_id"}.issubset(us_fks)
         ls_fks = {fk["constrained_columns"][0] for fk in insp.get_foreign_keys("label_scan_sessions") if fk["constrained_columns"]}
         assert "container_id" in ls_fks
     finally:
@@ -54,7 +56,7 @@ def test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement():
     from app.db.migrations import run_migrations
     from app.models.item import Item
     from app.models.location import Location
-    from app.models.session import LabelScanSession
+    from app.models.session import LabelScanSessionRecord
 
     eng = _fresh_pg_engine()
     SessionCls = sessionmaker(bind=eng)
@@ -76,17 +78,20 @@ def test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement():
             assert loaded.last_seen_at.utcoffset() == timedelta(0)
             assert loaded.last_seen_at.hour == 4 and loaded.last_seen_at.minute == 30
 
-        # Invalid FK on label_scan_sessions must be rejected by PostgreSQL
+        # Invalid FK on label_scan_sessions must be rejected by PostgreSQL (SQLSTATE 23503)
         with SessionCls() as s:
             s.add(
-                LabelScanSession(
+                LabelScanSessionRecord(
                     token="bad-fk-token-pg",
                     container_id=999999,
+                    container_name="Missing Container",
                     expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
                 )
             )
-            with pytest.raises(IntegrityError):
+            with pytest.raises(IntegrityError) as exc_info:
                 s.flush()
+            pgcode = getattr(exc_info.value.orig, "pgcode", None)
+            assert pgcode == "23503" or "foreign key" in str(exc_info.value).lower()
             s.rollback()
     finally:
         eng.dispose()
