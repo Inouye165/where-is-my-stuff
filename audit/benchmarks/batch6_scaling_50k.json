@@ -1,0 +1,288 @@
+{
+  "timestamp_utc": "2026-12-31T20:56:46.763358+00:00",
+  "methodology": {
+    "seed": 42,
+    "steady_state_samples": 50,
+    "warmup_samples": 5,
+    "initial_load_samples_10k": 5,
+    "wire_bytes_source": "ASGI http.response.body post-gzip counter",
+    "rss_source": "Win32 GetProcessMemoryInfo",
+    "sql_ms_scope": "cursor execute() only; excludes fetchall/ORM/commit",
+    "frontend_uses_compact_mode": true
+  },
+  "environment": {
+    "os": "Windows-10-10.0.26300-SP0",
+    "python": "3.11.5",
+    "cpu_count": 32,
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel"
+  },
+  "compact_mode": true,
+  "scales": {
+    "50000": {
+      "scale_items": 50000,
+      "locations": 1254,
+      "compact_mode": true,
+      "cold_startup_ms": 88.9,
+      "warm_startup_ms": 115.11,
+      "rss_idle_mb": 119.99,
+      "rss_after_mb": 127.73,
+      "initial_load": {
+        "samples": 5,
+        "p50_ms": 6282.05,
+        "p95_ms": null,
+        "min_ms": 5909.58,
+        "max_ms": 6430.46,
+        "raw_bytes": 25105080,
+        "wire_bytes": 1019976,
+        "sql_queries": 803,
+        "sql_ms": 1603.17,
+        "http_requests": 201
+      },
+      "scoped_initial_load": {
+        "samples": 50,
+        "p50_ms": 86.8,
+        "p95_ms": 161.0,
+        "min_ms": 82.58,
+        "max_ms": 162.6,
+        "raw_bytes": 701559,
+        "wire_bytes": 24789,
+        "sql_queries": 6,
+        "sql_ms": 6.98,
+        "http_requests": 2
+      },
+      "locations_tree": {
+        "samples": 50,
+        "p50_ms": 76.9,
+        "p95_ms": 155.79,
+        "min_ms": 69.62,
+        "max_ms": 162.99,
+        "raw_bytes": 701336,
+        "wire_bytes": 24566,
+        "sql_queries": 3,
+        "sql_ms": 0.32
+      },
+      "items_summary": {
+        "samples": 50,
+        "p50_ms": 12.82,
+        "p95_ms": 15.65,
+        "min_ms": 11.55,
+        "max_ms": 18.6,
+        "raw_bytes": 223,
+        "wire_bytes": 223,
+        "sql_queries": 3,
+        "sql_ms": 6.63
+      },
+      "items_page_200": {
+        "samples": 50,
+        "p50_ms": 21.05,
+        "p95_ms": 25.83,
+        "min_ms": 19.33,
+        "max_ms": 92.58,
+        "raw_bytes": 121997,
+        "wire_bytes": 5007,
+        "sql_queries": 4,
+        "sql_ms": 2.18
+      },
+      "catalog_page_50": {
+        "samples": 50,
+        "p50_ms": 12.23,
+        "p95_ms": 13.55,
+        "min_ms": 10.79,
+        "max_ms": 14.37,
+        "raw_bytes": 29807,
+        "wire_bytes": 1614,
+        "sql_queries": 4,
+        "sql_ms": 2.07
+      },
+      "deep_catalog_page_4x50": {
+        "samples": 20,
+        "p50_ms": 41.08,
+        "p95_ms": 42.86,
+        "min_ms": 39.75,
+        "max_ms": 43.42,
+        "raw_bytes": 119236,
+        "wire_bytes": 6296,
+        "sql_queries": 12,
+        "sql_ms": 0.88,
+        "http_requests": 4
+      },
+      "search_common": {
+        "samples": 50,
+        "p50_ms": 62.7,
+        "p95_ms": 133.08,
+        "min_ms": 59.38,
+        "max_ms": 139.99,
+        "raw_bytes": 48378,
+        "wire_bytes": 2503,
+        "sql_queries": 11,
+        "sql_ms": 35.08
+      },
+      "search_rare": {
+        "samples": 50,
+        "p50_ms": 9.68,
+        "p95_ms": 10.34,
+        "min_ms": 8.66,
+        "max_ms": 10.77,
+        "raw_bytes": 1092,
+        "wire_bytes": 500,
+        "sql_queries": 10,
+        "sql_ms": 1.43
+      },
+      "search_miss": {
+        "samples": 50,
+        "p50_ms": 7.14,
+        "p95_ms": 8.57,
+        "min_ms": 6.42,
+        "max_ms": 9.44,
+        "raw_bytes": 49,
+        "wire_bytes": 49,
+        "sql_queries": 7,
+        "sql_ms": 1.11
+      },
+      "search_component": {
+        "samples": 50,
+        "p50_ms": 9.73,
+        "p95_ms": 12.42,
+        "min_ms": 8.75,
+        "max_ms": 13.68,
+        "raw_bytes": 993,
+        "wire_bytes": 993,
+        "sql_queries": 10,
+        "sql_ms": 1.38
+      },
+      "search_partial": {
+        "samples": 50,
+        "p50_ms": 10.9,
+        "p95_ms": 12.08,
+        "min_ms": 10.14,
+        "max_ms": 12.55,
+        "raw_bytes": 15670,
+        "wire_bytes": 1255,
+        "sql_queries": 11,
+        "sql_ms": 1.33
+      },
+      "search_barcode": {
+        "samples": 50,
+        "p50_ms": 9.91,
+        "p95_ms": 11.21,
+        "min_ms": 8.98,
+        "max_ms": 11.97,
+        "raw_bytes": 1070,
+        "wire_bytes": 477,
+        "sql_queries": 10,
+        "sql_ms": 1.93
+      },
+      "catalog_search_common": {
+        "samples": 50,
+        "p50_ms": 160.47,
+        "p95_ms": 167.29,
+        "min_ms": 151.62,
+        "max_ms": 168.06,
+        "raw_bytes": 29809,
+        "wire_bytes": 1561,
+        "sql_queries": 11,
+        "sql_ms": 147.57
+      },
+      "catalog_search_rare": {
+        "samples": 50,
+        "p50_ms": 10.4,
+        "p95_ms": 11.37,
+        "min_ms": 9.36,
+        "max_ms": 11.46,
+        "raw_bytes": 738,
+        "wire_bytes": 738,
+        "sql_queries": 11,
+        "sql_ms": 1.89
+      },
+      "catalog_search_miss": {
+        "samples": 50,
+        "p50_ms": 7.91,
+        "p95_ms": 8.6,
+        "min_ms": 6.68,
+        "max_ms": 8.94,
+        "raw_bytes": 69,
+        "wire_bytes": 69,
+        "sql_queries": 9,
+        "sql_ms": 1.25
+      },
+      "catalog_search_partial": {
+        "samples": 50,
+        "p50_ms": 10.69,
+        "p95_ms": 11.82,
+        "min_ms": 9.35,
+        "max_ms": 29.27,
+        "raw_bytes": 9768,
+        "wire_bytes": 893,
+        "sql_queries": 11,
+        "sql_ms": 1.44
+      },
+      "catalog_search_mixed": {
+        "samples": 50,
+        "p50_ms": 10.84,
+        "p95_ms": 12.08,
+        "min_ms": 9.64,
+        "max_ms": 14.4,
+        "raw_bytes": 9768,
+        "wire_bytes": 893,
+        "sql_queries": 11,
+        "sql_ms": 1.47
+      },
+      "item_create": {
+        "samples": 50,
+        "p50_ms": 10.27,
+        "p95_ms": 15.54,
+        "min_ms": 8.82,
+        "max_ms": 20.92,
+        "raw_bytes": 873,
+        "wire_bytes": 873,
+        "sql_queries": 6,
+        "sql_ms": 1.64
+      },
+      "item_edit": {
+        "samples": 50,
+        "p50_ms": 8.18,
+        "p95_ms": 11.46,
+        "min_ms": 7.03,
+        "max_ms": 25.34,
+        "raw_bytes": 880,
+        "wire_bytes": 880,
+        "sql_queries": 5,
+        "sql_ms": 0.27
+      },
+      "item_move": {
+        "samples": 50,
+        "p50_ms": 8.72,
+        "p95_ms": 10.09,
+        "min_ms": 7.46,
+        "max_ms": 14.08,
+        "raw_bytes": 896,
+        "wire_bytes": 896,
+        "sql_queries": 7,
+        "sql_ms": 0.4
+      },
+      "original_photo": {
+        "samples": 50,
+        "p50_ms": 6.26,
+        "p95_ms": 23.52,
+        "min_ms": 5.33,
+        "max_ms": 26.09,
+        "raw_bytes": 294159,
+        "wire_bytes": 294159,
+        "sql_queries": 0,
+        "sql_ms": 0.0
+      },
+      "thumbnail_photo": {
+        "samples": 50,
+        "p50_ms": 4.41,
+        "p95_ms": 4.97,
+        "min_ms": 3.88,
+        "max_ms": 5.88,
+        "raw_bytes": 856,
+        "wire_bytes": 856,
+        "sql_queries": 0,
+        "sql_ms": 0.0
+      }
+    }
+  }
+}

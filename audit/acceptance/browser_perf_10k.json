@@ -1,0 +1,37 @@
+{
+  "started_at": "2026-12-31T20:59:09.489147+00:00",
+  "finished_at": "2026-12-31T20:59:21.416770+00:00",
+  "item_count": 9995,
+  "seed_elapsed_s": 5.38,
+  "home_initial_usable": {
+    "count": 3,
+    "mean_ms": 723.73,
+    "p50_ms": 644.75,
+    "p95_ms": 888.96,
+    "max_ms": 888.96
+  },
+  "catalog_open_usable": {
+    "count": 3,
+    "mean_ms": 83.8,
+    "p50_ms": 65.66,
+    "p95_ms": 122.5,
+    "max_ms": 122.5
+  },
+  "search_esp32_usable": {
+    "count": 3,
+    "mean_ms": 185.2,
+    "p50_ms": 189.24,
+    "p95_ms": 192.11,
+    "max_ms": 192.11
+  },
+  "trash_modal_usable": {
+    "count": 3,
+    "mean_ms": 75.86,
+    "p50_ms": 75.05,
+    "p95_ms": 78.28,
+    "max_ms": 78.28
+  },
+  "console_errors": [],
+  "http_errors": [],
+  "passed": true
+}

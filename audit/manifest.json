@@ -50,7 +50,7 @@
         "test_phase10_batch3b_backup_drill.py::test_full_isolated_backup_restore_drill_and_app_boot",
         "test_phase10_batch3b_backup_drill.py::test_backup_fault_simulations_unavailable_crc_symlink_extra_and_sha"
       ],
-      "remaining_work": "Manual host task: configure off-disk/off-device backup copy and quarterly restore drill.",
+      "remaining_work": "Manual host configuration: configure real off-disk/off-device replication of data/backups/ and periodic restore drill (synthetic isolated off-device simulation and full 24-file DR drill passed in Batch 6).",
       "assigned_batch": "batch-1"
     },
     {
@@ -106,17 +106,16 @@
       "current_severity": "High",
       "area": "performance",
       "description": "Leading-wildcard `ILIKE '%...%'` search causes full table scans and 2.5\u20134.5s tail latency under concurrency",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "Wired inline SQLite FTS5 subquery and inline PostgreSQL @@ to_tsquery(...) directly into ItemRepository.list_page(q=...) (zero 5,000-ID cap or bind-variable limit), with per-token mid-token ILIKE fallback (fixes mixed queries like 'charger 4056'), tuned SearchService _CANDIDATE_POOL to max(limit*4, 400), added PG ts_rank_cd ordering, and passed recreate_triggers=True in rebuild_search_index().",
-      "verification_evidence": "Verified mixed 'charger 4056' catalog search, real 2,201-collision 'Widget Master Calibration Kit' ranking #1, and Batch 5 median benchmarks (10k search_common: 50.83 -> 18.31 ms p50, 116.61 -> 20.89 ms p95).",
+      "disposition": "resolved",
+      "implementation_evidence": "v17 SQLite items_fts_trigram live-only triggers, per-token round-robin trigram lookup preserving order, ROW_NUMBER() OVER (PARTITION BY location_id) descendant fairness, shared weighted PG_TSV_SQL, IDF candidate ranking, and fixed PG saturation fallback.",
+      "verification_evidence": "Deterministic 2,200-noise oracle test + mid-token/short-token/location-saturation regression passed. 100..50k benchmarks: 10k common search 34.45ms, 10k catalog page 10.17ms, 50k global search 62.70ms, 50k rare/partial catalog search ~10.5ms.",
       "regression_tests": [
-        "test_phase10_batch5_search_and_trash.py::test_batch5_catalog_page_uses_fts5_and_matches_substrings",
-        "test_phase10_batch5_search_and_trash.py::test_batch5_search_completeness_beyond_2000_candidates",
-        "test_phase10_batch4_search.py::test_perf03_representative_inventory_and_substring_searches",
-        "test_postgres_integration.py::test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement"
+        "test_phase10_batch6_search_correctness.py::test_perf03_deterministic_oracle_beyond_2000_noise",
+        "test_phase10_batch6_search_correctness.py::test_perf03_reviewer_b_midtoken_shorttoken_and_location_saturation",
+        "test_postgres_integration.py::test_postgres_migrations_v1_to_v14_and_idempotency"
       ],
-      "remaining_work": "Non-saturated/miss queries run ILIKE fallback to preserve mid-token hits; PG ts_rank_cd uses unweighted tsvector.",
-      "assigned_batch": "batch-4"
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "REL-01",
@@ -132,7 +131,7 @@
         "test_phase10_batch3b_backup_drill.py::test_full_isolated_backup_restore_drill_and_app_boot",
         "test_phase10_batch3b_backup_drill.py::test_backup_fault_simulations_unavailable_crc_symlink_extra_and_sha"
       ],
-      "remaining_work": "Manual host task: copy data/backups/ off-disk/off-device periodically.",
+      "remaining_work": "Manual host configuration: copy data/backups/ to a real off-disk/off-device destination periodically (application-level backup/verify/DR drill passed in Batch 6).",
       "assigned_batch": "batch-1"
     },
     {
@@ -156,16 +155,19 @@
       "current_severity": "High",
       "area": "safety",
       "description": "Hard deletes have no undo/trash, and container delete hides nested-box and photo deletion",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "Implemented migration v16 (016_item_soft_delete) with nullable deleted_at, partial Trash/live indexes, soft-delete-aware SQLite FTS5 triggers, DELETE /api/v1/items/{id}?permanent=false (default soft-delete with 'soft_deleted' audit log), GET /api/v1/items/trash (batch-serialized with exact total), POST /api/v1/items/{id}/restore (handles deleted parent location cleanly), deleted_at IS NULL guards in group_items_into_box() and _move_items_with_audit(), and orphan cleanup preserving trashed item assets.",
-      "verification_evidence": "Verified on SQLite (soft-delete -> 404/unsearchable/excluded from counts -> /trash -> restore -> permanent delete -> physical cleanup) and live PostgreSQL 16 CI.",
+      "disposition": "resolved",
+      "implementation_evidence": "Batch 5 soft-delete v16 + Batch 6 v17 (deleted_from_path, Trash modal UI, mobile entry, badge sync, opt-in 30-day TRASH_AUTO_PURGE_ENABLED job with locked re-check, non-cascading location delete preserving deleted_from_path, permanent delete shared-file reference guard).",
+      "verification_evidence": "Unit, race, rollback, backup round-trip, Playwright Chromium Trash E2E (desktop + 390px mobile 46px targets), DR drill, and 10k browser perf all passed.",
       "regression_tests": [
-        "test_phase10_batch5_search_and_trash.py::test_batch5_soft_delete_trash_restore_and_permanent_delete",
-        "test_architecture_and_security.py::test_orphan_photo_cleanup_on_item_and_location_delete",
-        "test_postgres_integration.py::test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement"
+        "test_phase10_batch6_trash_and_integrity.py::test_saf02_soft_delete_former_path_missing_loc_and_idempotent_restore",
+        "test_phase10_batch6_trash_and_integrity.py::test_saf02_shared_attachment_and_photo_preserved_on_permanent_delete",
+        "test_phase10_batch6_trash_and_integrity.py::test_saf02_retention_purge_expired_only",
+        "test_phase10_batch6_trash_and_integrity.py::test_saf02_transaction_rollback_and_backup_roundtrip_preserve_trash",
+        "test_phase10_batch6_trash_and_integrity.py::test_reviewer_a_purge_race_and_adjust_quantity_bounds",
+        "test_e2e_batch6_trash_and_ux.py::test_e2e_batch6_trash_restore_missing_loc_and_permanent_delete"
       ],
-      "remaining_work": "Trash UI modal, 30-day automatic purge job, and container/room soft-delete remain optional future enhancements.",
-      "assigned_batch": "batch-1"
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "SAF-03",
@@ -265,15 +267,15 @@
       "current_severity": "Medium",
       "area": "data-integrity",
       "description": "Concurrent `PATCH /items/{id}` silently loses updates",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "app/services/inventory_service.py optional expected_updated_at -> 409 Conflict; wired in item-storage-modals.js",
-      "verification_evidence": "Verified in pytest + Node conflict recovery test",
+      "disposition": "resolved",
+      "implementation_evidence": "Added ETag / If-Match (412 Precondition Failed) on item PATCH/PUT and atomic conditional POST /api/v1/items/{id}/quantity under wims_item_{id} lock with 1,000,000 upper cap.",
+      "verification_evidence": "Verified in Batch 6 unit tests and Stage 6B 1/2/5/10-user concurrency suite (shared atomic counter 18/18, ETag 412 conflict, delete-during-edit 404).",
       "regression_tests": [
-        "test_audit_remediation.py::test_item_patch_optimistic_concurrency_conflict",
-        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+        "test_phase10_batch6_trash_and_integrity.py::test_di04_etag_if_match_and_atomic_quantity_delta",
+        "test_phase10_batch6_trash_and_integrity.py::test_di04_nested_location_delete_preserves_containers_and_items"
       ],
-      "remaining_work": "Optional API enhancement: HTTP ETag/If-Match & atomic quantity delta endpoint for non-UI clients.",
-      "assigned_batch": "batch-1"
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "DI-05",
@@ -281,14 +283,14 @@
       "current_severity": "Medium",
       "area": "data-integrity",
       "description": "Double-submitted `POST /items/bulk` creates duplicate items",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "compartment-actions.js in-flight double-submit lock",
-      "verification_evidence": "UI lock verified; no server-side Idempotency-Key header yet",
+      "disposition": "resolved",
+      "implementation_evidence": "Added idempotency_keys table (v17) and Idempotency-Key replay/SHA-256 payload mismatch 409 handling with 24h TTL prune on POST /api/v1/items/bulk.",
+      "verification_evidence": "Verified in Batch 6 unit tests and Stage 6B 1/2/5/10-user concurrency suite (zero duplicate items on retries).",
       "regression_tests": [
-        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+        "test_phase10_batch6_trash_and_integrity.py::test_di05_bulk_create_idempotency_key"
       ],
-      "remaining_work": "Optional backend enhancement: server-side Idempotency-Key header for POST /items/bulk.",
-      "assigned_batch": "batch-1"
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "DI-09",
@@ -365,14 +367,14 @@
       "current_severity": "Medium",
       "area": "documentation",
       "description": "OpenAPI docs (`/openapi.json`) lack descriptions, error schemas, auth schemes, and accurate binary/dict schemas",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "Added summary/description and 401/404 OpenAPI response metadata on /api/v1/items/trash, /{item_id}, /{item_id}/restore, and DELETE /{item_id}.",
-      "verification_evidence": "Verified via test_batch5_health_di08_and_openapi_doc06 inspecting /openapi.json.",
+      "disposition": "resolved",
+      "implementation_evidence": "Added ErrorDetail, ErrorResponse, ValidationErrorResponse, SessionRevokeResponse, SessionRevokeAllResponse; explicit format: binary schemas on all 7 binary routes; 100% OpenAPI operation summaries; public_paths synced from app.core.security.",
+      "verification_evidence": "Verified by strengthened test_batch5_health_di08_and_openapi_doc06.",
       "regression_tests": [
         "test_phase10_batch5_search_and_trash.py::test_batch5_health_di08_and_openapi_doc06"
       ],
-      "remaining_work": "Add structured error models, securitySchemes, and responses metadata on remaining endpoints.",
-      "assigned_batch": "batch-4"
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "ARCH-01",
@@ -380,12 +382,14 @@
       "current_severity": "Medium",
       "area": "modularity-architecture",
       "description": "Layer inversion `core` \u2192 `services` \u2192 `app.main` (including hidden `sys.modules` lookup)",
-      "disposition": "deferred",
-      "implementation_evidence": "core.security still imports auth_session_service & unit_setup_service",
-      "verification_evidence": "Deferred per scope boundary",
-      "regression_tests": [],
-      "remaining_work": "Break core -> services -> main inversion (Batch 4).",
-      "assigned_batch": "batch-4"
+      "disposition": "resolved",
+      "implementation_evidence": "Broke core -> services -> main inversion via register_auth_hooks() in app/core/security.py (fail-closed revocation hook) and bind_auth_engine(engine) in app/services/auth_session_service.py.",
+      "verification_evidence": "AST import check test_arch01_no_core_to_services_inversion_or_sys_modules_main passed.",
+      "regression_tests": [
+        "test_architecture_and_security.py::test_arch01_no_core_to_services_inversion_or_sys_modules_main"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "ARCH-02",
@@ -393,14 +397,14 @@
       "current_severity": "Medium",
       "area": "modularity-architecture",
       "description": "Import-time side effects, frozen derived config paths, and global singletons (including O1 root cause)",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "LOG_DIR env-configurable & wims.security propagates cleanly; import-time side effects & frozen config paths remain",
-      "verification_evidence": "Log isolation verified in pytest",
+      "disposition": "resolved",
+      "implementation_evidence": "Removed import-time init_directories() and Image.MAX_IMAGE_PIXELS mutation from app/services/photo_service.py (moved to lifespan); added Settings @model_validator and __setattr__ derivation for upload subdirectories.",
+      "verification_evidence": "Verified by test_reviewer_e_isolation_guards_and_settings_data_dir_derivation and full pytest suite.",
       "regression_tests": [
-        "test_audit_remediation.py::test_security_logger_propagates_and_follows_log_dir_swap"
+        "test_phase10_batch6_backup_and_integrity.py::test_reviewer_e_isolation_guards_and_settings_data_dir_derivation"
       ],
-      "remaining_work": "Defer remaining import-time side effects & dynamic derived Settings paths (Batch 4).",
-      "assigned_batch": "batch-1"
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "ARCH-03",
@@ -408,12 +412,15 @@
       "current_severity": "Medium",
       "area": "modularity-architecture",
       "description": "4\u00d7 duplicated Gemini/OpenAI/Ollama request and response-parsing logic with behavioral drift",
-      "disposition": "deferred",
-      "implementation_evidence": "Duplicated AI provider clients across vision/bundle/label_scan remain",
-      "verification_evidence": "Deferred per Batch 3 scope boundary",
-      "regression_tests": [],
-      "remaining_work": "Consolidate AI provider client (Batch 4).",
-      "assigned_batch": "batch-4"
+      "disposition": "resolved",
+      "implementation_evidence": "Extracted shared AI provider client and JSON parser into app/services/llm_client.py (with text error fallback) and wired into item_bundle_service.py, label_scan_service.py, and vision_service.py.",
+      "verification_evidence": "Mocked AI regression tests passed across test_regression_media_and_ai.py and test_label_scan.py.",
+      "regression_tests": [
+        "test_regression_media_and_ai.py::test_location_photo_analysis_fallback",
+        "test_label_scan.py::test_label_scan_end_to_end_and_closeup_flow"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "ARCH-04",
@@ -421,12 +428,14 @@
       "current_severity": "Medium",
       "area": "modularity-architecture",
       "description": "16-module circular import cluster (SCC) in the frontend ES modules",
-      "disposition": "deferred",
-      "implementation_evidence": "16-file JS circular import SCC remains",
-      "verification_evidence": "Deferred per Batch 3 scope boundary",
-      "regression_tests": [],
-      "remaining_work": "Untangle JS circular dependencies (Batch 4).",
-      "assigned_batch": "batch-4"
+      "disposition": "resolved",
+      "implementation_evidence": "Cut all 3 JS ES module import cycles using registerRouteViews (router.js), registerContainerGridRenderer (views-shared.js), and events.js decoupling (item-storage-modals.js <-> unit-setup-wizard.js).",
+      "verification_evidence": "Tarjan SCC check confirmed 39 JS modules, 0 cycles.",
+      "regression_tests": [
+        "test_architecture_and_security.py::test_arch04_zero_circular_js_es_module_imports"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "ARCH-05",
@@ -438,7 +447,7 @@
       "implementation_evidence": "Large backend services, JS views, and app.css remain",
       "verification_evidence": "Deferred per Batch 3 scope boundary",
       "regression_tests": [],
-      "remaining_work": "Split oversized modules incrementally (Batch 4).",
+      "remaining_work": "Intentionally deferred non-blocking improvement: split oversized modules (app.css, large view modules) incrementally post-release to avoid unnecessary rewrite risk before release acceptance. Does not block household production use.",
       "assigned_batch": "batch-4"
     },
     {
@@ -454,7 +463,7 @@
         "test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes",
         "test_phase10_batch4_search.py::test_perf03_fts5_trigger_sync_and_index_rebuild_recovery"
       ],
-      "remaining_work": "Broader repository-vs-service query convention cleanup remains for future modularity work.",
+      "remaining_work": "Non-blocking engineering improvement: broader repository-vs-service query convention cleanup remains for incremental future modularity work. Does not block household production use.",
       "assigned_batch": "batch-3"
     },
     {
@@ -870,7 +879,7 @@
       "regression_tests": [
         "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
       ],
-      "remaining_work": "Manual physical iPhone Safari / VoiceOver verification remains.",
+      "remaining_work": "Physical-device verification: manual physical iPhone Safari / VoiceOver acceptance remains (local Playwright WebKit binary webkit-2413 is not installed; emulated 320px/390px/200% zoom verified in Chromium).",
       "assigned_batch": "batch-2"
     },
     {
@@ -988,14 +997,15 @@
       "current_severity": "Low",
       "area": "data-integrity",
       "description": "No DB-level `CHECK` constraints, plus minor API validation gaps",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "Unpaired grid coords rejected even with parent_id=None; foreign slot.id rejected in save_grid_layout",
-      "verification_evidence": "Verified in pytest",
+      "disposition": "resolved",
+      "implementation_evidence": "Added CHECK constraints on Item, ItemAttachment, and Location in ORM models, SQLite v17 integrity triggers, and schema-scoped PostgreSQL pg_constraint guards.",
+      "verification_evidence": "Verified in Batch 6 SQLite v17 schema test and PostgreSQL integration test suite.",
       "regression_tests": [
-        "test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening"
+        "test_phase10_batch6_trash_and_integrity.py::test_migration_v17_schema_trigram_and_constraints",
+        "test_postgres_integration.py::test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement"
       ],
-      "remaining_work": "Optional DB hardening: SQLite CHECK constraints via batch rebuild (Batch 4).",
-      "assigned_batch": "batch-2"
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "DOC-07",
@@ -1057,12 +1067,14 @@
       "current_severity": "Low",
       "area": "modularity-architecture",
       "description": "Cross-module private (`_*`) imports and duplicated small Python helpers",
-      "disposition": "deferred",
-      "implementation_evidence": "Cross-module _* imports and duplicated _as_utc/_db_ts helpers remain",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Consolidate helpers in Batch 4.",
-      "assigned_batch": "batch-4"
+      "disposition": "resolved",
+      "implementation_evidence": "Consolidated duplicate _as_utc/_db_ts helpers into app/core/database.py::{normalize_utc, db_timestamp}.",
+      "verification_evidence": "Full pytest suite (452 passed) and ruff check passed.",
+      "regression_tests": [
+        "test_unit_core.py::test_bulk_line_parser_edge_cases"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "ARCH-08",
@@ -1070,12 +1082,14 @@
       "current_severity": "Low",
       "area": "modularity-architecture",
       "description": "Duplicated companion JS utilities, raw `fetch()` calls, and parallel mobile/desktop view code",
-      "disposition": "deferred",
-      "implementation_evidence": "Duplicated companion JS utilities remain",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Share utilities across handoff pages in Batch 4.",
-      "assigned_batch": "batch-4"
+      "disposition": "resolved",
+      "implementation_evidence": "Extracted app/static/js/shared-utils.js (isSafeHttpUrl, formatBytes) and wired into label-capture-page.js, mobile-unit-setup.js, views-shared.js, and item-bundle.js.",
+      "verification_evidence": "node --check on 40 JS files and full Playwright Chromium suite passed.",
+      "regression_tests": [
+        "test_frontend_csp_and_modularity.py::test_new_frontend_modules_cached_in_sw_and_valid_syntax"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "ARCH-09",
@@ -1083,12 +1097,15 @@
       "current_severity": "Low",
       "area": "modularity-architecture",
       "description": "`window` namespace pollution (350 globals exposed by `app.js`)",
-      "disposition": "deferred",
-      "implementation_evidence": "window namespace still exposes APP_ACTIONS",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Remove unnecessary window globals in Batch 4.",
-      "assigned_batch": "batch-4"
+      "disposition": "resolved",
+      "implementation_evidence": "Removed Object.assign(window, { state }, APP_ACTIONS) from app.js and window.syncThemeButtons fallback from utility-modals.js.",
+      "verification_evidence": "All 9 Chromium Playwright E2E tests and frontend modularity tests passed.",
+      "regression_tests": [
+        "test_e2e_browser.py::test_e2e_full_inventory_workflow_and_persistence",
+        "test_frontend_csp_and_modularity.py::test_zero_inline_html_event_handlers_and_all_actions_registered"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "ARCH-10",
@@ -1096,12 +1113,14 @@
       "current_severity": "Low",
       "area": "modularity-architecture",
       "description": "Minor dead code across Python, JS, and CSS",
-      "disposition": "deferred",
-      "implementation_evidence": "Minor unused helpers/exports/CSS remain",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Prune verified dead code in Batch 4.",
-      "assigned_batch": "batch-4"
+      "disposition": "resolved",
+      "implementation_evidence": "Deleted verified dead code: verify_session_token, delete_attachment_files, OcrLineGroup.x_right, _extract_meaningful_tokens, _try_parse_json_dict, unregisterAction, and _resetDialogStackForTests.",
+      "verification_evidence": "Full pytest suite (452 passed), ruff check, and node --check passed.",
+      "regression_tests": [
+        "test_architecture_and_security.py::test_arch01_no_core_to_services_inversion_or_sys_modules_main"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "PERF-08",
@@ -1263,14 +1282,15 @@
       "current_severity": "Low",
       "area": "safety",
       "description": "Backup pruning applies `max_keep` separately to `.db` and `.zip`; full zip not re-verified",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "backup.py verifies written zip via zipfile.testzip() before atomic replace",
-      "verification_evidence": "Verified in backup roundtrip test",
+      "disposition": "resolved",
+      "implementation_evidence": "Hardened BackupService._prune_old_backups with max_keep=0 guard, protected= newly-created backup safeguard, is_file() filter, numeric pre_migration_v(X)_to_v(Y) tie-breaker, post-success warning-only pruning, and sidecar-preserving rollback in restore_backup (.db and .zip).",
+      "verification_evidence": "Verified by Batch 6 backup/pruning/sidecar-rollback tests and full Stage 6B DR drill.",
       "regression_tests": [
-        "test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip"
+        "test_phase10_batch6_backup_and_integrity.py::test_saf12_deterministic_pruning_and_pre_migration_retention",
+        "test_phase10_batch6_backup_and_integrity.py::test_reviewer_e_pruning_protected_numeric_tiebreak_and_sidecar_rollback"
       ],
-      "remaining_work": "Optional: clarify or unify per-type (.db vs .zip) retention pruning.",
-      "assigned_batch": "batch-1"
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "SAF-13",
@@ -1397,15 +1417,15 @@
       "current_severity": "Low",
       "area": "tests",
       "description": "Blanket `DeprecationWarning` filter masks 4 Starlette `cookies=` warnings; SSRF test leaks a socket",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "Eliminated SQLAlchemy SAWarning in test_phase3_performance.py via sqlite_master query and migrated all per-request cookies= calls in test_tier3_security_foundation.py to Cookie headers.",
-      "verification_evidence": "Full pytest run showed 0 warnings (down from 2 SAWarnings).",
+      "disposition": "resolved",
+      "implementation_evidence": "Migrated all 26 per-request cookies= test calls to headers={'Cookie': ...} and removed the obsolete cookies deprecation filter from pytest.ini.",
+      "verification_evidence": "Full non-browser pytest run (452 passed, 0 cookie deprecation warnings).",
       "regression_tests": [
-        "test_phase3_performance.py::test_migration_010_photo_path_indexes_and_idempotency",
-        "test_tier3_security_foundation.py::test_server_side_revocable_sessions_and_per_device_revocation"
+        "test_regression_inventory.py::test_deep_hierarchy_breadcrumbs",
+        "test_regression_security_and_ui.py::test_landing_page_v2_ux_invariants"
       ],
-      "remaining_work": "Migrate remaining 26 per-request cookies= calls in test_regression.py and drop pytest.ini cookies deprecation filter.",
-      "assigned_batch": "batch-2"
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "TEST-08",
@@ -1413,15 +1433,16 @@
       "current_severity": "Low",
       "area": "tests",
       "description": "Suite maintainability & speed: 5,115-line `test_regression.py`, duplicated `node --check`, sparse concurrency tests",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "Registered @pytest.mark.slow in pytest.ini, added consolidated JS syntax check over all 37 JS modules + sw.js, and added threaded WAL concurrent session revocation + item update test with state assertions.",
-      "verification_evidence": "Tests pass; splitting 5,100-line test_regression.py and removing duplicated node --check loops in older test files deferred to Batch 4.",
+      "disposition": "resolved",
+      "implementation_evidence": "Split 5,126-line tests/test_regression.py into tests/test_regression_inventory.py, test_regression_media_and_ai.py, and test_regression_security_and_ui.py (85 tests preserved); removed 5 redundant node --check loops from older test files.",
+      "verification_evidence": "AST test inventory parity verified and all 452 non-browser tests passed.",
       "regression_tests": [
-        "test_phase10_batch3_reliability.py::test_test08_all_js_modules_pass_node_syntax_check",
-        "test_phase10_batch3_reliability.py::test_test08_wal_concurrent_session_revocation_and_item_updates"
+        "test_regression_inventory.py::test_unicode_and_symbols_handling",
+        "test_regression_media_and_ai.py::test_photo_service_dimension_capping_and_orientation",
+        "test_regression_security_and_ui.py::test_consumer_ux_navigation_and_jargon_free_markup"
       ],
-      "remaining_work": "Split test_regression.py by domain and remove redundant node --check loops in older test files (Batch 4).",
-      "assigned_batch": "batch-3"
+      "remaining_work": "",
+      "assigned_batch": "Phase 10 Batch 6"
     },
     {
       "id": "UX-12",
@@ -1579,12 +1600,12 @@
   "summary": {
     "total": 105,
     "by_disposition": {
-      "resolved": 67,
-      "partially_resolved": 20,
+      "resolved": 84,
+      "partially_resolved": 10,
       "open_engineering": 0,
       "open_manual_host": 1,
       "needs_verification": 0,
-      "deferred": 9,
+      "deferred": 2,
       "informational": 8
     },
     "by_current_severity": {
@@ -1596,17 +1617,18 @@
     },
     "open_or_pending_by_severity": {
       "Critical": 0,
-      "High": 6,
-      "Medium": 15,
-      "Low": 9,
+      "High": 4,
+      "Medium": 8,
+      "Low": 1,
       "Info": 0
     },
     "by_batch": {
+      "Phase 10 Batch 6": 17,
       "baseline": 1,
-      "batch-1": 38,
-      "batch-2": 22,
-      "batch-3": 26,
-      "batch-4": 16,
+      "batch-1": 33,
+      "batch-2": 20,
+      "batch-3": 25,
+      "batch-4": 7,
       "host-manual": 1,
       "saas-deferred": 1
     },

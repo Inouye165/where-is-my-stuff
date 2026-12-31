@@ -1,0 +1,81 @@
+{
+  "rc_commit_sha": "64e73ca4a2af0a57aa01e042fd78656e6d99d1c9",
+  "started_at_utc": "2026-12-31T21:00:02.271698+00:00",
+  "finished_at_utc": "2026-12-31T23:00:02.524023+00:00",
+  "requested_duration_s": 7200,
+  "actual_elapsed_s": 7200.25,
+  "actual_elapsed_min": 120.0,
+  "interrupted": false,
+  "initial_items": 10000,
+  "created_items": 13345,
+  "photo_uploads": 30,
+  "backups_created": 4,
+  "total_requests_ok": 105927,
+  "total_requests_failed": 0,
+  "total_unexpected_http": 0,
+  "latency_overall_ms": {
+    "sample_count": 20000,
+    "p50": 9.34,
+    "p95": 48.67,
+    "p99": 81.76
+  },
+  "rss_mb": {
+    "early_avg": 4.29,
+    "late_avg": 3.98,
+    "growth_mb": -0.31,
+    "max": 4.34
+  },
+  "telemetry_samples": 120,
+  "browser_checks": [
+    {
+      "elapsed_min": 5.13,
+      "ok": true,
+      "load_ms": 1762.6,
+      "console_errors": []
+    },
+    {
+      "elapsed_min": 25.16,
+      "ok": true,
+      "load_ms": 2000.9,
+      "console_errors": []
+    },
+    {
+      "elapsed_min": 45.2,
+      "ok": true,
+      "load_ms": 1760.5,
+      "console_errors": []
+    },
+    {
+      "elapsed_min": 65.23,
+      "ok": true,
+      "load_ms": 1882.1,
+      "console_errors": []
+    },
+    {
+      "elapsed_min": 85.26,
+      "ok": true,
+      "load_ms": 2044.3,
+      "console_errors": []
+    },
+    {
+      "elapsed_min": 105.3,
+      "ok": true,
+      "load_ms": 1827.8,
+      "console_errors": []
+    }
+  ],
+  "oracle_expected_live": 23337,
+  "oracle_expected_trash": 8,
+  "final_sqlite_integrity": {
+    "integrity_ok": true,
+    "integrity_raw": [
+      "ok"
+    ],
+    "foreign_key_violations": 0,
+    "live_items": 23337,
+    "trashed_items": 8,
+    "locations": 74
+  },
+  "sample_errors": [],
+  "passed": true
+}
