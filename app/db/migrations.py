@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Callable, Iterator, List, Optional, Tuple
@@ -266,7 +267,7 @@ _MIGRATION_LOCK = threading.Lock()
 def _is_pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
 
         kernel32 = ctypes.windll.kernel32
