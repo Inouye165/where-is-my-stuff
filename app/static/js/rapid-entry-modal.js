@@ -879,10 +879,11 @@ function renderRapidAiResults(items, message, locId = null) {
   };
 
   let dupInBoxCount = 0;
+  const fromAsyncDupCheck = Boolean(items && items._wimsDupChecked);
   for (const it of rapidDetectedItems) {
     const already = isDupInBin(it);
     if (already) dupInBoxCount += 1;
-    if (it && it.included === undefined) {
+    if (it && (it.included === undefined || (fromAsyncDupCheck && already))) {
       it.included = !already;
     }
   }

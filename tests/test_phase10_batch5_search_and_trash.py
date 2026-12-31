@@ -9,9 +9,7 @@ from app.models.item import Item
 from app.models.location import Location
 
 
-def test_batch5_catalog_page_uses_fts5_and_matches_substrings(client, monkeypatch):
-    from app.repositories.item_repository import ItemRepository
-
+def test_batch5_catalog_page_uses_fts5_and_matches_substrings(client, db_session):
     room = client.post("/api/v1/locations", json={"name": "Bench Room", "location_type": "room"}).json()
     client.post(
         "/api/v1/items",
@@ -23,22 +21,18 @@ def test_batch5_catalog_page_uses_fts5_and_matches_substrings(client, monkeypatc
     )
     client.post("/api/v1/items", json={"name": "Plain screwdriver", "location_id": room["id"]})
 
-    called = {"count": 0}
-    orig = ItemRepository._lookup_indexed_ids
-
-    def _spy(db, tokens, limit=2500):
-        called["count"] += 1
-        return orig(db, tokens, limit=limit)
-
-    monkeypatch.setattr(ItemRepository, "_lookup_indexed_ids", staticmethod(_spy))
-
     # Exact/prefix FTS5 hit via /api/v1/items/page?q=
     res = client.get("/api/v1/items/page", params={"q": "ESP32-S3", "limit": 50})
     assert res.status_code == 200
-    assert called["count"] >= 1
     body = res.json()
     assert body["total"] == 1
     assert body["items"][0]["name"] == "ESP32-S3 DevKitC"
+
+    # Mixed query: "charger" matches FTS5 while "4056" is mid-token (must NOT drop TP4056!)
+    mixed = client.get("/api/v1/items/page", params={"q": "charger 4056", "limit": 50})
+    assert mixed.status_code == 200
+    assert mixed.json()["total"] == 1
+    assert mixed.json()["items"][0]["name"] == "TP4056 LiPo charger"
 
     # Internal substring fallback still works via /api/v1/items/page?q=
     sub = client.get("/api/v1/items/page", params={"q": "4056", "limit": 50})
@@ -59,7 +53,7 @@ def test_batch5_search_completeness_beyond_2000_candidates(client, db_session):
 
     old_ts = datetime(2020, 1, 1, tzinfo=timezone.utc)
     exact = Item(
-        name="Part Master Calibration Kit",
+        name="Widget Master Calibration Kit",
         description="Precision reference standard",
         category="Calibration",
         location_id=room.id,
@@ -73,7 +67,7 @@ def test_batch5_search_completeness_beyond_2000_candidates(client, db_session):
     now = datetime(2026, 12, 1, tzinfo=timezone.utc)
     noise = [
         Item(
-            name=f"Part Bin Noise {i}",
+            name=f"Widget Bin Noise {i}",
             description=f"Generic noise item {i}",
             category="Misc",
             location_id=room.id,
@@ -86,12 +80,12 @@ def test_batch5_search_completeness_beyond_2000_candidates(client, db_session):
     db_session.add_all(noise)
     db_session.commit()
 
-    # Exact multi-term match MUST rank #1 and never be dropped despite 2,200 newer "Part" rows
-    resp = client.get("/api/v1/search", params={"q": "Part Master Calibration", "limit": 20})
+    # Exact multi-term match MUST rank #1 and never be dropped despite 2,200 newer "Widget" rows
+    resp = client.get("/api/v1/search", params={"q": "Widget Master Calibration", "limit": 20})
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert len(items) > 0
-    assert items[0]["name"] == "Part Master Calibration Kit"
+    assert items[0]["name"] == "Widget Master Calibration Kit"
 
 
 def test_batch5_soft_delete_trash_restore_and_permanent_delete(client, db_session):
@@ -136,6 +130,15 @@ def test_batch5_soft_delete_trash_restore_and_permanent_delete(client, db_sessio
     assert client.get("/api/v1/items/summary").json()["total_items"] == 1
     assert any(it["id"] == iid for it in client.get("/api/v1/search?q=Recoverable").json()["items"])
     assert client.get("/api/v1/items/trash").json()["total"] == 0
+
+    # group_items_into_box must ignore soft-deleted item IDs
+    assert client.delete(f"/api/v1/items/{iid}").status_code == 204
+    grp = client.post(
+        "/api/v1/items/group-into-box",
+        json={"parent_location_id": room["id"], "item_ids": [iid], "box_name": "Nope Box"},
+    )
+    assert grp.status_code == 400
+    assert client.post(f"/api/v1/items/{iid}/restore").status_code == 200
 
     # Restore when parent location was deleted gracefully clears location_id
     assert client.delete(f"/api/v1/items/{iid}").status_code == 204

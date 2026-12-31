@@ -594,7 +594,9 @@ class InventoryService:
             raise NotFoundError(f"Parent location {data.parent_location_id} not found.")
 
         unique_ids = list(dict.fromkeys(data.item_ids))
-        items = list(db.execute(select(Item).where(Item.id.in_(unique_ids))).scalars().all())
+        items = list(
+            db.execute(select(Item).where(Item.id.in_(unique_ids), Item.deleted_at.is_(None))).scalars().all()
+        )
         if not items:
             raise BadRequestError("No matching items found to move.")
 

@@ -799,7 +799,7 @@ class LocationService:
 
     @staticmethod
     def _move_items_with_audit(db: Session, from_ids: List[int], to_id: Optional[int], note: str) -> None:
-        moved = db.execute(select(Item).where(Item.location_id.in_(from_ids))).scalars().all()
+        moved = db.execute(select(Item).where(Item.location_id.in_(from_ids), Item.deleted_at.is_(None))).scalars().all()
         now = datetime.now(timezone.utc)
         for item in moved:
             item.location_id = to_id

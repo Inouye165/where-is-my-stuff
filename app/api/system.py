@@ -103,7 +103,7 @@ def health_check(
         schema_version=schema_ver,
         expected_schema_version=LATEST_SCHEMA_VERSION,
         asset_version=getattr(request.app.state, "asset_version", None),
-        grid_unique_index_present=is_grid_unique_index_present(bind),
+        grid_unique_index_present=is_grid_unique_index_present(db.connection()),
     )
     if overall != "healthy":
         return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=payload.model_dump())

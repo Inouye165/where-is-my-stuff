@@ -193,6 +193,12 @@ class ItemRepository:
         return list(db.execute(stmt).scalars().all())
 
     @staticmethod
+    def count_trash(db: Session) -> int:
+        return int(
+            db.execute(select(func.count(Item.id)).where(Item.deleted_at.is_not(None))).scalar() or 0
+        )
+
+    @staticmethod
     def list_filtered(
         db: Session,
         category: Optional[str] = None,
@@ -301,16 +307,74 @@ class ItemRepository:
         search_clause: Any = None
         if search_tokens:
             desc_ids = search_descendant_ids or set()
-            idx_ids, indexed_ok = cls._lookup_indexed_ids(db, search_tokens, limit=5000)
-            if indexed_ok and idx_ids:
-                # Indexed hits matched: avoid full-table ILIKE scan while still honoring location matches.
-                if desc_ids:
-                    search_clause = or_(Item.id.in_(idx_ids), Item.location_id.in_(desc_ids))
-                else:
-                    search_clause = Item.id.in_(idx_ids)
-            else:
-                # Fallback to ILIKE for mid-token substrings ("4056" -> "TP4056") or missing index.
+            dialect = db.get_bind().dialect.name
+            clauses: List[Any] = []
+            unmatched_tokens: List[str] = []
+            indexed_ok = False
+
+            if dialect == "sqlite":
+                fts_q = build_sqlite_fts_query(search_tokens)
+                if fts_q:
+                    try:
+                        with db.begin_nested():
+                            db.execute(text("SELECT 1 FROM items_fts WHERE items_fts MATCH :q LIMIT 1"), {"q": fts_q}).first()
+                            # Identify individual tokens with 0 FTS hits (e.g. mid-token "4056" in "charger 4056").
+                            for tok in search_tokens:
+                                tq = build_sqlite_fts_query([tok])
+                                if tq:
+                                    hit = db.execute(
+                                        text("SELECT 1 FROM items_fts WHERE items_fts MATCH :q LIMIT 1"),
+                                        {"q": tq},
+                                    ).first()
+                                    if hit is None:
+                                        unmatched_tokens.append(tok)
+                        indexed_ok = True
+                        clauses.append(
+                            Item.id.in_(
+                                text("SELECT rowid FROM items_fts WHERE items_fts MATCH :wims_fts_q").bindparams(
+                                    wims_fts_q=fts_q
+                                )
+                            )
+                        )
+                    except Exception as exc:
+                        logger.warning("SQLite FTS5 list_page failed; falling back to ILIKE: %s", exc)
+                        indexed_ok = False
+            elif dialect == "postgresql":
+                pg_q = build_pg_tsquery(search_tokens)
+                if pg_q:
+                    try:
+                        with db.begin_nested():
+                            db.execute(
+                                text(f"SELECT 1 FROM items WHERE items.deleted_at IS NULL AND {_PG_TSV_SQL} @@ to_tsquery('simple', :q) LIMIT 1"),  # noqa: S608
+                                {"q": pg_q},
+                            ).first()
+                            for tok in search_tokens:
+                                tq = build_pg_tsquery([tok])
+                                if tq:
+                                    hit = db.execute(
+                                        text(f"SELECT 1 FROM items WHERE items.deleted_at IS NULL AND {_PG_TSV_SQL} @@ to_tsquery('simple', :q) LIMIT 1"),  # noqa: S608
+                                        {"q": tq},
+                                    ).first()
+                                    if hit is None:
+                                        unmatched_tokens.append(tok)
+                        indexed_ok = True
+                        clauses.append(
+                            text(f"{_PG_TSV_SQL} @@ to_tsquery('simple', :wims_pg_q)").bindparams(  # noqa: S608
+                                wims_pg_q=pg_q
+                            )
+                        )
+                    except Exception as exc:
+                        logger.warning("PostgreSQL tsvector list_page failed; falling back to ILIKE: %s", exc)
+                        indexed_ok = False
+
+            if not indexed_ok:
                 search_clause = _build_like_search_clause(search_tokens, desc_ids)
+            else:
+                if unmatched_tokens:
+                    clauses.append(_build_like_search_clause(unmatched_tokens, set()))
+                if desc_ids:
+                    clauses.append(Item.location_id.in_(desc_ids))
+                search_clause = or_(*clauses) if len(clauses) > 1 else clauses[0]
 
         total: Optional[int] = None
         if include_total:

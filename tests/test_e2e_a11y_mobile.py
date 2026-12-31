@@ -176,8 +176,8 @@ def test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard():
                 )
             page.goto(f"{server.base_url}/#/", wait_until="domcontentloaded")
             page.reload(wait_until="networkidle")
-            page.wait_for_selector("nav.home-page-dots", timeout=10000)
-            assert page.locator("nav.home-page-dots [aria-current='page']").count() == 1
+            page.wait_for_selector("nav.home-page-dots[aria-label='Spaces pages']", timeout=10000)
+            assert page.locator("nav.home-page-dots[aria-label='Spaces pages'] [aria-current='page']").count() == 1
             page.evaluate("() => { document.documentElement.dataset.theme = 'light'; }")
             page.wait_for_timeout(150)
             home_contrast_light = page.evaluate(_CONTRAST_JS)

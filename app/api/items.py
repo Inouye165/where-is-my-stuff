@@ -156,12 +156,16 @@ def list_trashed_items(
     limit: int = Query(default=100, ge=1, le=200),
     db: Session = Depends(get_db, scope="function"),
 ) -> ItemTrashResponse:
+    from app.repositories.item_repository import item_repository
+
     rows = inventory_service.list_trash(db, limit=limit)
-    serialized: List[TrashedItemRead] = []
-    for row in rows:
-        base = inventory_service.to_read_schema(row, db=db).model_dump()
-        serialized.append(TrashedItemRead(**base, deleted_at=row.deleted_at))
-    return ItemTrashResponse(items=serialized, total=len(serialized))
+    base_list = inventory_service.serialize_many(db, rows)
+    serialized = [
+        TrashedItemRead(**base.model_dump(), deleted_at=row.deleted_at)
+        for base, row in zip(base_list, rows, strict=False)
+    ]
+    total_trash = item_repository.count_trash(db)
+    return ItemTrashResponse(items=serialized, total=total_trash)
 
 
 @router.get(

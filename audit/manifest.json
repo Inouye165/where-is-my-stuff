@@ -107,18 +107,15 @@
       "area": "performance",
       "description": "Leading-wildcard `ILIKE '%...%'` search causes full table scans and 2.5\u20134.5s tail latency under concurrency",
       "disposition": "partially_resolved",
-      "implementation_evidence": "Added migration v15 (015_search_indexes_and_query_perf) with SQLite FTS5 virtual table items_fts (unicode61 tokenchars '-_.'), sync triggers (items_ai/items_ad/items_au), PostgreSQL expression GIN index ix_items_search_tsv_gin, hybrid search_items() with savepoint-protected FTS5/tsvector + compound '&' PG tsquery + Unicode \\w tokenization + preserved BM25 order + substring fallback, WARNING logs on fallback, and admin POST /api/v1/system/rebuild-search-index endpoint.",
-      "verification_evidence": "Verified SQLite FTS5 integrity-check, special-char safety, trigger sync, drop/rebuild recovery, backup/restore searchability, PG compound tsquery grouping, and live PG GIN integration tests. Benchmarks at 10k: search_common 50.83 ms, search_rare 21.52 ms, search_miss 20.24 ms; at 25k: search_miss 52.42 ms.",
+      "implementation_evidence": "Wired inline SQLite FTS5 subquery and inline PostgreSQL @@ to_tsquery(...) directly into ItemRepository.list_page(q=...) (zero 5,000-ID cap or bind-variable limit), with per-token mid-token ILIKE fallback (fixes mixed queries like 'charger 4056'), tuned SearchService _CANDIDATE_POOL to max(limit*4, 400), added PG ts_rank_cd ordering, and passed recreate_triggers=True in rebuild_search_index().",
+      "verification_evidence": "Verified mixed 'charger 4056' catalog search, real 2,201-collision 'Widget Master Calibration Kit' ranking #1, and Batch 5 median benchmarks (10k search_common: 50.83 -> 18.31 ms p50, 116.61 -> 20.89 ms p95).",
       "regression_tests": [
+        "test_phase10_batch5_search_and_trash.py::test_batch5_catalog_page_uses_fts5_and_matches_substrings",
+        "test_phase10_batch5_search_and_trash.py::test_batch5_search_completeness_beyond_2000_candidates",
         "test_phase10_batch4_search.py::test_perf03_representative_inventory_and_substring_searches",
-        "test_phase10_batch4_search.py::test_perf03_fts5_special_characters_and_injection_safe",
-        "test_phase10_batch4_search.py::test_perf03_fts5_trigger_sync_and_index_rebuild_recovery",
-        "test_phase10_batch4_search.py::test_perf03_backup_restore_remains_searchable",
-        "test_phase10_batch4_search.py::test_perf03_pg_tsquery_compound_grouping_and_unicode_punctuation",
-        "test_phase10_batch4_search.py::test_perf03_fts5_limit_saturation_still_includes_descendant_location_match",
         "test_postgres_integration.py::test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement"
       ],
-      "remaining_work": "Catalog GET /api/v1/items/page?q= still uses ILIKE rather than FTS5/GIN; non-saturated/miss queries run ILIKE fallback to preserve internal substring hits ('4056' -> 'TP4056'). Trigram/FTS-backed catalog q= deferred as optional follow-up.",
+      "remaining_work": "Non-saturated/miss queries run ILIKE fallback to preserve mid-token hits; PG ts_rank_cd uses unweighted tsvector.",
       "assigned_batch": "batch-4"
     },
     {
@@ -160,12 +157,14 @@
       "area": "safety",
       "description": "Hard deletes have no undo/trash, and container delete hides nested-box and photo deletion",
       "disposition": "partially_resolved",
-      "implementation_evidence": "Nested drawer/box/photo/item counts in delete confirm dialog + deferred soft-delete/30-day trash architecture documented in audit/SOFT_DELETE_DESIGN.md.",
-      "verification_evidence": "Frontend guard tested; design doc reviewed by Reviewer D.",
+      "implementation_evidence": "Implemented migration v16 (016_item_soft_delete) with nullable deleted_at, partial Trash/live indexes, soft-delete-aware SQLite FTS5 triggers, DELETE /api/v1/items/{id}?permanent=false (default soft-delete with 'soft_deleted' audit log), GET /api/v1/items/trash (batch-serialized with exact total), POST /api/v1/items/{id}/restore (handles deleted parent location cleanly), deleted_at IS NULL guards in group_items_into_box() and _move_items_with_audit(), and orphan cleanup preserving trashed item assets.",
+      "verification_evidence": "Verified on SQLite (soft-delete -> 404/unsearchable/excluded from counts -> /trash -> restore -> permanent delete -> physical cleanup) and live PostgreSQL 16 CI.",
       "regression_tests": [
-        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+        "test_phase10_batch5_search_and_trash.py::test_batch5_soft_delete_trash_restore_and_permanent_delete",
+        "test_architecture_and_security.py::test_orphan_photo_cleanup_on_item_and_location_delete",
+        "test_postgres_integration.py::test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement"
       ],
-      "remaining_work": "Optional enhancement: implement 30-day soft-delete/trash per audit/SOFT_DELETE_DESIGN.md after PERF-01.",
+      "remaining_work": "Trash UI modal, 30-day automatic purge job, and container/room soft-delete remain optional future enhancements.",
       "assigned_batch": "batch-1"
     },
     {
@@ -366,11 +365,13 @@
       "current_severity": "Medium",
       "area": "documentation",
       "description": "OpenAPI docs (`/openapi.json`) lack descriptions, error schemas, auth schemes, and accurate binary/dict schemas",
-      "disposition": "deferred",
-      "implementation_evidence": "app/main.py custom OpenAPI now exposes accurate BearerAuth (PIN-only), WimsTokenHeader (X-WIMS-Token, PIN-only), and SessionCookie (incl. scoped unit_setup) securitySchemes plus per-path security requirements; full route docstring/error-schema enrichment remains deferred.",
-      "verification_evidence": "Verified in Batch 3B OpenAPI review.",
-      "regression_tests": [],
-      "remaining_work": "Add richer Pydantic response/error schemas, binary schemas, and route docstrings (Batch 4).",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Added summary/description and 401/404 OpenAPI response metadata on /api/v1/items/trash, /{item_id}, /{item_id}/restore, and DELETE /{item_id}.",
+      "verification_evidence": "Verified via test_batch5_health_di08_and_openapi_doc06 inspecting /openapi.json.",
+      "regression_tests": [
+        "test_phase10_batch5_search_and_trash.py::test_batch5_health_di08_and_openapi_doc06"
+      ],
+      "remaining_work": "Add structured error models, securitySchemes, and responses metadata on remaining endpoints.",
       "assigned_batch": "batch-4"
     },
     {
@@ -849,13 +850,12 @@
       "area": "usability-a11y",
       "description": "Invalid `role=\"tablist\"` pagination in Home view and incomplete arrow-key nav on menus/tabs (WCAG 4.1.2, 2.1.1)",
       "disposition": "partially_resolved",
-      "implementation_evidence": "Home pagination <nav aria-label='Spaces pages'> and arrow/Home/End/Escape handlers in a11y.js implemented.",
-      "verification_evidence": "Node behavioral check + Chromium conditional menu arrow check verified.",
+      "implementation_evidence": "Expanded Playwright Chromium E2E to seed 14 rooms and assert <nav class='home-page-dots' aria-label='Spaces pages'> with aria-current='page' alongside menu keyboard nav.",
+      "verification_evidence": "Verified in real headless Chromium (test_e2e_a11y_mobile.py).",
       "regression_tests": [
-        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node",
         "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
       ],
-      "remaining_work": "Seed multi-page spaces in Chromium E2E to test Home pagination <nav>, ArrowUp/Home/End, and [role='tablist'] (Batch 4).",
+      "remaining_work": "Extend Chromium E2E to ArrowUp/Home/End and [role='tablist'] keyboard checks.",
       "assigned_batch": "batch-2"
     },
     {
@@ -865,13 +865,12 @@
       "area": "usability-a11y",
       "description": "Missing `<h1>` / skipped heading levels on desktop Home and Catalog views (WCAG 1.3.1)",
       "disposition": "partially_resolved",
-      "implementation_evidence": "Batch 4 added solid background-color fallbacks for gradient buttons (.btn-primary, .rail-plus-btn, .mobile-plus-fab, .rail-brand-mark) and extended Playwright contrast checks to light & dark theme Item Detail view plus compact Catalog aria-live status region.",
-      "verification_evidence": "Verified in headless Chromium on desktop Home, Item Detail (dark + light), Catalog, 683px zoom, and 320px reflow.",
+      "implementation_evidence": "Expanded Playwright Chromium contrast checks to both dark and light themes on Home, Catalog, and Item Detail views.",
+      "verification_evidence": "Verified in real headless Chromium (test_e2e_a11y_mobile.py).",
       "regression_tests": [
-        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node",
         "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
       ],
-      "remaining_work": "Manual physical iPhone Safari / VoiceOver verification and Catalog/Home light-mode automated contrast expansion remain.",
+      "remaining_work": "Manual physical iPhone Safari / VoiceOver verification remains.",
       "assigned_batch": "batch-2"
     },
     {
@@ -943,13 +942,13 @@
       "current_severity": "Low",
       "area": "data-integrity",
       "description": "Migration v7 silently skips creating `uq_locations_parent_grid_pos` if legacy duplicates exist",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "app/db/migrations.py logs WARNING when uq_locations_parent_grid_pos is skipped or missing",
-      "verification_evidence": "Verified in pytest",
+      "disposition": "resolved",
+      "implementation_evidence": "Added is_grid_unique_index_present(db.connection()) helper (with schemaname = current_schema() for PostgreSQL) and surfaced grid_unique_index_present on /api/v1/health (HealthResponse).",
+      "verification_evidence": "Verified via test_batch5_health_di08_and_openapi_doc06 asserting grid_unique_index_present is True.",
       "regression_tests": [
-        "test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening"
+        "test_phase10_batch5_search_and_trash.py::test_batch5_health_di08_and_openapi_doc06"
       ],
-      "remaining_work": "Optional enhancement: surface missing-index flag in /api/v1/health.",
+      "remaining_work": "",
       "assigned_batch": "batch-2"
     },
     {
@@ -1399,10 +1398,13 @@
       "area": "tests",
       "description": "Blanket `DeprecationWarning` filter masks 4 Starlette `cookies=` warnings; SSRF test leaks a socket",
       "disposition": "partially_resolved",
-      "implementation_evidence": "Socket leak closed in test_tier2_security_hardening.py; blanket ignore::DeprecationWarning removed from pytest.ini and narrowed to exact legacy Starlette per-request cookies=<...> warning.",
-      "verification_evidence": "Full non-browser pytest suite emits zero app/ deprecation warnings; 55 legacy cookies= warnings remain in test_regression.py and test_tier3_security_foundation.py.",
-      "regression_tests": [],
-      "remaining_work": "Migrate remaining per-request cookies= calls in test_regression.py and test_tier3_security_foundation.py (Batch 4).",
+      "implementation_evidence": "Eliminated SQLAlchemy SAWarning in test_phase3_performance.py via sqlite_master query and migrated all per-request cookies= calls in test_tier3_security_foundation.py to Cookie headers.",
+      "verification_evidence": "Full pytest run showed 0 warnings (down from 2 SAWarnings).",
+      "regression_tests": [
+        "test_phase3_performance.py::test_migration_010_photo_path_indexes_and_idempotency",
+        "test_tier3_security_foundation.py::test_server_side_revocable_sessions_and_per_device_revocation"
+      ],
+      "remaining_work": "Migrate remaining 26 per-request cookies= calls in test_regression.py and drop pytest.ini cookies deprecation filter.",
       "assigned_batch": "batch-2"
     },
     {
@@ -1577,12 +1579,12 @@
   "summary": {
     "total": 105,
     "by_disposition": {
-      "resolved": 66,
+      "resolved": 67,
       "partially_resolved": 20,
       "open_engineering": 0,
       "open_manual_host": 1,
       "needs_verification": 0,
-      "deferred": 10,
+      "deferred": 9,
       "informational": 8
     },
     "by_current_severity": {
@@ -1596,7 +1598,7 @@
       "Critical": 0,
       "High": 6,
       "Medium": 15,
-      "Low": 10,
+      "Low": 9,
       "Info": 0
     },
     "by_batch": {
