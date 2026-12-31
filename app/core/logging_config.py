@@ -8,6 +8,7 @@ import sys
 import threading
 from typing import Any, Optional
 from app.core.config import settings
+from app.core.isolation import is_isolated_mode_enabled, validate_isolated_paths
 
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
 _SESSION_TOKEN_LOG_RE = re.compile(r"((?:/|-)sessions/)(?!active(?:/|$))[A-Za-z0-9_\-]+")
@@ -25,6 +26,12 @@ class RequestIdFilter(logging.Filter):
 
 def configure_logging() -> logging.Logger:
     logger = logging.getLogger("wims")
+    if is_isolated_mode_enabled():
+        validate_isolated_paths(
+            settings.BASE_DIR,
+            data_dir=settings.DATA_DIR,
+            log_dir=settings.LOG_DIR,
+        )
     settings.LOG_DIR.mkdir(parents=True, exist_ok=True)
     target_log_file = (settings.LOG_DIR / "wims.log").resolve()
 

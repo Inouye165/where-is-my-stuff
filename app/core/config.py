@@ -3,9 +3,15 @@ from pathlib import Path
 from typing import List, Optional
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field
+from app.core.isolation import (
+    is_isolated_mode_enabled,
+    should_skip_dotenv,
+    validate_isolated_paths,
+)
 
 BASE_DIR_DEFAULT = Path(__file__).resolve().parent.parent.parent
-load_dotenv(BASE_DIR_DEFAULT / ".env", override=False)
+if not should_skip_dotenv():
+    load_dotenv(BASE_DIR_DEFAULT / ".env", override=False)
 
 
 def _parse_origins(raw: str) -> List[str]:
@@ -157,6 +163,16 @@ class Settings(BaseModel):
         return Path(raw)
 
     def init_directories(self) -> None:
+        if is_isolated_mode_enabled():
+            validate_isolated_paths(
+                self.BASE_DIR,
+                data_dir=self.DATA_DIR,
+                log_dir=self.LOG_DIR,
+                database_url=self.DATABASE_URL,
+                upload_dir=self.UPLOAD_DIR,
+                backup_dir=self.BACKUP_DIR,
+                certs_dir=self.CERTS_DIR,
+            )
         for directory in (
             self.DATA_DIR,
             self.UPLOAD_DIR,
@@ -171,3 +187,13 @@ class Settings(BaseModel):
 
 
 settings = Settings()
+if is_isolated_mode_enabled():
+    validate_isolated_paths(
+        settings.BASE_DIR,
+        data_dir=os.getenv("DATA_DIR"),
+        log_dir=os.getenv("LOG_DIR"),
+        database_url=settings.DATABASE_URL,
+        upload_dir=settings.UPLOAD_DIR,
+        backup_dir=settings.BACKUP_DIR,
+        certs_dir=settings.CERTS_DIR,
+    )

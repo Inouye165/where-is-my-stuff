@@ -1,11 +1,10 @@
 from pathlib import Path
 import os
-import shutil
-import tempfile
 
-_SESSION_TEMP_DIR = Path(tempfile.mkdtemp())
-os.environ.setdefault("DATA_DIR", str(_SESSION_TEMP_DIR))
-os.environ.setdefault("LOG_DIR", str(_SESSION_TEMP_DIR / "logs"))
+from app.core.isolation import prepare_isolated_environment
+
+_ISOLATED_ENV = prepare_isolated_environment(prefix="wims_pytest_")
+_SESSION_TEMP_DIR = _ISOLATED_ENV.root
 
 from fastapi.testclient import TestClient  # noqa: E402
 import pytest  # noqa: E402
@@ -59,14 +58,15 @@ def setup_test_directories():
         "VISION_PROVIDER",
     ):
         os.environ.pop(env_key, None)
-    root = _SESSION_TEMP_DIR
-    settings.DATA_DIR = root
-    settings.UPLOAD_DIR = root / "uploads"
-    settings.ORIGINALS_DIR = settings.UPLOAD_DIR / "originals"
-    settings.THUMBNAILS_DIR = settings.UPLOAD_DIR / "thumbnails"
-    settings.ATTACHMENTS_DIR = settings.UPLOAD_DIR / "attachments"
-    settings.BACKUP_DIR = root / "backups"
-    settings.LOG_DIR = root / "logs"
+    root = _ISOLATED_ENV.root
+    settings.DATA_DIR = _ISOLATED_ENV.data_dir
+    settings.UPLOAD_DIR = _ISOLATED_ENV.upload_dir
+    settings.ORIGINALS_DIR = _ISOLATED_ENV.originals_dir
+    settings.THUMBNAILS_DIR = _ISOLATED_ENV.thumbnails_dir
+    settings.ATTACHMENTS_DIR = _ISOLATED_ENV.attachments_dir
+    settings.BACKUP_DIR = _ISOLATED_ENV.backup_dir
+    settings.CERTS_DIR = _ISOLATED_ENV.certs_dir
+    settings.LOG_DIR = _ISOLATED_ENV.log_dir
     settings.ALLOWED_HOSTS = ["testserver"]
     settings.CORS_ALLOWED_ORIGINS = []
     settings.PUBLIC_BASE_URL = None
@@ -91,7 +91,7 @@ def setup_test_directories():
         if isinstance(handler, RotatingFileHandler):
             wims_logger.removeHandler(handler)
             handler.close()
-    shutil.rmtree(_SESSION_TEMP_DIR, ignore_errors=True)
+    _ISOLATED_ENV.cleanup()
 
 
 @pytest.fixture()
