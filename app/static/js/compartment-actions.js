@@ -10,7 +10,7 @@ import { pluralize, sanitizePhotoUrl, showToast } from './dom.js';
 import { openRapidEntryModal, parseJsonInventoryInput } from './rapid-entry-modal.js';
 import { compressImageFile } from './photo-compress.js';
 import { navToDrawer, renderCurrentWorkspace } from './router.js';
-import { getLocType, loadAllData, state } from './state.js';
+import { ensureSubtreeItemsLoaded, getLocType, loadAllData, state } from './state.js';
 
 const NOUN_BY_LOC_TYPE = {
   compartment: 'compartment',
@@ -214,6 +214,7 @@ export async function quickAddItemsToCompartment(locationId, rawInput) {
   const jsonResult = parseJsonInventoryInput(raw);
   try {
     if (jsonResult && jsonResult.items.length > 0) {
+      await ensureSubtreeItemsLoaded(safeId).catch(() => {});
       const existing = state.items.filter(i => Number(i.location_id) === safeId);
       const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       const itemsToCreate = [];

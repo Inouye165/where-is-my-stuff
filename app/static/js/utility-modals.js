@@ -21,6 +21,7 @@ import {
   triggerRapidPhotoAndScan
 } from './rapid-entry-modal.js';
 import {
+  ensureSubtreeItemsLoaded,
   formatHumanPath,
   getLocType,
   isUnknownPlaceholder,
@@ -497,6 +498,16 @@ export function openGroupIntoBoxModal(parentLocationId, options = {}) {
 
   const createOnly = Boolean(options.createOnly);
   const looseItems = state.items.filter(i => i.location_id === parentId);
+  if (!createOnly) {
+    void ensureSubtreeItemsLoaded(parentId).then(() => {
+      if (groupBoxModalState.parentId !== parentId || groupBoxModalState.createOnly) return;
+      const refreshed = state.items.filter(i => Number(i.location_id) === parentId);
+      if (refreshed.length !== looseItems.length) {
+        groupBoxModalState.selectedItemIds = new Set(refreshed.map(i => Number(i.id)));
+        renderGroupBoxItemsChecklist();
+      }
+    }).catch(() => {});
+  }
   const childBoxes = (parentLoc.children || []).filter(c => !isUnknownPlaceholder(c));
   const parentPhotoUrl = sanitizePhotoUrl(
     parentLoc.photos?.[0]?.photo_path || parentLoc.container_photo || ''

@@ -1848,7 +1848,20 @@ export async function saveGridDesigner() {
   const removedSlots = initialSlots.filter(s => s.id && !keptOrMergedIds.has(Number(s.id)));
   if (removedSlots.length > 0) {
     const removedIdSet = new Set(removedSlots.map(s => Number(s.id)));
-    const movedItems = (state.items || []).filter(it => removedIdSet.has(Number(it.location_id))).length;
+    let movedItems = 0;
+    let allHaveCounts = true;
+    for (const rid of removedIdSet) {
+      const loc = state.locationMap.get(rid);
+      if (loc && typeof loc.total_item_count === 'number') {
+        movedItems += loc.total_item_count;
+      } else {
+        allHaveCounts = false;
+      }
+    }
+    if (!allHaveCounts) {
+      const fallback = (state.items || []).filter(it => removedIdSet.has(Number(it.location_id))).length;
+      movedItems = Math.max(movedItems, fallback);
+    }
     let deletedPhotos = 0;
     for (const rid of removedIdSet) {
       const loc = state.locationMap.get(rid);

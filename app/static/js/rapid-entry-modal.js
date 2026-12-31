@@ -16,6 +16,7 @@ import {
 import { openDesktopFilePickerDirect, openLocationPhoneCaptureModal, requestPhotoForInput, registerDesktopPhotoHandler } from './phone-capture.js';
 import { compressImageFile, uploadPhotoAndGetPath } from './photo-compress.js';
 import {
+  ensureSubtreeItemsLoaded,
   formatHumanPath,
   getLocType,
   isUnknownPlaceholder,
@@ -852,6 +853,18 @@ function renderRapidAiResults(items, message, locId = null) {
   }
 
   const targetLocId = locId || parseInt(document.getElementById('rapid-location-select')?.value, 10) || null;
+  if (targetLocId && rapidSaveMode === 'separate') {
+    const locNode = state.locationMap.get(Number(targetLocId));
+    const expectedCount = typeof locNode?.item_count === 'number' ? locNode.item_count : null;
+    const cachedCount = state.items.filter(it => Number(it.location_id) === Number(targetLocId)).length;
+    if (expectedCount !== null && expectedCount > cachedCount && !items._wimsDupChecked) {
+      void ensureSubtreeItemsLoaded(targetLocId).then(() => {
+        const tagged = (items || []).slice();
+        tagged._wimsDupChecked = true;
+        renderRapidAiResults(tagged, message, targetLocId);
+      }).catch(() => {});
+    }
+  }
   const existingInBin = (targetLocId && rapidSaveMode === 'separate')
     ? state.items.filter(it => Number(it.location_id) === Number(targetLocId))
     : [];

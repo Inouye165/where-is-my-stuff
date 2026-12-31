@@ -876,7 +876,7 @@ export function renderNeedsHomeView() {
   workspace.classList.remove('is-home-canvas', 'is-unit-view');
   workspace.scrollTop = 0;
 
-  const unassignedContainers = getUnassignedContainers();
+  const { unassignedContainers, looseItemsCount } = getNeedsHomeCounts();
   const unassignedItems = getUnassignedLooseItems();
 
   const headerActions = `
@@ -888,7 +888,7 @@ export function renderNeedsHomeView() {
     </button>
   `;
 
-  if (unassignedContainers.length === 0 && unassignedItems.length === 0) {
+  if (unassignedContainers.length === 0 && unassignedItems.length === 0 && looseItemsCount === 0) {
     state.needsHomeIndex = 0;
     workspace.innerHTML = `
       <div class="workspace-inner">
@@ -1020,10 +1020,11 @@ export async function quickMoveContainerToRoom(containerId, roomId, roomName, em
     showToast(`Moved "${container ? container.name : 'Container'}" to ${roomName}`);
     await loadAllData();
 
+    const { unassignedContainers: remContainers, looseItemsCount: remLoose } = getNeedsHomeCounts();
     if (
       state.currentView === 'needs-home' &&
-      getUnassignedContainers().length === 0 &&
-      getUnassignedLooseItems().length === 0
+      remContainers.length === 0 &&
+      remLoose === 0
     ) {
       navToHome();
     }

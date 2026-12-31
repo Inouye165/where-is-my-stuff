@@ -1286,13 +1286,13 @@ export async function loadAllData({ forceFull = false } = {}) {
 
       // Scoped refresh of ONLY the active view's items (never downloads all 10k items on Home).
       if ((state.currentView === 'room' || state.currentView === 'unit' || state.currentView === 'drawer') && state.currentLocationId) {
-        await ensureSubtreeItemsLoaded(state.currentLocationId, { force: true }).catch(() => {});
+        await ensureSubtreeItemsLoaded(state.currentLocationId, { force: true }).catch(() => { });
       } else if (state.currentView === 'item' && state.currentLocationId) {
-        await ensureItemLoaded(state.currentLocationId, { force: true }).catch(() => {});
+        await ensureItemLoaded(state.currentLocationId, { force: true }).catch(() => { });
       } else if (state.currentView === 'needs-home') {
         const unknownLoc = getUnassignedLocationNode();
         if (unknownLoc) {
-          await ensureSubtreeItemsLoaded(unknownLoc.id, { force: true }).catch(() => {});
+          await ensureSubtreeItemsLoaded(unknownLoc.id, { force: true }).catch(() => { });
         }
       } else if (state.activeTab === 'items' && typeof state.onCatalogRefresh === 'function') {
         if (typeof state.onWorkspaceRefresh === 'function') state.onWorkspaceRefresh();
