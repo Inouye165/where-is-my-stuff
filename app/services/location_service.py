@@ -619,11 +619,53 @@ class LocationService:
         return [snapshot.to_read(loc) for loc in snapshot.loc_by_id.values()]
 
     @staticmethod
-    def _assemble_tree_map(snapshot: LocationHierarchySnapshot) -> Tuple[Dict[int, LocationTree], List[LocationTree]]:
+    def _assemble_tree_map(
+        snapshot: LocationHierarchySnapshot,
+        *,
+        include_breadcrumbs: bool = True,
+    ) -> Tuple[Dict[int, LocationTree], List[LocationTree]]:
         node_map: Dict[int, LocationTree] = {}
         for loc in snapshot.loc_by_id.values():
-            read_model = snapshot.to_read(loc)
-            node_map[loc.id] = LocationTree(**read_model.model_dump(), children=[])
+            children_rows = snapshot.children_by_parent.get(loc.id, [])
+            loc_photos = [
+                LocationPhotoRead.model_construct(
+                    id=p.id,
+                    location_id=p.location_id,
+                    photo_path=p.photo_path,
+                    thumbnail_path=p.thumbnail_path,
+                    caption=p.caption,
+                    photo_type=p.photo_type,
+                    created_at=p.created_at,
+                )
+                for p in snapshot.photos_by_location.get(loc.id, [])
+            ]
+            node_map[loc.id] = LocationTree.model_construct(
+                id=loc.id,
+                name=loc.name,
+                label=loc.label,
+                placement=loc.placement,
+                description=loc.description,
+                location_type=loc.location_type,
+                parent_id=loc.parent_id,
+                container_photo=loc.container_photo,
+                context_photo=loc.context_photo,
+                photos=loc_photos,
+                grid_rows=loc.grid_rows,
+                grid_cols=loc.grid_cols,
+                grid_config=loc.grid_config,
+                grid_row=loc.grid_row,
+                grid_col=loc.grid_col,
+                grid_row_span=loc.grid_row_span,
+                grid_col_span=loc.grid_col_span,
+                full_path=snapshot.full_path_for(loc.id) if include_breadcrumbs else "",
+                breadcrumbs=snapshot.breadcrumbs_for(loc.id) if include_breadcrumbs else [],
+                item_count=snapshot.direct_counts.get(loc.id, 0),
+                total_item_count=snapshot.total_items_for(loc.id),
+                child_count=len(children_rows),
+                created_at=loc.created_at,
+                updated_at=loc.updated_at,
+                children=[],
+            )
 
         roots: List[LocationTree] = []
         for loc in snapshot.loc_by_id.values():
@@ -635,9 +677,9 @@ class LocationService:
         return node_map, roots
 
     @classmethod
-    def get_tree(cls, db: Session) -> List[LocationTree]:
+    def get_tree(cls, db: Session, *, include_breadcrumbs: bool = True) -> List[LocationTree]:
         snapshot = cls.build_snapshot(db, include_counts=True)
-        _, roots = cls._assemble_tree_map(snapshot)
+        _, roots = cls._assemble_tree_map(snapshot, include_breadcrumbs=include_breadcrumbs)
         return roots
 
     @classmethod

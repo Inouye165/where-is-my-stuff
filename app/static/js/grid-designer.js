@@ -89,7 +89,7 @@ export function getSlotPhotos(drawer) {
     item => Number(item.location_id) === Number(drawer.id)
   );
   for (const it of directItems) {
-    const itemImg = sanitizePhotoUrl(it.item_photo || '');
+    const itemImg = sanitizePhotoUrl(it.item_thumbnail || it.item_photo || '');
     if (itemImg && !itemImg.includes('_crop_')) {
       pushEntry({
         url: itemImg,

@@ -141,6 +141,7 @@ class ItemRead(BaseModel):
     unit: Optional[str] = "pcs"
     serial_or_part_number: Optional[str] = None
     item_photo: Optional[str] = None
+    item_thumbnail: Optional[str] = None
     location_id: Optional[int] = None
     placement: Optional[str] = None
     status: str = "stored"
@@ -151,7 +152,7 @@ class ItemRead(BaseModel):
     location_name: Optional[str] = None
     location_full_path: Optional[str] = None
     location_breadcrumbs: List[Breadcrumb] = Field(default_factory=list)
-    location_photos: LocationPhotos = Field(default_factory=LocationPhotos)
+    location_photos: Optional[LocationPhotos] = Field(default_factory=LocationPhotos)
 
     model_config = ConfigDict(from_attributes=True)
 

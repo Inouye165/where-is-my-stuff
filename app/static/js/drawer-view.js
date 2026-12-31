@@ -1311,7 +1311,7 @@ function getCleanDrawerItemMeta(item) {
 function renderDrawerItemCard(item, mode = 'list') {
   const safeId = Number(item.id);
   const qty = item.quantity === null || item.quantity === undefined ? 1 : Number(item.quantity);
-  const thumb = sanitizePhotoUrl(item.item_photo || '');
+  const thumb = sanitizePhotoUrl(item.item_thumbnail || item.item_photo || '');
   const metaParts = getCleanDrawerItemMeta(item, qty);
   const isInlineRenaming = drawerInlineRenameId === safeId;
   const qtyChipHtml = qty > 1 ? `<span class="drawer-item-qty-chip">Qty ${qty}</span>` : '';

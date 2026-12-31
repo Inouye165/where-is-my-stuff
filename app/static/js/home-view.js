@@ -705,7 +705,7 @@ export function renderHomeSearchPanel() {
     <div class="search-panel-list">
       ${matchingItems.slice(0, 12).map(item => {
     const hier = getLocationHierarchy(item.location_id);
-    const safePhoto = sanitizePhotoUrl(item.item_photo);
+    const safePhoto = sanitizePhotoUrl(item.item_thumbnail || item.item_photo);
     const safeItemId = Number(item.id);
     return `
           <button type="button" class="search-result-row" data-action="navToItem" ${dataArgsAttr([safeItemId])}>
@@ -779,7 +779,7 @@ export function renderHomeRightColumn() {
 
   const renderMiniItemRow = item => {
     const hier = getLocationHierarchy(item.location_id);
-    const safePhoto = sanitizePhotoUrl(item.item_photo);
+    const safePhoto = sanitizePhotoUrl(item.item_thumbnail || item.item_photo);
     const safeItemId = Number(item.id);
     return `
       <button type="button" class="right-col-item-row" data-action="navToItem" ${dataArgsAttr([safeItemId])}>
@@ -914,8 +914,8 @@ export function renderNeedsHomeView() {
     const isLeafBox = ['box', 'kit', 'bin', 'drawer', 'cubby', 'compartment'].includes(ltype)
       && (!Array.isArray(c.children) || c.children.length === 0);
     const photo = sanitizePhotoUrl(
-      c.container_photo
-      || (Array.isArray(c.photos) && c.photos[0]?.thumbnail_path)
+      (Array.isArray(c.photos) && c.photos[0]?.thumbnail_path)
+      || c.container_photo
       || (Array.isArray(c.photos) && c.photos[0]?.photo_path)
       || c.context_photo
       || ''

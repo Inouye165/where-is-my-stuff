@@ -242,8 +242,13 @@ class RequestContextMiddleware:
                     )
                 if effective_https:
                     resp_headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-                if lower_path == "/sw.js":
+                if (
+                    lower_path in ("/", "/sw.js")
+                    or lower_path.endswith((".html", ".js", ".css"))
+                ):
                     resp_headers["Cache-Control"] = "no-cache"
+                elif lower_path.startswith(("/icons/", "/uploads/")):
+                    resp_headers.setdefault("Cache-Control", "public, max-age=86400")
                 if lower_path.startswith("/uploads/attachments/") and lower_path.endswith(
                     _DOWNLOAD_ONLY_ATTACHMENT_EXTS
                 ):

@@ -114,6 +114,7 @@ def list_items_page(
     sort: ItemSortOrder = Query(default=ItemSortOrder.last_seen_desc, description="Whitelisted sort order"),
     limit: int = Query(default=100, ge=1, le=200),
     cursor: Optional[str] = Query(default=None, max_length=256),
+    include_breadcrumbs: bool = Query(default=True, description="Include repeated breadcrumb chains and empty location_photos"),
     db: Session = Depends(get_db, scope="function"),
 ) -> ItemPageResponse:
     status_val = item_status.value if item_status is not None else None
@@ -125,6 +126,7 @@ def list_items_page(
         sort=sort,
         limit=limit,
         cursor=cursor,
+        include_breadcrumbs=include_breadcrumbs,
     )
 
 

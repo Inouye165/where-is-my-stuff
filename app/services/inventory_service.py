@@ -34,11 +34,39 @@ from app.services.quick_entry_parser import parse_quick_entry_lines as _parse_qu
 
 class InventoryService:
     @classmethod
-    def _serialize_with_snapshot(cls, item: Item, snapshot: LocationHierarchySnapshot) -> ItemRead:
+    def _resolve_item_thumbnail(cls, item_photo: Optional[str]) -> Optional[str]:
+        if not item_photo:
+            return None
+        if item_photo.startswith("/uploads/originals/"):
+            stem = Path(item_photo).stem
+            thumb_rel = f"/uploads/thumbnails/{stem}_thumb.webp"
+            try:
+                from app.core.config import settings
+
+                if (settings.THUMBNAILS_DIR / f"{stem}_thumb.webp").is_file():
+                    return thumb_rel
+            except OSError:
+                pass
+        return item_photo
+
+    @classmethod
+    def _serialize_with_snapshot(
+        cls,
+        item: Item,
+        snapshot: LocationHierarchySnapshot,
+        *,
+        include_breadcrumbs: bool = True,
+    ) -> ItemRead:
         loc_id = item.location_id
         loc = snapshot.loc_by_id.get(loc_id) if loc_id is not None else None
-        crumbs = snapshot.breadcrumbs_for(loc.id) if loc else []
-        loc_photos = snapshot.inherited_photos_for(loc.id) if loc else LocationPhotos()
+        if include_breadcrumbs:
+            crumbs = snapshot.breadcrumbs_for(loc.id) if loc else []
+            full_path = snapshot.full_path_for(loc.id) if loc else None
+            loc_photos: Optional[LocationPhotos] = snapshot.inherited_photos_for(loc.id) if loc else LocationPhotos()
+        else:
+            crumbs = []
+            full_path = None
+            loc_photos = None
 
         return ItemRead(
             id=item.id,
@@ -50,6 +78,7 @@ class InventoryService:
             unit=item.unit,
             serial_or_part_number=item.serial_or_part_number,
             item_photo=item.item_photo,
+            item_thumbnail=cls._resolve_item_thumbnail(item.item_photo),
             status=getattr(item, "status", "stored") or "stored",
             status_note=getattr(item, "status_note", None),
             location_id=item.location_id,
@@ -58,20 +87,29 @@ class InventoryService:
             created_at=item.created_at,
             updated_at=item.updated_at,
             location_name=loc.name if loc else None,
-            location_full_path=snapshot.full_path_for(loc.id) if loc else None,
+            location_full_path=full_path,
             location_breadcrumbs=crumbs,
             location_photos=loc_photos,
         )
 
     @classmethod
-    def serialize_many(cls, db: Session, items: List[Item]) -> List[ItemRead]:
+    def serialize_many(
+        cls,
+        db: Session,
+        items: List[Item],
+        *,
+        include_breadcrumbs: bool = True,
+    ) -> List[ItemRead]:
         if not items:
             return []
         loc_ids = [it.location_id for it in items if it.location_id is not None]
         snapshot = location_service.build_scoped_snapshot(
             db, loc_ids, include_counts=False, include_photos=False
         )
-        return [cls._serialize_with_snapshot(it, snapshot) for it in items]
+        return [
+            cls._serialize_with_snapshot(it, snapshot, include_breadcrumbs=include_breadcrumbs)
+            for it in items
+        ]
 
     @classmethod
     def to_read_schema(cls, item: Item, db: Session) -> ItemRead:
@@ -130,6 +168,7 @@ class InventoryService:
         sort: ItemSortOrder = ItemSortOrder.last_seen_desc,
         limit: int = 100,
         cursor: Optional[str] = None,
+        include_breadcrumbs: bool = True,
     ) -> ItemPageResponse:
         rows, total, next_cursor, has_more = item_repository.list_page(
             db,
@@ -141,7 +180,7 @@ class InventoryService:
             cursor=cursor,
         )
         return ItemPageResponse(
-            items=cls.serialize_many(db, rows),
+            items=cls.serialize_many(db, rows, include_breadcrumbs=include_breadcrumbs),
             total=total,
             limit=limit,
             next_cursor=next_cursor,

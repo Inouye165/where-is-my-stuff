@@ -958,7 +958,7 @@ export function renderMobileStorageUnitView(unitId) {
 
 function renderMobileDrawerItemRow(item) {
   const safeId = Number(item.id);
-  const photo = sanitizePhotoUrl(item.item_photo || '');
+  const photo = sanitizePhotoUrl(item.item_thumbnail || item.item_photo || '');
   const hasQty = item.quantity !== null && item.quantity !== undefined;
   const metaParts = [];
   if (hasQty) metaParts.push(`${Number(item.quantity)} ${item.unit || 'pcs'}`);
