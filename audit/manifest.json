@@ -74,11 +74,15 @@
       "current_severity": "High",
       "area": "performance",
       "description": "SPA eagerly fetches the entire inventory on boot and after every mutation (69 callers)",
-      "disposition": "deferred",
-      "implementation_evidence": "Not yet changed (69 loadAllData() callers remain)",
-      "verification_evidence": "Baseline benchmark planned in Batch 3",
-      "regression_tests": [],
-      "remaining_work": "Replace eager loadAllData() with incremental cache updates & server pagination (Batch 4).",
+      "disposition": "resolved",
+      "implementation_evidence": "Replaced eager full-inventory sweep with scoped bootstrapInventory() (GET /api/v1/locations/tree?include_breadcrumbs=false + GET /api/v1/items/summary), bounded LRU subtree/item loaders with request coalescing & per-request/epoch guards, zero-reload incremental upsertItemInState()/removeItemFromState() for single-item CRUD, and scoped loadAllData({ forceFull = false }) default. Documented all 71 original loadAllData() occurrences across 18 JS modules in audit/LOAD_ALL_DATA_DISPOSITION.md. Bumped sw.js CACHE_NAME to wims-shell-v77.",
+      "verification_evidence": "Verified via Node 22 behavioral tests, real Playwright Chromium E2E (Home <=3 GETs, 0 reload GETs on rename, expired session state clear), and 100/1k/10k/25k benchmarks (10k scoped initial load: 2 reqs / 5 SQL / 0.70 MB decoded / 24.66 KB wire / 68.99 ms p50 vs legacy 51 reqs / 203 SQL / 6.46 MB decoded / 271 KB wire / 1065.69 ms p50). Note: locations_tree JSON serialization (~61 ms at 1,254 locations) is tracked separately as a future optimization.",
+      "regression_tests": [
+        "test_phase10_batch4_scoped_state.py::test_perf01_scoped_bootstrap_incremental_counts_and_coalescing",
+        "test_e2e_batch4_scaling.py::test_e2e_batch4_scoped_load_zero_reload_edit_and_catalog_pagination",
+        "test_e2e_batch4_scaling.py::test_e2e_batch4_expired_session_clears_state_and_prompts_pin"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-4"
     },
     {
@@ -102,11 +106,19 @@
       "current_severity": "High",
       "area": "performance",
       "description": "Leading-wildcard `ILIKE '%...%'` search causes full table scans and 2.5\u20134.5s tail latency under concurrency",
-      "disposition": "deferred",
-      "implementation_evidence": "Still uses leading-wildcard ILIKE scan",
-      "verification_evidence": "Deferred per Batch 3 scope boundary",
-      "regression_tests": [],
-      "remaining_work": "Implement SQLite FTS5 & Postgres tsvector search (Batch 4).",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Added migration v15 (015_search_indexes_and_query_perf) with SQLite FTS5 virtual table items_fts (unicode61 tokenchars '-_.'), sync triggers (items_ai/items_ad/items_au), PostgreSQL expression GIN index ix_items_search_tsv_gin, hybrid search_items() with savepoint-protected FTS5/tsvector + compound '&' PG tsquery + Unicode \\w tokenization + preserved BM25 order + substring fallback, WARNING logs on fallback, and admin POST /api/v1/system/rebuild-search-index endpoint.",
+      "verification_evidence": "Verified SQLite FTS5 integrity-check, special-char safety, trigger sync, drop/rebuild recovery, backup/restore searchability, PG compound tsquery grouping, and live PG GIN integration tests. Benchmarks at 10k: search_common 50.83 ms, search_rare 21.52 ms, search_miss 20.24 ms; at 25k: search_miss 52.42 ms.",
+      "regression_tests": [
+        "test_phase10_batch4_search.py::test_perf03_representative_inventory_and_substring_searches",
+        "test_phase10_batch4_search.py::test_perf03_fts5_special_characters_and_injection_safe",
+        "test_phase10_batch4_search.py::test_perf03_fts5_trigger_sync_and_index_rebuild_recovery",
+        "test_phase10_batch4_search.py::test_perf03_backup_restore_remains_searchable",
+        "test_phase10_batch4_search.py::test_perf03_pg_tsquery_compound_grouping_and_unicode_punctuation",
+        "test_phase10_batch4_search.py::test_perf03_fts5_limit_saturation_still_includes_descendant_location_match",
+        "test_postgres_integration.py::test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement"
+      ],
+      "remaining_work": "Catalog GET /api/v1/items/page?q= still uses ILIKE rather than FTS5/GIN; non-saturated/miss queries run ILIKE fallback to preserve internal substring hits ('4056' -> 'TP4056'). Trigram/FTS-backed catalog q= deferred as optional follow-up.",
       "assigned_batch": "batch-4"
     },
     {
@@ -435,12 +447,13 @@
       "area": "modularity-architecture",
       "description": "Widespread repository bypass and inconsistent `db.commit()` ownership in `app/services/`",
       "disposition": "partially_resolved",
-      "implementation_evidence": "db.commit() ownership unified in Batch 3 (DI-06): zero db.commit() calls remain in app/services/ and capture_session_service uses db.begin_nested(); repository-vs-service query convention deferred to Batch 4.",
-      "verification_evidence": "Verified via DI-06 transaction ownership tests and Independent Reviewer A.",
+      "implementation_evidence": "db.commit() ownership unified in Batch 3 (DI-06); Batch 4 extracted dependency-free app/services/search_tokens.py to eliminate the deferred circular import between inventory_service and search_service, and added RebuildSearchIndexResult TypedDict removing type: ignore[arg-type].",
+      "verification_evidence": "Verified via DI-06 tests, Reviewer A, Reviewer F, and clean ruff/pytest runs.",
       "regression_tests": [
-        "test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes"
+        "test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes",
+        "test_phase10_batch4_search.py::test_perf03_fts5_trigger_sync_and_index_rebuild_recovery"
       ],
-      "remaining_work": "Decide repository-vs-service query convention in Batch 4.",
+      "remaining_work": "Broader repository-vs-service query convention cleanup remains for future modularity work.",
       "assigned_batch": "batch-3"
     },
     {
@@ -466,11 +479,15 @@
       "current_severity": "Medium",
       "area": "performance",
       "description": "Items catalog view renders all items synchronously into DOM with no pagination or input debounce",
-      "disposition": "deferred",
-      "implementation_evidence": "catalog-view.js renders all items without pagination/debounce",
-      "verification_evidence": "Deferred with PERF-01",
-      "regression_tests": [],
-      "remaining_work": "Paginate catalog view & debounce search input (Batch 4).",
+      "disposition": "resolved",
+      "implementation_evidence": "Rewrote app/static/js/catalog-view.js with server-side cursor pagination (50/page), 220ms debounced search, AbortController + sequence guard, rollback-safe cursorStack, disabled buttons during load, empty Page 2 recovery, compact #catalog-status-region aria-live announcement, role='group' + aria-pressed category pills, focus restoration, Label-in-Name fix, and GET /api/v1/items/summary + enhanced /api/v1/items/page filters.",
+      "verification_evidence": "Verified via Node 22 race test, Playwright Chromium E2E (65 items -> Page 1=50, Page 2=15, Prev=50, rapid search race), and benchmarks (catalog_page_50 p50: 8.11 ms at 100 items, 9.89 ms at 1k, 9.41 ms at 10k, 8.94 ms at 25k).",
+      "regression_tests": [
+        "test_phase10_batch4_pagination_and_auth.py::test_perf05_summary_endpoint_and_paginated_filters",
+        "test_phase10_batch4_scoped_state.py::test_perf05_catalog_cursor_stack_and_stale_response_rejection",
+        "test_e2e_batch4_scaling.py::test_e2e_batch4_scoped_load_zero_reload_edit_and_catalog_pagination"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-4"
     },
     {
@@ -848,13 +865,13 @@
       "area": "usability-a11y",
       "description": "Missing `<h1>` / skipped heading levels on desktop Home and Catalog views (WCAG 1.3.1)",
       "disposition": "partially_resolved",
-      "implementation_evidence": "Home & Catalog <h1> landmarks, heading hierarchy, unlabeled buttons, WCAG contrast heuristic, visible focus indicator & focus-not-obscured, modal focus trap/restore, 200% zoom, and 320px reflow tested in real Chromium.",
-      "verification_evidence": "Desktop dark-mode Home + Catalog <h1> + 683px zoom + 320px reflow verified in Chromium (0 overflow, 0 contrast errors on checked elements).",
+      "implementation_evidence": "Batch 4 added solid background-color fallbacks for gradient buttons (.btn-primary, .rail-plus-btn, .mobile-plus-fab, .rail-brand-mark) and extended Playwright contrast checks to light & dark theme Item Detail view plus compact Catalog aria-live status region.",
+      "verification_evidence": "Verified in headless Chromium on desktop Home, Item Detail (dark + light), Catalog, 683px zoom, and 320px reflow.",
       "regression_tests": [
         "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node",
         "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
       ],
-      "remaining_work": "Extend Chromium contrast/heading checks to light mode, Item Detail, and open modals (Batch 4).",
+      "remaining_work": "Manual physical iPhone Safari / VoiceOver verification and Catalog/Home light-mode automated contrast expansion remain.",
       "assigned_batch": "batch-2"
     },
     {
@@ -1093,11 +1110,14 @@
       "current_severity": "Low",
       "area": "performance",
       "description": "Query/index hygiene: redundant and unused indexes, per-page `COUNT(*)`, missing sort composite indexes",
-      "disposition": "deferred",
-      "implementation_evidence": "Redundant indexes, per-page COUNT(*), OR cursor scan remain",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Index hygiene & row-value cursor seek in Batch 4.",
+      "disposition": "resolved",
+      "implementation_evidence": "Added v15 composite sort/filter indexes (ix_items_lower_name_id, ix_items_qty_id, ix_items_category_id), include_total=false opt-out on keyset pages, and switched category filtering in _apply_item_filters() to exact case-insensitive equality so counts match pills and SQLite uses ix_items_category_id.",
+      "verification_evidence": "EXPLAIN QUERY PLAN asserts exact IX_ITEMS_LOWER_NAME_ID, IX_ITEMS_QTY_ID, and FTS5 VIRTUAL TABLE INDEX scans; benchmarked write overhead across 100/1k/10k/25k items (item_create sql_ms ~1.2 ms due to FTS5 insert trigger).",
+      "regression_tests": [
+        "test_phase10_batch4_pagination_and_auth.py::test_perf08_explain_query_plan_uses_v15_indexes",
+        "test_phase10_batch4_pagination_and_auth.py::test_perf05_summary_endpoint_and_paginated_filters"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-4"
     },
     {
@@ -1106,11 +1126,13 @@
       "current_severity": "Low",
       "area": "performance",
       "description": "Unnecessary threadpool hops on auth middleware and aggressive polling intervals",
-      "disposition": "deferred",
-      "implementation_evidence": "Unnecessary to_thread hops on PIN middleware & fast poll intervals remain",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Optimize PIN middleware & polling backoff in Batch 4.",
+      "disposition": "resolved",
+      "implementation_evidence": "Refactored SecurityAndRateLimitMiddleware to resolve resolve_request_identity() at most once per request (typed Optional[SessionIdentity]) and removed redundant threadpool hop on is_request_authorized(). Added document.hidden polling throttles across all 6 setInterval loops (app.js, document-studio.js, label-scan.js, phone-capture.js, unit-setup-wizard.js, label-capture-page.js) plus statusInFlight overlap guard in label-capture-page.js.",
+      "verification_evidence": "Verified via spy test asserting resolve_request_identity call count == 1 per authenticated request.",
+      "regression_tests": [
+        "test_phase10_batch4_pagination_and_auth.py::test_perf09_middleware_resolves_identity_once_per_request"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-4"
     },
     {
@@ -1555,12 +1577,12 @@
   "summary": {
     "total": 105,
     "by_disposition": {
-      "resolved": 62,
-      "partially_resolved": 19,
+      "resolved": 66,
+      "partially_resolved": 20,
       "open_engineering": 0,
       "open_manual_host": 1,
       "needs_verification": 0,
-      "deferred": 15,
+      "deferred": 10,
       "informational": 8
     },
     "by_current_severity": {
@@ -1572,9 +1594,9 @@
     },
     "open_or_pending_by_severity": {
       "Critical": 0,
-      "High": 7,
-      "Medium": 16,
-      "Low": 12,
+      "High": 6,
+      "Medium": 15,
+      "Low": 10,
       "Info": 0
     },
     "by_batch": {

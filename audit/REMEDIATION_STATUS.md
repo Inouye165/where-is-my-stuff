@@ -11,12 +11,12 @@
 
 | Disposition | Count | Meaning |
 |---|---:|---|
-| `resolved` | 62 | Complete in code and verified by automated/runtime checks |
-| `partially_resolved` | 19 | Meaningful fix landed, but specific sub-items or host/verification work remain |
+| `resolved` | 66 | Complete in code and verified by automated/runtime checks |
+| `partially_resolved` | 20 | Meaningful fix landed, but specific sub-items or host/verification work remain |
 | `open_engineering` | 0 | Engineering defect/work not yet completed |
 | `open_manual_host` | 1 | Requires host owner action outside the repo (ACL, firewall, credentials, Tailscale, off-disk backup) |
 | `needs_verification` | 0 | Code implemented, pending specific runtime/hardware/CI verification |
-| `deferred` | 15 | Intentionally deferred to a later batch or future multi-tenant scope |
+| `deferred` | 10 | Intentionally deferred to a later batch or future multi-tenant scope |
 | `informational` | 8 | Informational note / reviewed baseline, not an active defect |
 | **Total** | **105** | |
 
@@ -25,9 +25,9 @@
 | Severity | All 105 Findings | Not Yet Resolved / Info |
 |---|---:|---:|
 | **Critical** | 0 | 0 |
-| **High** | 16 | 7 |
-| **Medium** | 43 | 16 |
-| **Low** | 38 | 12 |
+| **High** | 16 | 6 |
+| **Medium** | 43 | 15 |
+| **Low** | 38 | 10 |
 | **Info** | 8 | 0 |
 
 ## Summary by Assigned Batch
@@ -50,9 +50,9 @@
 | `DI-02` | High | High | data-integrity | `resolved` | `batch-1` | `test_phase10_batch2.py::test_di02_commit_failure_surfaces_server_error_instead_of_201` | None |
 | `DI-03` | High | High | data-integrity | `partially_resolved` | `batch-1` | `test_audit_remediation.py::test_default_backup_api_creates_full_zip_and_restore_verifies`, `test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip`, `test_phase10_batch3b_backup_drill.py::test_full_isolated_backup_restore_drill_and_app_boot`, `test_phase10_batch3b_backup_drill.py::test_backup_fault_simulations_unavailable_crc_symlink_extra_and_sha` | Manual host task: configure off-disk/off-device backup copy and quarterly restore drill. |
 | `DOC-01` | High | High | documentation | `resolved` | `batch-1` | `test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip` | None |
-| `PERF-01` | High | High | performance | `deferred` | `batch-4` | — | Replace eager loadAllData() with incremental cache updates & server pagination (Batch 4). |
+| `PERF-01` | High | High | performance | `resolved` | `batch-4` | `test_phase10_batch4_scoped_state.py::test_perf01_scoped_bootstrap_incremental_counts_and_coalescing`, `test_e2e_batch4_scaling.py::test_e2e_batch4_scoped_load_zero_reload_edit_and_catalog_pagination`, `test_e2e_batch4_scaling.py::test_e2e_batch4_expired_session_clears_state_and_prompts_pin` | None |
 | `PERF-02` | High | High | performance | `resolved` | `batch-3` | `test_phase10_batch3_perf.py::test_perf02_and_perf06_locations_tree_and_items_page_compact_mode` | None |
-| `PERF-03` | High | High | performance | `deferred` | `batch-4` | — | Implement SQLite FTS5 & Postgres tsvector search (Batch 4). |
+| `PERF-03` | High | High | performance | `partially_resolved` | `batch-4` | `test_phase10_batch4_search.py::test_perf03_representative_inventory_and_substring_searches`, `test_phase10_batch4_search.py::test_perf03_fts5_special_characters_and_injection_safe`, `test_phase10_batch4_search.py::test_perf03_fts5_trigger_sync_and_index_rebuild_recovery`, `test_phase10_batch4_search.py::test_perf03_backup_restore_remains_searchable`, `test_phase10_batch4_search.py::test_perf03_pg_tsquery_compound_grouping_and_unicode_punctuation`, `test_phase10_batch4_search.py::test_perf03_fts5_limit_saturation_still_includes_descendant_location_match`, `test_postgres_integration.py::test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement` | Catalog GET /api/v1/items/page?q= still uses ILIKE rather than FTS5/GIN; non-saturated/miss queries run ILIKE fallback to preserve internal substring hits ('4056' -> 'TP4056'). Trigram/FTS-backed catalog q= deferred as optional follow-up. |
 | `REL-01` | High | High | reliability-ops | `partially_resolved` | `batch-1` | `test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip`, `test_phase10_batch3b_backup_drill.py::test_full_isolated_backup_restore_drill_and_app_boot`, `test_phase10_batch3b_backup_drill.py::test_backup_fault_simulations_unavailable_crc_symlink_extra_and_sha` | Manual host task: copy data/backups/ off-disk/off-device periodically. |
 | `SAF-01` | Critical | High | safety | `partially_resolved` | `batch-1` | `test_audit_remediation.py::test_clean_and_rebuild_script_refuses_without_guards` | Manual host task: delete clean_and_rebuild_db.py from repo root if no longer needed. |
 | `SAF-02` | High | High | safety | `partially_resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | Optional enhancement: implement 30-day soft-delete/trash per audit/SOFT_DELETE_DESIGN.md after PERF-01. |
@@ -75,9 +75,9 @@
 | `ARCH-03` | Medium | Medium | modularity-architecture | `deferred` | `batch-4` | — | Consolidate AI provider client (Batch 4). |
 | `ARCH-04` | Medium | Medium | modularity-architecture | `deferred` | `batch-4` | — | Untangle JS circular dependencies (Batch 4). |
 | `ARCH-05` | Medium | Medium | modularity-architecture | `deferred` | `batch-4` | — | Split oversized modules incrementally (Batch 4). |
-| `ARCH-06` | Medium | Medium | modularity-architecture | `partially_resolved` | `batch-3` | `test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes` | Decide repository-vs-service query convention in Batch 4. |
+| `ARCH-06` | Medium | Medium | modularity-architecture | `partially_resolved` | `batch-3` | `test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes`, `test_phase10_batch4_search.py::test_perf03_fts5_trigger_sync_and_index_rebuild_recovery` | Broader repository-vs-service query convention cleanup remains for future modularity work. |
 | `PERF-04` | Medium | Medium | performance | `resolved` | `batch-3` | `test_phase10_batch3_perf.py::test_perf04_selective_gzip_cache_control_and_asset_version`, `test_phase10_batch3_perf.py::test_perf04_sw_and_app_update_banner_preserve_unsaved_input`, `test_e2e_sw_upgrade.py::test_perf04_sw_upgrade_v75_to_v76_preserves_unsaved_input` | None |
-| `PERF-05` | Medium | Medium | performance | `deferred` | `batch-4` | — | Paginate catalog view & debounce search input (Batch 4). |
+| `PERF-05` | Medium | Medium | performance | `resolved` | `batch-4` | `test_phase10_batch4_pagination_and_auth.py::test_perf05_summary_endpoint_and_paginated_filters`, `test_phase10_batch4_scoped_state.py::test_perf05_catalog_cursor_stack_and_stale_response_rejection`, `test_e2e_batch4_scaling.py::test_e2e_batch4_scoped_load_zero_reload_edit_and_catalog_pagination` | None |
 | `PERF-06` | Medium | Medium | performance | `resolved` | `batch-3` | `test_phase10_batch3_perf.py::test_perf02_and_perf06_locations_tree_and_items_page_compact_mode` | None |
 | `PERF-07` | Medium | Medium | performance | `resolved` | `batch-3` | `test_phase10_batch3_perf.py::test_perf07_item_thumbnail_exposed_with_safe_fallback` | None |
 | `REL-02` | Medium | Medium | reliability-ops | `resolved` | `batch-1` | `test_audit_remediation.py::test_hot_backup_cleans_tmp_on_enospc_and_records_status` | None |
@@ -102,7 +102,7 @@
 | `UX-06` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `UX-07` | Medium | Medium | usability-a11y | `partially_resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node`, `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard` | Add Chromium test uploading a page to exercise Arrow/Shift+Arrow quad, pan, camera crop, and compare-slider keyboard controls (Batch 4). |
 | `UX-08` | Medium | Medium | usability-a11y | `partially_resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node`, `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard` | Seed multi-page spaces in Chromium E2E to test Home pagination <nav>, ArrowUp/Home/End, and [role='tablist'] (Batch 4). |
-| `UX-09` | Medium | Medium | usability-a11y | `partially_resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node`, `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard` | Extend Chromium contrast/heading checks to light mode, Item Detail, and open modals (Batch 4). |
+| `UX-09` | Medium | Medium | usability-a11y | `partially_resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node`, `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard` | Manual physical iPhone Safari / VoiceOver verification and Catalog/Home light-mode automated contrast expansion remain. |
 | `UX-10` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `UX-11` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `DI-06` | Medium | Low | data-integrity | `resolved` | `batch-3` | `test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes`, `test_phase10_batch3_data_integrity.py::test_di06_fault_injection_rollback_preserves_consistency`, `test_phase10_batch3_data_integrity.py::test_di06_register_user_locked_isolated_from_caller_tx` | None |
@@ -119,8 +119,8 @@
 | `ARCH-08` | Low | Low | modularity-architecture | `deferred` | `batch-4` | — | Share utilities across handoff pages in Batch 4. |
 | `ARCH-09` | Low | Low | modularity-architecture | `deferred` | `batch-4` | — | Remove unnecessary window globals in Batch 4. |
 | `ARCH-10` | Low | Low | modularity-architecture | `deferred` | `batch-4` | — | Prune verified dead code in Batch 4. |
-| `PERF-08` | Low | Low | performance | `deferred` | `batch-4` | — | Index hygiene & row-value cursor seek in Batch 4. |
-| `PERF-09` | Low | Low | performance | `deferred` | `batch-4` | — | Optimize PIN middleware & polling backoff in Batch 4. |
+| `PERF-08` | Low | Low | performance | `resolved` | `batch-4` | `test_phase10_batch4_pagination_and_auth.py::test_perf08_explain_query_plan_uses_v15_indexes`, `test_phase10_batch4_pagination_and_auth.py::test_perf05_summary_endpoint_and_paginated_filters` | None |
+| `PERF-09` | Low | Low | performance | `resolved` | `batch-4` | `test_phase10_batch4_pagination_and_auth.py::test_perf09_middleware_resolves_identity_once_per_request` | None |
 | `REL-07` | Low | Low | reliability-ops | `resolved` | `batch-1` | `test_phase10_batch2.py::test_rel09_and_doc10_runner_port_precheck_and_loopback_banner` | None |
 | `REL-08` | Low | Low | reliability-ops | `resolved` | `batch-2` | `test_phase10_batch2.py::test_rel08_health_checks_latest_schema_version_and_upload_subdirs` | None |
 | `REL-09` | Low | Low | reliability-ops | `resolved` | `batch-2` | `test_phase10_batch2.py::test_rel09_and_doc10_runner_port_precheck_and_loopback_banner` | None |
