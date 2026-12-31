@@ -56,9 +56,11 @@ def test_server_side_revocable_sessions_and_per_device_revocation(client, monkey
     assert "DeviceTwo" in (other_list[0]["user_agent"] or "")
 
     # Revoke Device 2 via DELETE /api/v1/auth/sessions/{id}
+    origin_hdr = {"Origin": "http://testserver"}
     del_resp = client.delete(
         f"/api/v1/auth/sessions/{other_list[0]['id']}",
         cookies={"wims_session": cookie1},
+        headers=origin_hdr,
     )
     assert del_resp.status_code == 200
 
@@ -67,14 +69,14 @@ def test_server_side_revocable_sessions_and_per_device_revocation(client, monkey
     assert client.get("/api/v1/items", cookies={"wims_session": cookie1}).status_code == 200
 
     # Logout revokes Device 1 cookie server-side (replay must return 401)
-    assert client.post("/api/v1/auth/logout", cookies={"wims_session": cookie1}).status_code == 200
+    assert client.post("/api/v1/auth/logout", cookies={"wims_session": cookie1}, headers=origin_hdr).status_code == 200
     assert client.get("/api/v1/items", cookies={"wims_session": cookie1}).status_code == 401
 
     # Revoke-all invalidates all remaining active cookies
     r3 = client.post("/api/v1/auth/login", json={"pin": "pin-revoke-1234"})
     cookie3 = r3.cookies.get("wims_session")
     assert client.get("/api/v1/items", cookies={"wims_session": cookie3}).status_code == 200
-    assert client.post("/api/v1/auth/sessions/revoke-all", cookies={"wims_session": cookie3}).status_code == 200
+    assert client.post("/api/v1/auth/sessions/revoke-all", cookies={"wims_session": cookie3}, headers=origin_hdr).status_code == 200
     assert client.get("/api/v1/items", cookies={"wims_session": cookie3}).status_code == 401
 
 

@@ -77,7 +77,7 @@ def test_pin_auth_protects_api_and_uploads_with_cookie_and_bearer(client, monkey
     # Logout clears cookie
     client.post("/api/v1/auth/login", json={"pin": "9999"})
     assert client.get("/api/v1/items").status_code == 200
-    logout_res = client.post("/api/v1/auth/logout")
+    logout_res = client.post("/api/v1/auth/logout", headers={"Origin": "http://testserver"})
     assert logout_res.status_code == 200
     assert client.get("/api/v1/items").status_code == 401
 
@@ -123,6 +123,7 @@ def test_localhost_bypass_and_scoped_qr_phone_handoffs(client, monkeypatch):
     created_unit = client.post(
         f"/api/v1/unit-setup/sessions/{setup_token}/unit",
         json={"name": "LAN Shelf", "compartment_count": 2, "grid_cols": 1},
+        headers={"Origin": "http://testserver"},
     )
     assert created_unit.status_code == 201
     drawer_id = created_unit.json()["drawers"][0]["id"]
@@ -130,6 +131,7 @@ def test_localhost_bypass_and_scoped_qr_phone_handoffs(client, monkeypatch):
     drawer_photo = client.post(
         f"/api/v1/locations/{drawer_id}/photos",
         files={"file": ("drawer.jpg", _make_jpeg_bytes(), "image/jpeg")},
+        headers={"Origin": "http://testserver"},
     )
     assert drawer_photo.status_code == 201
 
@@ -207,9 +209,11 @@ def test_unit_setup_active_requires_auth_and_setup_cookie_is_narrowly_scoped(cli
     assert "wims_session=setup." in conn.headers.get("set-cookie", "").lower()
 
     # Allowed unit-setup operations succeed with the setup-scoped cookie
+    origin_hdr = {"Origin": "http://testserver"}
     created_unit = client.post(
         f"/api/v1/unit-setup/sessions/{token}/unit",
         json={"name": "Rack A", "compartment_count": 2, "grid_cols": 1},
+        headers=origin_hdr,
     )
     assert created_unit.status_code == 201
     drawer_id = created_unit.json()["drawers"][0]["id"]
@@ -217,24 +221,25 @@ def test_unit_setup_active_requires_auth_and_setup_cookie_is_narrowly_scoped(cli
     photo_res = client.post(
         f"/api/v1/locations/{drawer_id}/photos",
         files={"file": ("drawer.jpg", _make_jpeg_bytes(), "image/jpeg")},
+        headers=origin_hdr,
     )
     assert photo_res.status_code == 201
     photo_id = photo_res.json()["id"]
     photo_url = photo_res.json()["photo_path"]
 
     assert client.get(photo_url).status_code == 200
-    assert client.patch(f"/api/v1/locations/{drawer_id}", json={"name": "Drawer A1"}).status_code == 200
-    assert client.delete(f"/api/v1/locations/{drawer_id}/photos/{photo_id}").status_code == 204
+    assert client.patch(f"/api/v1/locations/{drawer_id}", json={"name": "Drawer A1"}, headers=origin_hdr).status_code == 200
+    assert client.delete(f"/api/v1/locations/{drawer_id}/photos/{photo_id}", headers=origin_hdr).status_code == 204
 
     # Restricted endpoints must remain DENIED (401) with a setup-scoped cookie
     assert client.get("/api/v1/items").status_code == 401
-    assert client.post("/api/v1/items", json={"name": "Bolt", "location_id": drawer_id}).status_code == 401
+    assert client.post("/api/v1/items", json={"name": "Bolt", "location_id": drawer_id}, headers=origin_hdr).status_code == 401
     assert client.get("/api/v1/system/backups").status_code == 401
-    assert client.post("/api/v1/system/backup").status_code == 401
-    assert client.delete(f"/api/v1/locations/{drawer_id}").status_code == 401
+    assert client.post("/api/v1/system/backup", headers=origin_hdr).status_code == 401
+    assert client.delete(f"/api/v1/locations/{drawer_id}", headers=origin_hdr).status_code == 401
     assert client.get("/api/v1/locations/tree").status_code == 401
     assert client.get("/api/v1/unit-setup/sessions/active").status_code == 401
-    assert client.post("/api/v1/unit-setup/sessions", json={}).status_code == 401
+    assert client.post("/api/v1/unit-setup/sessions", json={}, headers=origin_hdr).status_code == 401
 
     auth_status = client.get("/api/v1/auth/status")
     assert auth_status.status_code == 200

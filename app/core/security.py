@@ -203,11 +203,27 @@ def is_effective_https(scheme: str, headers: Headers, client_host: Optional[str]
         return True
     if not (settings.TRUST_LOCAL_PROXY_HEADERS and is_localhost_client(client_host)):
         return False
-    forwarded_proto = (headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
-    if forwarded_proto == "https":
-        return True
+    raw_xfp = (headers.get("x-forwarded-proto") or "").strip()
+    if raw_xfp:
+        parts = [p.strip().lower() for p in raw_xfp.split(",") if p.strip()]
+        if parts and parts[-1] == "https":
+            return True
+        if parts:
+            return False
     pub_url = (settings.PUBLIC_BASE_URL or "").strip().lower()
     return pub_url.startswith("https://") and has_proxy_forwarding_headers(headers)
+
+
+def _validated_ip(candidate: str) -> Optional[str]:
+    import ipaddress
+
+    cleaned = (candidate or "").strip()
+    if not cleaned:
+        return None
+    try:
+        return str(ipaddress.ip_address(cleaned))
+    except ValueError:
+        return None
 
 
 def resolve_client_ip(client_host: Optional[str], headers: Headers) -> str:
@@ -217,10 +233,14 @@ def resolve_client_ip(client_host: Optional[str], headers: Headers) -> str:
         if xff:
             parts = [p.strip() for p in xff.split(",") if p.strip()]
             if parts:
-                return parts[-1]
+                valid = _validated_ip(parts[-1])
+                if valid is not None:
+                    return valid
         x_real_ip = (headers.get("x-real-ip") or "").strip()
         if x_real_ip:
-            return x_real_ip
+            valid = _validated_ip(x_real_ip)
+            if valid is not None:
+                return valid
     return raw_host
 
 
@@ -392,6 +412,12 @@ def is_same_origin_mutation(headers: Headers, scheme: str, client_host: Optional
         if origin and origin.rstrip("/").lower() in allowed_cors:
             return True
         return False
+
+    has_session_cookie = bool(extract_cookie(headers.get("cookie") or "", SESSION_COOKIE_NAME))
+    if has_session_cookie and not has_pin_header_credentials(headers):
+        if not origin:
+            if not sec_fetch_site or sec_fetch_site == "same-site":
+                return False
 
     return True
 

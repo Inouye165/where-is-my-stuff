@@ -68,6 +68,13 @@ def create_app() -> FastAPI:
         uploads_mount.all_directories = [str(settings.UPLOAD_DIR)]
         version = run_migrations(engine)
         load_revocations_from_engine(engine)
+        if is_auth_enabled() and (settings.WIMS_AUTH_MODE or "pin").strip().lower() != "accounts":
+            pin_val = (settings.WIMS_ACCESS_PIN or "").strip()
+            if len(pin_val) < 6:
+                logger.warning(
+                    "WIMS_ACCESS_PIN is short (%d chars). Use a 16+ character passphrase for stronger protection.",
+                    len(pin_val),
+                )
         logger.info(
             "WIMS startup complete (schema_version=%d, host=%s, port=%d)",
             version,
