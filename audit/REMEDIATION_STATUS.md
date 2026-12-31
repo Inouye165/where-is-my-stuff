@@ -11,9 +11,9 @@
 
 | Disposition | Count | Meaning |
 |---|---:|---|
-| `resolved` | 42 | Complete in code and verified by automated/runtime checks |
-| `partially_resolved` | 14 | Meaningful fix landed, but specific sub-items or host/verification work remain |
-| `open_engineering` | 21 | Engineering defect/work not yet completed |
+| `resolved` | 61 | Complete in code and verified by automated/runtime checks |
+| `partially_resolved` | 16 | Meaningful fix landed, but specific sub-items or host/verification work remain |
+| `open_engineering` | 0 | Engineering defect/work not yet completed |
 | `open_manual_host` | 1 | Requires host owner action outside the repo (ACL, firewall, credentials, Tailscale, off-disk backup) |
 | `needs_verification` | 4 | Code implemented, pending specific runtime/hardware/CI verification |
 | `deferred` | 15 | Intentionally deferred to a later batch or future multi-tenant scope |
@@ -25,9 +25,9 @@
 | Severity | All 105 Findings | Not Yet Resolved / Info |
 |---|---:|---:|
 | **Critical** | 0 | 0 |
-| **High** | 16 | 8 |
-| **Medium** | 43 | 25 |
-| **Low** | 38 | 22 |
+| **High** | 16 | 7 |
+| **Medium** | 43 | 17 |
+| **Low** | 38 | 12 |
 | **Info** | 8 | 0 |
 
 ## Summary by Assigned Batch
@@ -51,14 +51,14 @@
 | `DI-03` | High | High | data-integrity | `partially_resolved` | `batch-1` | `test_audit_remediation.py::test_default_backup_api_creates_full_zip_and_restore_verifies`, `test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip` | Manual host task: configure off-disk/off-device backup copy and quarterly restore drill. |
 | `DOC-01` | High | High | documentation | `resolved` | `batch-1` | `test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip` | None |
 | `PERF-01` | High | High | performance | `deferred` | `batch-4` | — | Replace eager loadAllData() with incremental cache updates & server pagination (Batch 4). |
-| `PERF-02` | High | High | performance | `open_engineering` | `batch-3` | — | Eliminate double Pydantic dump/validation in _assemble_tree_map (Batch 3). |
+| `PERF-02` | High | High | performance | `resolved` | `batch-3` | `test_phase10_batch3_perf.py::test_perf02_and_perf06_locations_tree_and_items_page_compact_mode` | None |
 | `PERF-03` | High | High | performance | `deferred` | `batch-4` | — | Implement SQLite FTS5 & Postgres tsvector search (Batch 4). |
 | `REL-01` | High | High | reliability-ops | `partially_resolved` | `batch-1` | `test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip` | Manual host task: copy data/backups/ off-disk/off-device periodically. |
 | `SAF-01` | Critical | High | safety | `partially_resolved` | `batch-1` | `test_audit_remediation.py::test_clean_and_rebuild_script_refuses_without_guards` | Manual host task: delete clean_and_rebuild_db.py from repo root if no longer needed. |
 | `SAF-02` | High | High | safety | `partially_resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | Optional enhancement: soft-delete / 30-day trash (deferred; hard delete remains). |
 | `SAF-03` | High | High | safety | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `SAF-04` | High | High | safety | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
-| `SEC-02` | High | High | security-privacy | `partially_resolved` | `batch-1` | `test_audit_remediation.py::test_auth_login_and_bearer_header_share_single_rate_limit_bucket`, `test_audit_remediation.py::test_logout_does_not_consume_login_rate_limit` | Manual host task: replace 4-digit WIMS_ACCESS_PIN with 16+ char passphrase; add startup short-PIN warning (Batch 3). |
+| `SEC-02` | High | High | security-privacy | `partially_resolved` | `batch-1` | `test_audit_remediation.py::test_auth_login_and_bearer_header_share_single_rate_limit_bucket`, `test_audit_remediation.py::test_logout_does_not_consume_login_rate_limit`, `test_phase10_batch3_security.py::test_sec02_startup_warns_on_short_pin` | Manual host task: replace 4-digit WIMS_ACCESS_PIN in .env with a 16+ character passphrase. |
 | `UX-01` | High | High | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `UX-02` | High | High | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `UX-03` | High | High | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
@@ -67,23 +67,23 @@
 | `DI-09` | Medium | Medium | data-integrity | `resolved` | `batch-1` | `test_audit_remediation.py::test_location_delete_records_path_and_grid_preserves_unplaced_shelf` | None |
 | `DOC-02` | High | Medium | documentation | `resolved` | `batch-2` | — | None |
 | `DOC-03` | Medium | Medium | documentation | `resolved` | `batch-1` | `test_audit_remediation.py::test_security_logger_propagates_and_follows_log_dir_swap` | None |
-| `DOC-04` | Medium | Medium | documentation | `open_engineering` | `batch-3` | — | Add concise day-to-day ops, Windows Task Scheduler, and upgrade/rollback runbook (Batch 3). |
-| `DOC-05` | Medium | Medium | documentation | `partially_resolved` | `batch-1` | — | Update ARCHITECTURE.md for Batch 3 schema v14, middleware, and rate limits. |
+| `DOC-04` | Medium | Medium | documentation | `resolved` | `batch-3` | — | None |
+| `DOC-05` | Medium | Medium | documentation | `resolved` | `batch-1` | — | None |
 | `DOC-06` | Medium | Medium | documentation | `deferred` | `batch-4` | — | Add Pydantic response schemas, securitySchemes, and route docstrings (Batch 4). |
 | `ARCH-01` | Medium | Medium | modularity-architecture | `deferred` | `batch-4` | — | Break core -> services -> main inversion (Batch 4). |
 | `ARCH-02` | Medium | Medium | modularity-architecture | `partially_resolved` | `batch-1` | `test_audit_remediation.py::test_security_logger_propagates_and_follows_log_dir_swap` | Defer remaining import-time side effects & dynamic derived Settings paths (Batch 4). |
 | `ARCH-03` | Medium | Medium | modularity-architecture | `deferred` | `batch-4` | — | Consolidate AI provider client (Batch 4). |
 | `ARCH-04` | Medium | Medium | modularity-architecture | `deferred` | `batch-4` | — | Untangle JS circular dependencies (Batch 4). |
 | `ARCH-05` | Medium | Medium | modularity-architecture | `deferred` | `batch-4` | — | Split oversized modules incrementally (Batch 4). |
-| `ARCH-06` | Medium | Medium | modularity-architecture | `open_engineering` | `batch-3` | — | Resolve db.commit() ownership in Batch 3; decide repository convention in Batch 4. |
-| `PERF-04` | Medium | Medium | performance | `open_engineering` | `batch-3` | — | Implement selective GZip, Cache-Control, SW upgrade coherence & unsaved-input banner (Batch 3). |
+| `ARCH-06` | Medium | Medium | modularity-architecture | `partially_resolved` | `batch-3` | `test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes` | Decide repository-vs-service query convention in Batch 4. |
+| `PERF-04` | Medium | Medium | performance | `partially_resolved` | `batch-3` | `test_phase10_batch3_perf.py::test_perf04_selective_gzip_cache_control_and_asset_version`, `test_phase10_batch3_perf.py::test_perf04_sw_and_app_update_banner_preserve_unsaved_input` | Run live Chromium/Playwright SW upgrade test from previous shell cache to v76 with dirty form input once browser automation is available. |
 | `PERF-05` | Medium | Medium | performance | `deferred` | `batch-4` | — | Paginate catalog view & debounce search input (Batch 4). |
-| `PERF-06` | Medium | Medium | performance | `open_engineering` | `batch-3` | — | Add compact breadcrumb flag & omit empty location_photos when include_photos=false (Batch 3). |
-| `PERF-07` | Medium | Medium | performance | `open_engineering` | `batch-3` | — | Expose item_thumbnail & use thumbnails in inventory/search cards with fallback (Batch 3). |
+| `PERF-06` | Medium | Medium | performance | `resolved` | `batch-3` | `test_phase10_batch3_perf.py::test_perf02_and_perf06_locations_tree_and_items_page_compact_mode` | None |
+| `PERF-07` | Medium | Medium | performance | `resolved` | `batch-3` | `test_phase10_batch3_perf.py::test_perf07_item_thumbnail_exposed_with_safe_fallback` | None |
 | `REL-02` | Medium | Medium | reliability-ops | `resolved` | `batch-1` | `test_audit_remediation.py::test_hot_backup_cleans_tmp_on_enospc_and_records_status` | None |
-| `REL-03` | Medium | Medium | reliability-ops | `open_engineering` | `batch-3` | — | Add scripts/install_windows_task.ps1 with -DryRun and document auto-restart (Batch 3). |
+| `REL-03` | Medium | Medium | reliability-ops | `resolved` | `batch-3` | `test_phase10_batch3_reliability.py::test_rel03_windows_task_script_dry_run` | None |
 | `REL-04` | Medium | Medium | reliability-ops | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
-| `REL-05` | Medium | Medium | reliability-ops | `partially_resolved` | `batch-2` | `test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening` | Document rollback as restoring pre-migration backup (forward-only by design; Batch 3 docs). |
+| `REL-05` | Medium | Medium | reliability-ops | `resolved` | `batch-2` | `test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening` | None |
 | `REL-06` | Medium | Medium | reliability-ops | `resolved` | `batch-1` | `test_audit_remediation.py::test_security_logger_propagates_and_follows_log_dir_swap` | None |
 | `SAF-05` | Medium | Medium | safety | `resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node` | None |
 | `SAF-06` | Medium | Medium | safety | `resolved` | `batch-1` | `test_audit_remediation.py::test_vision_parse_caps_items_qty_and_validates_schema` | None |
@@ -93,10 +93,10 @@
 | `SEC-05` | Medium | Medium | security-privacy | `resolved` | `batch-2` | `test_phase10_batch2.py::test_sec05_session_photo_cap_and_max_lifetime_cap` | None |
 | `TEST-01` | High | Medium | tests | `resolved` | `batch-1` | `test_audit_remediation.py::test_legacy_populated_pre_v4_db_upgrades_to_v13` | None |
 | `TEST-02` | Medium | Medium | tests | `resolved` | `batch-1` | `test_audit_remediation.py::test_security_logger_propagates_and_follows_log_dir_swap` | None |
-| `TEST-03` | Medium | Medium | tests | `open_engineering` | `batch-3` | — | Add direct Node tests for 8 JS modules, fix vacuous inline-handler check, and run Chromium E2E verification (Batch 3). |
+| `TEST-03` | Medium | Medium | tests | `partially_resolved` | `batch-3` | `test_phase10_batch3_frontend_modules.py::test_test03_photo_compress_theme_init_and_icons_in_node`, `test_phase10_batch3_frontend_modules.py::test_test03_standalone_and_wizard_js_modules_load_cleanly_in_node` | Run real Chromium/Playwright E2E walkthrough once Chrome remote debugging or Playwright is available. |
 | `TEST-04` | Medium | Medium | tests | `resolved` | `batch-2` | — | None |
-| `TEST-05` | Medium | Medium | tests | `open_engineering` | `batch-3` | — | Add operational runtime path tests in Batch 3. |
-| `TEST-06` | Medium | Medium | tests | `open_engineering` | `batch-3` | — | Add branch coverage tests for label_scan, vision, item_bundle, document_workflow (Batch 3). |
+| `TEST-05` | Medium | Medium | tests | `resolved` | `batch-3` | `test_phase10_batch3_reliability.py::test_test05_get_db_commits_and_rolls_back_on_error`, `test_phase10_batch3_reliability.py::test_test05_tls_cert_generation_reuse_and_san_regeneration`, `test_phase10_batch3_reliability.py::test_test05_restore_and_boot_create_app`, `test_phase10_batch3_reliability.py::test_test05_auto_backup_loop_invoked_on_lifespan`, `test_phase10_batch3_reliability.py::test_test05_run_prebind_check_detects_busy_port` | None |
+| `TEST-06` | Medium | Medium | tests | `resolved` | `batch-3` | `test_phase10_batch3_reliability.py::test_test06_label_scan_rapidocr_crop_and_tiled`, `test_phase10_batch3_reliability.py::test_test06_vision_pdf_and_bundle_cloud_error_branches`, `test_phase10_batch3_reliability.py::test_test06_document_workflow_scanned_pdf_typeset` | None |
 | `UX-04` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `UX-05` | Medium | Medium | usability-a11y | `needs_verification` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node` | Verify rendered bounding-box dimensions in Chromium (Batch 3). |
 | `UX-06` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
@@ -105,15 +105,15 @@
 | `UX-09` | Medium | Medium | usability-a11y | `needs_verification` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node` | Verify accessible heading hierarchy in Chromium (Batch 3). |
 | `UX-10` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `UX-11` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
-| `DI-06` | Medium | Low | data-integrity | `open_engineering` | `batch-3` | — | Move commit ownership out of location_service and isolate async/cross-request writes (Batch 3). |
-| `DI-07` | Medium | Low | data-integrity | `open_engineering` | `batch-3` | — | Add BEGIN IMMEDIATE / pg_advisory_xact_lock write lock helper and 2-process test (Batch 3). |
+| `DI-06` | Medium | Low | data-integrity | `resolved` | `batch-3` | `test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes`, `test_phase10_batch3_data_integrity.py::test_di06_fault_injection_rollback_preserves_consistency`, `test_phase10_batch3_data_integrity.py::test_di06_register_user_locked_isolated_from_caller_tx` | None |
+| `DI-07` | Medium | Low | data-integrity | `resolved` | `batch-3` | `test_phase10_batch3_data_integrity.py::test_di07_cross_process_overlapping_grid_slots_blocked`, `test_phase10_batch3_data_integrity.py::test_di07_acquire_write_lock_supports_connection_bind_and_translates_busy` | None |
 | `DI-08` | Medium | Low | data-integrity | `partially_resolved` | `batch-2` | `test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening` | Optional enhancement: surface missing-index flag in /api/v1/health. |
-| `DI-10` | Low | Low | data-integrity | `open_engineering` | `batch-3` | — | Add FKs on models + migration v14 table rebuild with dangling-row cleanup (Batch 3). |
-| `DI-11` | Low | Low | data-integrity | `open_engineering` | `batch-3` | — | Add UTCDateTimeType TypeDecorator & normalize legacy timestamps in v14 (Batch 3). |
+| `DI-10` | Low | Low | data-integrity | `resolved` | `batch-3` | `test_phase10_batch3_data_integrity.py::test_di10_session_tables_enforce_foreign_keys_fresh_and_v13_upgrade` | None |
+| `DI-11` | Low | Low | data-integrity | `resolved` | `batch-3` | `test_phase10_batch3_data_integrity.py::test_di11_utc_datetime_normalizes_non_utc_offsets_and_sorts_canonically`, `test_phase10_batch3_data_integrity.py::test_di11_v14_normalizes_negative_offsets_and_missing_microseconds` | None |
 | `DI-12` | Low | Low | data-integrity | `partially_resolved` | `batch-2` | `test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening` | Optional DB hardening: SQLite CHECK constraints via batch rebuild (Batch 4). |
-| `DOC-07` | Low | Low | documentation | `open_engineering` | `batch-3` | — | Sync AGENTS.md counts, Tailscale binding guidance, and ORM wording (Batch 3). |
-| `DOC-08` | Low | Low | documentation | `open_engineering` | `batch-3` | — | Clarify dated snapshot / auth-gated uploads / git-ignored seed scripts (Batch 3). |
-| `DOC-09` | Low | Low | documentation | `open_engineering` | `batch-3` | — | Update README.md in Batch 3. |
+| `DOC-07` | Low | Low | documentation | `resolved` | `batch-3` | — | None |
+| `DOC-08` | Low | Low | documentation | `resolved` | `batch-3` | — | None |
+| `DOC-09` | Low | Low | documentation | `resolved` | `batch-3` | — | None |
 | `DOC-10` | Low | Low | documentation | `resolved` | `batch-2` | `test_phase10_batch2.py::test_rel09_and_doc10_runner_port_precheck_and_loopback_banner` | None |
 | `ARCH-07` | Low | Low | modularity-architecture | `deferred` | `batch-4` | — | Consolidate helpers in Batch 4. |
 | `ARCH-08` | Low | Low | modularity-architecture | `deferred` | `batch-4` | — | Share utilities across handoff pages in Batch 4. |
@@ -132,18 +132,18 @@
 | `SAF-12` | Low | Low | safety | `partially_resolved` | `batch-1` | `test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip` | Optional: clarify or unify per-type (.db vs .zip) retention pruning. |
 | `SAF-13` | Low | Low | safety | `resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node` | None |
 | `SAF-14` | Low | Low | safety | `resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node` | None |
-| `SEC-03` | Medium | Low | security-privacy | `open_engineering` | `batch-3` | — | Validate proxy IPs & align X-Forwarded-Proto last-hop parsing (Batch 3). |
+| `SEC-03` | Medium | Low | security-privacy | `resolved` | `batch-3` | `test_phase10_batch3_security.py::test_sec03_proxy_ip_validation_and_xfp_last_hop` | None |
 | `SEC-04` | Medium | Low | security-privacy | `resolved` | `batch-1` | `test_audit_remediation.py::test_non_ascii_pin_returns_401_not_500` | None |
 | `SEC-06` | Medium | Low | security-privacy | `deferred` | `saas-deferred` | — | Multi-tenant SaaS ownership/RBAC explicitly deferred. |
-| `SEC-07` | Low | Low | security-privacy | `open_engineering` | `batch-3` | — | Tighten CSRF checks for cookie-authenticated mutations (Batch 3). |
-| `SEC-08` | Low | Low | security-privacy | `partially_resolved` | `batch-1` | `test_audit_remediation.py::test_logout_does_not_consume_login_rate_limit` | Apply rate-limit policy across remaining 44/86 OpenAPI operations (Batch 3). |
-| `SEC-09` | Low | Low | security-privacy | `open_engineering` | `batch-3` | — | Add CSP on docs, HSTS on HTTPS, Host check on network-info, pin *.ts.net to PUBLIC_BASE_URL (Batch 3). |
-| `TEST-07` | Low | Low | tests | `resolved` | `batch-2` | — | None |
-| `TEST-08` | Low | Low | tests | `open_engineering` | `batch-3` | — | Consolidate node --check, add slow marker & WAL concurrency tests (Batch 3); split test_regression.py later. |
+| `SEC-07` | Low | Low | security-privacy | `resolved` | `batch-3` | `test_phase10_batch3_security.py::test_sec07_csrf_cookie_mutation_requires_origin_or_same_origin` | None |
+| `SEC-08` | Low | Low | security-privacy | `resolved` | `batch-1` | `test_audit_remediation.py::test_logout_does_not_consume_login_rate_limit`, `test_phase10_batch3_security.py::test_sec08_all_openapi_ops_covered_except_health_and_enforcement` | None |
+| `SEC-09` | Low | Low | security-privacy | `resolved` | `batch-3` | `test_phase10_batch3_security.py::test_sec09_docs_csp_hsts_network_info_host_and_tsnet_pinning` | None |
+| `TEST-07` | Low | Low | tests | `partially_resolved` | `batch-2` | — | Remove blanket ignore::DeprecationWarning in pytest.ini and migrate remaining per-request cookies= calls in tests. |
+| `TEST-08` | Low | Low | tests | `partially_resolved` | `batch-3` | `test_phase10_batch3_reliability.py::test_test08_all_js_modules_pass_node_syntax_check`, `test_phase10_batch3_reliability.py::test_test08_wal_concurrent_session_revocation_and_item_updates` | Split test_regression.py by domain and remove redundant node --check loops in older test files (Batch 4). |
 | `UX-12` | Low | Low | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `UX-13` | Low | Low | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `UX-14` | Low | Low | usability-a11y | `resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node` | None |
-| `DI-13` | Info | Info | data-integrity | `informational` | `batch-3` | `test_audit_remediation.py::test_legacy_populated_pre_v4_db_upgrades_to_v13` | None |
+| `DI-13` | Info | Info | data-integrity | `informational` | `batch-3` | `test_audit_remediation.py::test_legacy_populated_pre_v4_db_upgrades_to_v13`, `test_phase10_batch3_data_integrity.py::test_di10_session_tables_enforce_foreign_keys_fresh_and_v13_upgrade` | None |
 | `DOC-11` | Info | Info | documentation | `informational` | `batch-4` | — | None |
 | `ARCH-11` | Info | Info | modularity-architecture | `informational` | `batch-4` | — | None |
 | `PERF-10` | Info | Info | performance | `informational` | `batch-3` | — | None |

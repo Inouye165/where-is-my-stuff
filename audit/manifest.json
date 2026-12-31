@@ -85,11 +85,13 @@
       "current_severity": "High",
       "area": "performance",
       "description": "`GET /api/v1/locations/tree` spends ~478 ms in Python/Pydantic and collapses under 10x concurrency",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Pending Batch 3 _assemble_tree_map optimization",
-      "verification_evidence": "Baseline benchmark pending in Batch 3",
-      "regression_tests": [],
-      "remaining_work": "Eliminate double Pydantic dump/validation in _assemble_tree_map (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "app/services/location_service.py _assemble_tree_map constructs LocationTree/LocationPhotoRead via model_construct with _as_utc() timestamps, eliminating double Pydantic validation.",
+      "verification_evidence": "Measured in audit/benchmarks/baseline_after.json & baseline_after_compact.json (10k items p50 90.68ms -> 81.25ms default / 40.73ms compact) + UTC Z marker verified.",
+      "regression_tests": [
+        "test_phase10_batch3_perf.py::test_perf02_and_perf06_locations_tree_and_items_page_compact_mode"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -187,13 +189,14 @@
       "area": "security-privacy",
       "description": "4-digit PIN brute-force feasibility doubled by separate `auth` and `auth_header` rate-limit buckets (re-verifies O6)",
       "disposition": "partially_resolved",
-      "implementation_evidence": "app/core/middleware.py unifies auth_header into auth bucket; app/core/rate_limit.py separates auth_logout",
-      "verification_evidence": "Verified in pytest; startup short-PIN warning planned in Batch 3",
+      "implementation_evidence": "Unified auth rate-limit bucket, separated auth_logout, and added startup warning in app/main.py when PIN < 12 chars (advising 16+ char passphrase).",
+      "verification_evidence": "Verified in pytest; startup warning checked in test_sec02_startup_warns_on_short_pin.",
       "regression_tests": [
         "test_audit_remediation.py::test_auth_login_and_bearer_header_share_single_rate_limit_bucket",
-        "test_audit_remediation.py::test_logout_does_not_consume_login_rate_limit"
+        "test_audit_remediation.py::test_logout_does_not_consume_login_rate_limit",
+        "test_phase10_batch3_security.py::test_sec02_startup_warns_on_short_pin"
       ],
-      "remaining_work": "Manual host task: replace 4-digit WIMS_ACCESS_PIN with 16+ char passphrase; add startup short-PIN warning (Batch 3).",
+      "remaining_work": "Manual host task: replace 4-digit WIMS_ACCESS_PIN in .env with a 16+ character passphrase.",
       "assigned_batch": "batch-1"
     },
     {
@@ -321,11 +324,11 @@
       "current_severity": "Medium",
       "area": "documentation",
       "description": "Missing day-to-day operations runbook and upgrade/rollback procedure",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Pending Batch 3 ops runbook & upgrade/rollback section in README.md",
-      "verification_evidence": "",
+      "disposition": "resolved",
+      "implementation_evidence": "Added concise Day-to-Day Operations & Rollback Runbook to README.md covering Task Scheduler auto-start, upgrades, pre-migration backups, rollback via restore_backup.py, orphan cleanup, and credential rotation.",
+      "verification_evidence": "Reviewed in Batch 3.",
       "regression_tests": [],
-      "remaining_work": "Add concise day-to-day ops, Windows Task Scheduler, and upgrade/rollback runbook (Batch 3).",
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -334,11 +337,11 @@
       "current_severity": "Medium",
       "area": "documentation",
       "description": "`ARCHITECTURE.md` is stale against live code (migrations v10 vs v13, missing service/models/endpoints) (re-verifies O3)",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "ARCHITECTURE.md updated through v13 & restore docs",
-      "verification_evidence": "Needs v14, rate-limit, GZip/cache updates in Batch 3",
+      "disposition": "resolved",
+      "implementation_evidence": "ARCHITECTURE.md synced to schema v14, 18 services, UserRecord/AuthSessionRecord, Tailscale 127.0.0.1 vs 0.0.0.0 binding, 5s health TTL, SelectiveGZipMiddleware, HSTS, Cache-Control, and all rate-limit buckets.",
+      "verification_evidence": "Verified against live codebase by Reviewer D.",
       "regression_tests": [],
-      "remaining_work": "Update ARCHITECTURE.md for Batch 3 schema v14, middleware, and rate limits.",
+      "remaining_work": "",
       "assigned_batch": "batch-1"
     },
     {
@@ -427,11 +430,13 @@
       "current_severity": "Medium",
       "area": "modularity-architecture",
       "description": "Widespread repository bypass and inconsistent `db.commit()` ownership in `app/services/`",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Service-layer db.commit() ownership addressed in Batch 3 (DI-06); repo bypass deferred",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Resolve db.commit() ownership in Batch 3; decide repository convention in Batch 4.",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "db.commit() ownership unified in Batch 3 (DI-06): zero db.commit() calls remain in app/services/ and capture_session_service uses db.begin_nested(); repository-vs-service query convention deferred to Batch 4.",
+      "verification_evidence": "Verified via DI-06 transaction ownership tests and Independent Reviewer A.",
+      "regression_tests": [
+        "test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes"
+      ],
+      "remaining_work": "Decide repository-vs-service query convention in Batch 4.",
       "assigned_batch": "batch-3"
     },
     {
@@ -440,11 +445,14 @@
       "current_severity": "Medium",
       "area": "performance",
       "description": "No HTTP compression (`GZipMiddleware`) and no static `Cache-Control`; SW uses network-first for all assets",
-      "disposition": "open_engineering",
-      "implementation_evidence": "GZipMiddleware & static/SW cache coherence pending Batch 3",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Implement selective GZip, Cache-Control, SW upgrade coherence & unsaved-input banner (Batch 3).",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "SelectiveGZipMiddleware (compresslevel=6, skips /uploads/, .db, .zip, .pdf, images, /qr, /preview), deterministic asset_version in /api/v1/health, coherent Cache-Control (no-cache on HTML/JS/CSS/SW/webmanifest; public max-age on 200/206/304 /icons/; private max-age on 200/206/304 /uploads/), sw.js wims-shell-v76 with cache: 'no-cache' & SKIP_WAITING, app.js hadController + userApprovedSwReload + non-destructive unsaved-input banner.",
+      "verification_evidence": "Backend gzip/cache/SW-contract verified in pytest & benchmarks (locations_tree wire 1.06 MB -> 29.6 KB default / 18.4 KB compact). Live Chromium SW upgrade test with populated cache was BLOCKED (DevToolsActivePort / 403).",
+      "regression_tests": [
+        "test_phase10_batch3_perf.py::test_perf04_selective_gzip_cache_control_and_asset_version",
+        "test_phase10_batch3_perf.py::test_perf04_sw_and_app_update_banner_preserve_unsaved_input"
+      ],
+      "remaining_work": "Run live Chromium/Playwright SW upgrade test from previous shell cache to v76 with dirty form input once browser automation is available.",
       "assigned_batch": "batch-3"
     },
     {
@@ -466,11 +474,13 @@
       "current_severity": "Medium",
       "area": "performance",
       "description": "Redundant `breadcrumbs` and `full_path` duplicate ~43% of `/locations/tree` and ~40% of `/items/page`",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Pending Batch 3 optional include_breadcrumbs=false & empty location_photos omission",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Add compact breadcrumb flag & omit empty location_photos when include_photos=false (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "Optional ?include_breadcrumbs=false on /api/v1/locations/tree and /api/v1/items/page (default true for backward compatibility); state.js hydrates breadcrumbs, full_path, and inherited location_photos client-side from state.locationMap.",
+      "verification_evidence": "Measured in audit/benchmarks/baseline_after_compact.json (10k initial_load raw bytes 10.43 MB -> 6.67 MB, -36%).",
+      "regression_tests": [
+        "test_phase10_batch3_perf.py::test_perf02_and_perf06_locations_tree_and_items_page_compact_mode"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -479,11 +489,13 @@
       "current_severity": "Medium",
       "area": "performance",
       "description": "List and search UIs load full-resolution original photos instead of generated WebP thumbnails",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Pending Batch 3 item_thumbnail field & card thumbnail usage",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Expose item_thumbnail & use thumbnails in inventory/search cards with fallback (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "ItemRead exposes item_thumbnail (batched single os.scandir lookup per serialize_many with fallback to item_photo); home-view, drawer-view, box-actions, grid-designer, mobile-views, utility-modals prefer thumbnails on cards while preserving originals for zoom/lightbox.",
+      "verification_evidence": "Verified thumbnail fallback test & 84x smaller thumbnail payload (414 KB orig vs 4.9 KB thumb).",
+      "regression_tests": [
+        "test_phase10_batch3_perf.py::test_perf07_item_thumbnail_exposed_with_safe_fallback"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -507,11 +519,13 @@
       "current_severity": "Medium",
       "area": "reliability-ops",
       "description": "Foreground-only deployment (`inventory.ps1`) with no service wrapper or auto-restart",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Foreground inventory.ps1 only; no Task Scheduler helper yet",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Add scripts/install_windows_task.ps1 with -DryRun and document auto-restart (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "scripts/install_windows_task.ps1 adds optional Task Scheduler logon registration with RestartCount=5, -DryRun, safe WIMS-scoped -Uninstall, and full WindowsIdentity principal.",
+      "verification_evidence": "Verified via PowerShell -DryRun test; NOT executed against production host.",
+      "regression_tests": [
+        "test_phase10_batch3_reliability.py::test_rel03_windows_task_script_dry_run"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -535,13 +549,13 @@
       "current_severity": "Medium",
       "area": "reliability-ops",
       "description": "Forward-only migrations with no down-migrations or automatic pre-migration snapshot",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "app/db/migrations.py creates automatic pre_migration_vX_to_vY_*.db hot backup before upgrading",
-      "verification_evidence": "Verified in pytest",
+      "disposition": "resolved",
+      "implementation_evidence": "Automatic pre-migration SQLite hot backup (pre_migration_vX_to_vY_*.db) verified; README.md documents upgrade and rollback via restore_backup.py (forward-only migrations by design).",
+      "verification_evidence": "Verified in Batch 2 pytest and Batch 3 docs review.",
       "regression_tests": [
         "test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening"
       ],
-      "remaining_work": "Document rollback as restoring pre-migration backup (forward-only by design; Batch 3 docs).",
+      "remaining_work": "",
       "assigned_batch": "batch-2"
     },
     {
@@ -683,11 +697,14 @@
       "current_severity": "Medium",
       "area": "tests",
       "description": "No real-browser E2E tests; 8/37 JS modules not directly executed in Node",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Pending Batch 3 Node tests for 8 previously uncovered JS modules + browser verification",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Add direct Node tests for 8 JS modules, fix vacuous inline-handler check, and run Chromium E2E verification (Batch 3).",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Direct Node 22 load/smoke execution added for all 8 previously unexecuted JS modules (photo-compress, theme-init, icons, capture-page, label-capture-page, mobile-unit-setup, document-studio, unit-setup-wizard); vacuous inline-handler check in test_regression.py replaced with strict zero-inline assert.",
+      "verification_evidence": "Node tests pass locally; real Chromium browser E2E was BLOCKED by missing Chrome remote debugging approval (DevToolsActivePort / 403).",
+      "regression_tests": [
+        "test_phase10_batch3_frontend_modules.py::test_test03_photo_compress_theme_init_and_icons_in_node",
+        "test_phase10_batch3_frontend_modules.py::test_test03_standalone_and_wizard_js_modules_load_cleanly_in_node"
+      ],
+      "remaining_work": "Run real Chromium/Playwright E2E walkthrough once Chrome remote debugging or Playwright is available.",
       "assigned_batch": "batch-3"
     },
     {
@@ -709,11 +726,17 @@
       "current_severity": "Medium",
       "area": "tests",
       "description": "Operational runtime paths untested (`_auto_backup_loop`, restore-and-boot, `get_db`, `tls.py`, `run.py`)",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Pending Batch 3 tests for _auto_backup_loop, get_db, restore-and-boot, tls.py, run.py",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Add operational runtime path tests in Batch 3.",
+      "disposition": "resolved",
+      "implementation_evidence": "Added tests for get_db() commit/rollback, tls.py cert gen/reuse/SAN regen, end-to-end restore-and-boot create_app(), _auto_backup_loop lifespan execution (with threading.Event), and run.py busy-port pre-bind check.",
+      "verification_evidence": "All 5 operational runtime tests pass.",
+      "regression_tests": [
+        "test_phase10_batch3_reliability.py::test_test05_get_db_commits_and_rolls_back_on_error",
+        "test_phase10_batch3_reliability.py::test_test05_tls_cert_generation_reuse_and_san_regeneration",
+        "test_phase10_batch3_reliability.py::test_test05_restore_and_boot_create_app",
+        "test_phase10_batch3_reliability.py::test_test05_auto_backup_loop_invoked_on_lifespan",
+        "test_phase10_batch3_reliability.py::test_test05_run_prebind_check_detects_busy_port"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -722,11 +745,15 @@
       "current_severity": "Medium",
       "area": "tests",
       "description": "Lower coverage in scanner, bundle, vision, label-scan OCR, and scanned-PDF services (54%\u201383%)",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Pending Batch 3 mocked error/branch tests for OCR, vision PDF, bundle cloud, scanned-PDF typesetting",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Add branch coverage tests for label_scan, vision, item_bundle, document_workflow (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "Added mocked tests for RapidOCR crop/tiled, vision PDF Gemini 500 fallback, item_bundle Gemini/OpenAI 500 errors, and document_workflow scanned-PDF typesetting (enhance_first=False and True).",
+      "verification_evidence": "All branch tests pass.",
+      "regression_tests": [
+        "test_phase10_batch3_reliability.py::test_test06_label_scan_rapidocr_crop_and_tiled",
+        "test_phase10_batch3_reliability.py::test_test06_vision_pdf_and_bundle_cloud_error_branches",
+        "test_phase10_batch3_reliability.py::test_test06_document_workflow_scanned_pdf_typeset"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -855,11 +882,15 @@
       "current_severity": "Low",
       "area": "data-integrity",
       "description": "Service-layer `db.commit()` calls break transaction boundaries and cause partial commits",
-      "disposition": "open_engineering",
-      "implementation_evidence": "11 service-layer db.commit() calls still exist",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Move commit ownership out of location_service and isolate async/cross-request writes (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "Zero db.commit() calls remain in app/services/ and capture_session_service uses db.begin_nested(); location_service, label_scan_service, auth_session_service, unit_setup_service flush and leave commit to caller.",
+      "verification_evidence": "Verified via TDD tests, fault-injection rollback, and Independent Reviewer A (no remaining commit/rollback leaks).",
+      "regression_tests": [
+        "test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes",
+        "test_phase10_batch3_data_integrity.py::test_di06_fault_injection_rollback_preserves_consistency",
+        "test_phase10_batch3_data_integrity.py::test_di06_register_user_locked_isolated_from_caller_tx"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -868,11 +899,14 @@
       "current_severity": "Low",
       "area": "data-integrity",
       "description": "Process-local locks and anchor-only unique index allow overlapping grid slots across processes",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Process-local locks only; cross-process grid overlap possible",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Add BEGIN IMMEDIATE / pg_advisory_xact_lock write lock helper and 2-process test (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "app/core/database.py acquire_write_lock() uses BEGIN IMMEDIATE on file-backed SQLite (translating sqlite3.OperationalError to SQLAlchemy OperationalError for HTTP 503) and unified hashtextextended('wims_location_tree', 0) advisory lock on PostgreSQL; supports Session(bind=conn).",
+      "verification_evidence": "Verified by 2-process overlapping-slot race test and busy-timeout translation test.",
+      "regression_tests": [
+        "test_phase10_batch3_data_integrity.py::test_di07_cross_process_overlapping_grid_slots_blocked",
+        "test_phase10_batch3_data_integrity.py::test_di07_acquire_write_lock_supports_connection_bind_and_translates_busy"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -896,11 +930,13 @@
       "current_severity": "Low",
       "area": "data-integrity",
       "description": "Session tables lack foreign keys to `locations`, leaving dangling IDs after deletion",
-      "disposition": "open_engineering",
-      "implementation_evidence": "capture_sessions, unit_setup_sessions, label_scan_sessions lack FKs to locations",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Add FKs on models + migration v14 table rebuild with dangling-row cleanup (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "app/models/session.py adds FKs to locations (SET NULL / CASCADE); migration v14 rebuilds tables on SQLite with dangling-row cleanup/logging and idempotently adds missing FKs on PostgreSQL.",
+      "verification_evidence": "Verified on fresh DB and upgraded populated v13 DB with dangling refs.",
+      "regression_tests": [
+        "test_phase10_batch3_data_integrity.py::test_di10_session_tables_enforce_foreign_keys_fresh_and_v13_upgrade"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -909,11 +945,14 @@
       "current_severity": "Low",
       "area": "data-integrity",
       "description": "SQLite drops non-UTC timezone offsets on write and mixes ISO `+00:00` with space-separated naive timestamps",
-      "disposition": "open_engineering",
-      "implementation_evidence": "SQLite drops non-UTC offsets & migration 004 wrote ISO T/+00:00",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Add UTCDateTimeType TypeDecorator & normalize legacy timestamps in v14 (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "app/core/database.py UTCDateTimeType normalizes aware datetimes to canonical naive UTC on SQLite and tz-aware on PostgreSQL; migration v14 normalizes all non-canonical timestamp strings (including negative offsets and missing microseconds) via NOT GLOB.",
+      "verification_evidence": "Verified for +05:30, -08:00, Z, and missing fractional seconds in SQLite sorting & reads.",
+      "regression_tests": [
+        "test_phase10_batch3_data_integrity.py::test_di11_utc_datetime_normalizes_non_utc_offsets_and_sorts_canonically",
+        "test_phase10_batch3_data_integrity.py::test_di11_v14_normalizes_negative_offsets_and_missing_microseconds"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -937,11 +976,11 @@
       "current_severity": "Low",
       "area": "documentation",
       "description": "`AGENTS.md` has stale counts, missing files, and binding rules contradicting Tailscale hardening",
-      "disposition": "open_engineering",
-      "implementation_evidence": "AGENTS.md still has stale counts & 0.0.0.0 wording",
-      "verification_evidence": "",
+      "disposition": "resolved",
+      "implementation_evidence": "AGENTS.md synced (18 services, no hardcoded stale test count, HOST=127.0.0.1 behind Tailscale, synchronous Depends(get_db, scope='function'), UUID filenames).",
+      "verification_evidence": "Verified against live codebase by Reviewer D.",
       "regression_tests": [],
-      "remaining_work": "Sync AGENTS.md counts, Tailscale binding guidance, and ORM wording (Batch 3).",
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -950,11 +989,11 @@
       "current_severity": "Low",
       "area": "documentation",
       "description": "`CODE_AUDIT.md`, `SECURITY_PUBLIC_LAUNCH.md`, and `TODO.md` contain inaccurate or drifted claims",
-      "disposition": "open_engineering",
-      "implementation_evidence": "CODE_AUDIT.md, SECURITY_PUBLIC_LAUNCH.md, TODO.md contain stale claims",
-      "verification_evidence": "",
+      "disposition": "resolved",
+      "implementation_evidence": "CODE_AUDIT.md marked as dated historical snapshot; SECURITY_PUBLIC_LAUNCH.md updated to reflect auth-gated /uploads/ and full CI checks.",
+      "verification_evidence": "Verified in Batch 3.",
       "regression_tests": [],
-      "remaining_work": "Clarify dated snapshot / auth-gated uploads / git-ignored seed scripts (Batch 3).",
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -963,11 +1002,11 @@
       "current_severity": "Low",
       "area": "documentation",
       "description": "`README.md` omits newer config options, Linux/macOS commands, and default `HTTPS_ENABLED=true`; `inventory.ps1` hardcodes port `8000`",
-      "disposition": "open_engineering",
-      "implementation_evidence": "README.md omits newer config flags, Linux/macOS cmds, HTTPS_ENABLED=true default",
-      "verification_evidence": "",
+      "disposition": "resolved",
+      "implementation_evidence": "README.md updated with Linux/macOS bash Quick Start, requirements.lock, HTTPS_ENABLED=true default, full config key references, ruff restore_backup.py, and mypy app.",
+      "verification_evidence": "Verified in Batch 3.",
       "regression_tests": [],
-      "remaining_work": "Update README.md in Batch 3.",
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -1237,11 +1276,13 @@
       "current_severity": "Low",
       "area": "security-privacy",
       "description": "Loopback proxy header trust allows rate-limit spoofing from loopback and mixes XFP/XFF hop semantics",
-      "disposition": "open_engineering",
-      "implementation_evidence": "resolve_client_ip lacks ipaddress validation; is_effective_https uses first XFP hop",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Validate proxy IPs & align X-Forwarded-Proto last-hop parsing (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "app/core/security.py validates proxy IPs via ipaddress (rejects %zone, unwraps IPv4-mapped IPv6), parses multi-line XFF/XFP via getlist() taking last hop, adds x-real-ip to _PROXY_FORWARD_HEADERS, and does not fall through from invalid XFF to X-Real-IP.",
+      "verification_evidence": "Verified by security unit tests and Independent Reviewer B.",
+      "regression_tests": [
+        "test_phase10_batch3_security.py::test_sec03_proxy_ip_validation_and_xfp_last_hop"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -1278,11 +1319,13 @@
       "current_severity": "Low",
       "area": "security-privacy",
       "description": "CSRF guard allows missing `Origin`+`Sec-Fetch-Site` and `Sec-Fetch-Site: same-site` without `Origin`",
-      "disposition": "open_engineering",
-      "implementation_evidence": "CSRF guard allows missing Origin+Sec-Fetch-Site and same-site without Origin for cookie mutations",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Tighten CSRF checks for cookie-authenticated mutations (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "app/core/security.py rejects cookie-authenticated mutations without Origin unless Sec-Fetch-Site == 'same-origin' (blocks missing headers, same-site, and none).",
+      "verification_evidence": "Verified across CSRF unit tests and full auth/unit-setup regression suite.",
+      "regression_tests": [
+        "test_phase10_batch3_security.py::test_sec07_csrf_cookie_mutation_requires_origin_or_same_origin"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -1291,13 +1334,14 @@
       "current_severity": "Low",
       "area": "security-privacy",
       "description": "Rate-limit gaps (44/86 ops uncovered) and `logout` shares the `auth` brute-force bucket",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "POST /api/v1/auth/logout moved out of auth bucket; 44/86 OpenAPI ops still lack rate limits",
-      "verification_evidence": "Logout isolation verified",
+      "disposition": "resolved",
+      "implementation_evidence": "Tiered rate limits in app/core/config.py & rate_limit.py (backup_download=20, auth_session=30, qr=240, preview=120, api_write=300, api_read=600, health exempt) plus LRU-style capacity eviction.",
+      "verification_evidence": "Verified 85/86 OpenAPI operations covered (only /api/v1/health exempt) plus 429/Retry-After recovery.",
       "regression_tests": [
-        "test_audit_remediation.py::test_logout_does_not_consume_login_rate_limit"
+        "test_audit_remediation.py::test_logout_does_not_consume_login_rate_limit",
+        "test_phase10_batch3_security.py::test_sec08_all_openapi_ops_covered_except_health_and_enforcement"
       ],
-      "remaining_work": "Apply rate-limit policy across remaining 44/86 OpenAPI operations (Batch 3).",
+      "remaining_work": "",
       "assigned_batch": "batch-1"
     },
     {
@@ -1306,11 +1350,13 @@
       "current_severity": "Low",
       "area": "security-privacy",
       "description": "Missing CSP on `/docs`/`/redoc`, no HSTS, `Host` exemption on `network-info`, broad `*.ts.net` trust",
-      "disposition": "open_engineering",
-      "implementation_evidence": "/docs & /redoc lack CSP; no HSTS; network-info exempt from Host check; wildcard *.ts.net",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Add CSP on docs, HSTS on HTTPS, Host check on network-info, pin *.ts.net to PUBLIC_BASE_URL (Batch 3).",
+      "disposition": "resolved",
+      "implementation_evidence": "CSP added on /docs & /redoc, HSTS (max-age=31536000) emitted on effective HTTPS, Host exemption removed from /api/v1/locations/network-info, and *.ts.net pinned whenever PUBLIC_BASE_URL is configured.",
+      "verification_evidence": "Verified by pytest security suite and Independent Reviewer B.",
+      "regression_tests": [
+        "test_phase10_batch3_security.py::test_sec09_docs_csp_hsts_network_info_host_and_tsnet_pinning"
+      ],
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -1319,11 +1365,11 @@
       "current_severity": "Low",
       "area": "tests",
       "description": "Blanket `DeprecationWarning` filter masks 4 Starlette `cookies=` warnings; SSRF test leaks a socket",
-      "disposition": "resolved",
-      "implementation_evidence": "Closed leaked socket in test_tier2_security_hardening.py",
-      "verification_evidence": "Verified in pytest",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Leaked HTTP server socket closed in test_tier2_security_hardening.py.",
+      "verification_evidence": "Socket warning cleared; blanket ignore::DeprecationWarning remains in pytest.ini (flagged by Reviewer D).",
       "regression_tests": [],
-      "remaining_work": "",
+      "remaining_work": "Remove blanket ignore::DeprecationWarning in pytest.ini and migrate remaining per-request cookies= calls in tests.",
       "assigned_batch": "batch-2"
     },
     {
@@ -1332,11 +1378,14 @@
       "current_severity": "Low",
       "area": "tests",
       "description": "Suite maintainability & speed: 5,115-line `test_regression.py`, duplicated `node --check`, sparse concurrency tests",
-      "disposition": "open_engineering",
-      "implementation_evidence": "Duplicated node --check tests, sparse WAL concurrency tests, no slow marker, 5k-line test_regression.py",
-      "verification_evidence": "",
-      "regression_tests": [],
-      "remaining_work": "Consolidate node --check, add slow marker & WAL concurrency tests (Batch 3); split test_regression.py later.",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Registered @pytest.mark.slow in pytest.ini, added consolidated JS syntax check over all 37 JS modules + sw.js, and added threaded WAL concurrent session revocation + item update test with state assertions.",
+      "verification_evidence": "Tests pass; splitting 5,100-line test_regression.py and removing duplicated node --check loops in older test files deferred to Batch 4.",
+      "regression_tests": [
+        "test_phase10_batch3_reliability.py::test_test08_all_js_modules_pass_node_syntax_check",
+        "test_phase10_batch3_reliability.py::test_test08_wal_concurrent_session_revocation_and_item_updates"
+      ],
+      "remaining_work": "Split test_regression.py by domain and remove redundant node --check loops in older test files (Batch 4).",
       "assigned_batch": "batch-3"
     },
     {
@@ -1391,10 +1440,11 @@
       "area": "data-integrity",
       "description": "`_migration_001_initial_schema` uses live ORM metadata instead of frozen DDL",
       "disposition": "informational",
-      "implementation_evidence": "_migration_001_initial_schema uses Base.metadata.create_all; authentic legacy upgrade fixtures cover pre-v4+",
-      "verification_evidence": "Reviewed; no rewrite required",
+      "implementation_evidence": "_migration_001_initial_schema uses Base.metadata.create_all; authentic populated legacy upgrade fixtures (pre-v4 and v13) cover real schema upgrades.",
+      "verification_evidence": "Reviewed in Batch 3; no rewrite needed.",
       "regression_tests": [
-        "test_audit_remediation.py::test_legacy_populated_pre_v4_db_upgrades_to_v13"
+        "test_audit_remediation.py::test_legacy_populated_pre_v4_db_upgrades_to_v13",
+        "test_phase10_batch3_data_integrity.py::test_di10_session_tables_enforce_foreign_keys_fresh_and_v13_upgrade"
       ],
       "remaining_work": "",
       "assigned_batch": "batch-3"
@@ -1432,8 +1482,8 @@
       "area": "performance",
       "description": "Memory footprint (RSS) and SQLite WAL lock behavior under 10x load",
       "disposition": "informational",
-      "implementation_evidence": "Positive baseline: bounded RSS (<185 MB @ 10x) & 0 SQLITE_BUSY under 10 concurrent clients",
-      "verification_evidence": "Re-measured in Batch 3 benchmark suite",
+      "implementation_evidence": "Bounded RSS & SQLite WAL concurrency verified in Phase 2 audit; benchmark harness committed in scripts/benchmark_wims.py (100/1k/10k).",
+      "verification_evidence": "Re-benchmarked in audit/benchmarks/baseline_{before,after,after_compact}.json.",
       "regression_tests": [],
       "remaining_work": "",
       "assigned_batch": "batch-3"
@@ -1458,8 +1508,8 @@
       "area": "safety",
       "description": "Orphan cleanup endpoints have safe defaults but no UI surface",
       "disposition": "informational",
-      "implementation_evidence": "Orphan cleanup endpoints have safe dry_run=true defaults and empty-DB refusal",
-      "verification_evidence": "Reviewed & documented in Batch 3",
+      "implementation_evidence": "Orphan cleanup endpoints (dry_run=true default, empty-DB refusal, active-session protection) documented in README.md ops runbook.",
+      "verification_evidence": "Reviewed in Batch 3.",
       "regression_tests": [],
       "remaining_work": "",
       "assigned_batch": "batch-3"
@@ -1471,8 +1521,8 @@
       "area": "security-privacy",
       "description": "`pillow 13.0.0` flagged for `CVE-2026-137940` (no fix version yet; `ImageMath` unused)",
       "disposition": "informational",
-      "implementation_evidence": "pillow 13.0.0 flagged for CVE-2026-137940 (ImageMath unused in WIMS; PyPI latest is still 13.0.0 as of 2026-12-31)",
-      "verification_evidence": "Verified via pip index versions pillow & PR #1 CI pip-audit",
+      "implementation_evidence": "pillow 13.0.0 pinned in requirements.lock; CVE-2026-137940 (ImageMath DIV_I/MOD_I) verified unreachable across app/, scripts/, and runtime dependencies.",
+      "verification_evidence": "PyPI checked 2026-12-31: latest published pillow is still 13.0.0 (13.1.0 not yet released); CI pip-audit ignores only CVE-2026-137940.",
       "regression_tests": [],
       "remaining_work": "Upgrade pillow once >=13.1.0 is published on PyPI.",
       "assigned_batch": "batch-3"
@@ -1484,8 +1534,8 @@
       "area": "tests",
       "description": "Hardcoded test-file count drift in `AGENTS.md`; untracked PR 5A/5B tests",
       "disposition": "informational",
-      "implementation_evidence": "Hardcoded test-file count drift in AGENTS.md; PR 5A/5B tests now committed",
-      "verification_evidence": "Updated in Batch 3 AGENTS.md sync",
+      "implementation_evidence": "Removed stale hardcoded test-file count from AGENTS.md; PR 5A/5B tests are committed.",
+      "verification_evidence": "Verified by Reviewer D.",
       "regression_tests": [],
       "remaining_work": "",
       "assigned_batch": "batch-3"
@@ -1494,9 +1544,9 @@
   "summary": {
     "total": 105,
     "by_disposition": {
-      "resolved": 42,
-      "partially_resolved": 14,
-      "open_engineering": 21,
+      "resolved": 61,
+      "partially_resolved": 16,
+      "open_engineering": 0,
       "open_manual_host": 1,
       "needs_verification": 4,
       "deferred": 15,
@@ -1511,9 +1561,9 @@
     },
     "open_or_pending_by_severity": {
       "Critical": 0,
-      "High": 8,
-      "Medium": 25,
-      "Low": 22,
+      "High": 7,
+      "Medium": 17,
+      "Low": 12,
       "Info": 0
     },
     "by_batch": {

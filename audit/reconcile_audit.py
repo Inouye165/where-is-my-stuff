@@ -109,6 +109,19 @@ def validate_manifest(manifest: dict[str, Any], findings_path: Path = FINDINGS_M
             errors.append(f"{fid}: invalid disposition {disp!r}.")
         if not isinstance(entry.get("regression_tests"), list):
             errors.append(f"{fid}: 'regression_tests' must be a list.")
+        else:
+            for ref in entry["regression_tests"]:
+                if "::" not in ref:
+                    errors.append(f"{fid}: invalid regression_tests reference {ref!r} (expected file.py::test_name).")
+                    continue
+                tfile, tname = ref.split("::", 1)
+                tpath = ROOT / "tests" / tfile
+                if not tpath.exists():
+                    errors.append(f"{fid}: regression test file not found: {tfile}.")
+                else:
+                    content = tpath.read_text(encoding="utf-8")
+                    if f"def {tname}(" not in content:
+                        errors.append(f"{fid}: regression test function not found: {ref}.")
         if not isinstance(entry.get("remaining_work"), str):
             errors.append(f"{fid}: 'remaining_work' must be a string.")
         if disp == "resolved" and entry.get("remaining_work", "").strip() not in ("", "None", "None."):

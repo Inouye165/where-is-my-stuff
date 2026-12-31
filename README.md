@@ -85,5 +85,6 @@ Tests always run against isolated in-memory/temporary SQLite databases and tempo
 
 ```powershell
 .\.venv\Scripts\pytest.exe -v
-ruff check app run.py
+ruff check app run.py restore_backup.py
+mypy app
 ```

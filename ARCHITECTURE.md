@@ -6,7 +6,7 @@
 - **Strict Layered Separation:** Routers under `app/api/` validate HTTP inputs and map domain exceptions; `app/repositories/` encapsulates SQLAlchemy queries and recursive CTEs; `app/services/` owns business workflows, image/PDF pipelines, and outbound HTTP calls.
 - **Never Hold SQLite Write Locks Across Slow Vision I/O:** Vision endpoints commit uploaded records first, close or exit short-lived sessions (`session_scope(bind)`), execute async `httpx` requests to Ollama/Gemini/OpenAI off-transaction, and reopen a brief session only to persist results.
 - **Zero-Build Native ES Modules:** The browser UI runs directly on native `<script type="module">` modules under `app/static/js/` without a Node bundler, keeping local LAN deployment single-command while still allowing syntax checks (`node --check`) and isolated behavioral tests in `tests/`.
-- **Dual HTTP + Local HTTPS Binding:** `run.py` binds `0.0.0.0:8000` over HTTP for zero-friction LAN bookmarks and optionally launches `0.0.0.0:8443` with a self-signed local cert (`app/core/tls.py`) because mobile browsers require a secure context for `getUserMedia` camera capture on non-localhost origins.
+- **HTTP + Optional Local HTTPS Binding:** `run.py` binds `HOST=127.0.0.1` (with `HTTPS_ENABLED=false`) when fronted by Tailscale Serve or another local TLS reverse proxy, or `0.0.0.0:8000` (plus optional `0.0.0.0:8443` self-signed HTTPS via `app/core/tls.py`) for direct unproxied LAN access.
 
 ## 2. Repository Layout
 
@@ -30,7 +30,7 @@ d:\inventory\
 │   │   ├── logging_config.py        # Request-ID context filter + rotating logs under logs/
 │   │   ├── middleware.py            # Request correlation ID, latency logging, CSP & security headers
 │   │   ├── network.py               # LAN IP detection, Host-header/base-URL validation, QR PNG generation
-│   │   ├── rate_limit.py            # Per-IP sliding-window rate limits (auth, backup_download, vision, system, upload, api_read/write)
+│   │   ├── rate_limit.py            # Per-IP sliding-window rate limits (auth, auth_logout, auth_session, unit_setup_connect, backup_download, qr, preview, vision, system, upload, api_read/write)
 │   │   ├── security.py              # HMAC session tokens, constant-time PIN verify, LAN/localhost guards
 │   │   └── tls.py                   # Self-signed LAN TLS certificate generation & caching
 │   ├── db\
@@ -81,7 +81,11 @@ d:\inventory\
 ├── inventory.ps1                    # Windows PowerShell foreground launcher (-Open, -NoOllama)
 ├── pyproject.toml                   # Project metadata, ruff & mypy config
 ├── requirements.txt                 # Runtime & test dependencies
-└── run.py                           # Dual HTTP (0.0.0.0:8000) / optional HTTPS (8443) Uvicorn runner
+├── audit\                           # Phase 10 audit reports, manifest.json, reconcile_audit.py, benchmarks
+├── scripts\                         # install_windows_task.ps1, benchmark_wims.py
+├── restore_backup.py                # Standalone verified backup restore CLI (--verify-only)
+├── requirements.lock                # Pinned lockfile used in CI
+└── run.py                           # HTTP / optional HTTPS Uvicorn runner (127.0.0.1 or 0.0.0.0)
 ```
 
 ## 3. Database Schema Migrations & Query Optimization
@@ -105,7 +109,7 @@ d:\inventory\
 ### Query Efficiency & Caching
 - **Hierarchy Snapshot (`LocationHierarchySnapshot`):** Computes full breadcrumbs, inherited photos, and recursive `total_item_count` in `O(N)` memory from at most 2–3 SQL queries (`Location` rows, grouped `Item` counts, and optional `LocationPhoto` rows).
 - **Eager Loading & CTEs:** `ItemRepository.get_by_id()` eager-loads both `audit_logs` and `attachments` via `selectinload`. `LocationService.validate_no_cycle()` uses a single recursive CTE (`get_ancestor_ids`), and `LocationService.delete()` fetches descendants via a single CTE (`get_descendant_ids`) and deletes non-container nodes with depth-batched bulk SQL `DELETE` statements instead of ORM relationship cascades.
-- **Health Probe Cache (`app/api/system.py`):** Caches successful (`True`) upload-directory write probes per `UPLOAD_DIR` for 10 seconds to avoid unnecessary disk writes under frequent polling, while never caching failures (`False`).
+- **Health Probe Cache (`app/api/system.py`):** Caches successful (`True`) upload-directory write probes per `UPLOAD_DIR` for 5 seconds (`_HEALTH_PROBE_TTL_SECONDS = 5.0`) to avoid unnecessary disk writes under frequent polling, while never caching failures (`False`).
 
 ## 4. Photo, Document & Backup Hygiene
 
@@ -126,5 +130,5 @@ All 37 ES modules under `app/static/js/`:
 
 - **Authentication & Rate Limiting:** Optional `WIMS_ACCESS_PIN` with HMAC-signed HTTP-only session cookies, optional localhost bypass, and per-IP sliding-window rate limits covering auth, uploads/bulk creation, system backups, and AI vision/bundle/PDF endpoints (`RATE_LIMIT_VISION_PER_MIN=60` default for local multi-drawer batch scans).
 - **Host-Header, Open Redirect & SSRF Hardening:** `network.py` validates local/LAN `Host` headers and redirect/QR targets; outbound URL/image fetching (`image_lookup_service.py`, `item_bundle_service.py`) disables HTTP redirects, fails closed on DNS failures, blocks private/loopback/link-local/CGNAT IPs both pre-request and on the connected peer socket (`verify_response_peer_is_public`), and bounds response bytes while streaming.
-- **HTTP Headers & CSP:** `RequestContextMiddleware` sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (`SAMEORIGIN` for embeddable document previews), `Referrer-Policy`, `Permissions-Policy`, `X-Request-ID`, and strict `Content-Security-Policy` headers (`script-src 'self'` with no `'unsafe-inline'` across all HTML routes, using delegated `data-*-action` attributes instead of inline event handlers).
+- **HTTP Headers, Selective GZip & CSP:** `RequestContextMiddleware` sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (`SAMEORIGIN` for embeddable document previews), `Referrer-Policy`, `Permissions-Policy`, `X-Request-ID`, `Strict-Transport-Security` (when effective HTTPS is active), coherent `Cache-Control` (`no-cache` on HTML/JS/CSS/SW/webmanifest, `public, max-age=86400` on successful `/icons/`, `private, max-age=86400` on successful `/uploads/`), and strict `Content-Security-Policy` headers (`script-src 'self'` with no `'unsafe-inline'` across all app HTML routes). `SelectiveGZipMiddleware` compresses text/JSON/JS/CSS (`compresslevel=6`) while skipping `/uploads/`, `.db`, `.zip`, `.pdf`, images, QR PNGs, and previews.
 - **Accessibility (WCAG 2.2 AA):** Skip-to-main navigation link, semantic landmarks, `role="dialog"`/`"alertdialog"` with `aria-modal="true"` and `aria-labelledby` across every modal overlay, Tab/Shift+Tab focus traps, keyboard access on highlight cards, accessible confirmation dialogs replacing blocking `window.confirm()` calls, `:focus-visible` outlines, and `prefers-reduced-motion: reduce` support.

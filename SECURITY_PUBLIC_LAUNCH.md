@@ -12,7 +12,7 @@ WIMS includes built-in single-node hardening (rate limits, host/CSRF checks, SSR
 
 ## 2. Monitoring & Dependency Patching
 - Ingest `logs/wims.log` (especially `wims.security` JSON events: `auth_login_failed`, `auth_session_revoked`, `csrf_rejected`, `invalid_host`, `rbac_forbidden`, `backup_downloaded`) into your log collector and alert on brute-force or 403/500 spikes.
-- Keep `.github/workflows/ci.yml` (`pytest`, `ruff`, `pip-audit`) green on every change and refresh `requirements.lock` promptly when security advisories land.
+- Keep `.github/workflows/ci.yml` (`ruff`, `mypy`, Node 22 checks, `pytest`, `pip-audit`) green on every change and refresh `requirements.lock` promptly when security advisories land.
 
 ## 3. Backup Drill & Incident Response
 1. **Verify & Restore Backups Regularly:** Run `POST /api/v1/system/backup?include_uploads=true` (now the API default), validate checksums and integrity via `python restore_backup.py <archive.zip> --verify-only`, and test-restore into an isolated `--data-dir` quarterly. Copy backups off-disk for disaster recovery.

@@ -7,7 +7,6 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import gzip
-import io
 import json
 import os
 from pathlib import Path
@@ -17,7 +16,7 @@ import statistics
 import sys
 import tempfile
 import time
-from typing import Any, Callable
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -267,9 +266,10 @@ def _benchmark_scale(item_count: int, samples: int, use_compact: bool) -> dict[s
         log_dir.mkdir(parents=True, exist_ok=True)
         db_path = data_dir / "bench.db"
 
-        seed_info = _seed_synthetic_inventory(db_path, upload_dir, item_count)
+        os.environ["DATA_DIR"] = str(data_dir)
+        os.environ["LOG_DIR"] = str(log_dir)
 
-        # Configure isolated settings BEFORE app startup
+        # Configure isolated settings and logging BEFORE any app migration or startup
         from fastapi.testclient import TestClient
         from sqlalchemy import create_engine, event
         from sqlalchemy.orm import sessionmaker
@@ -294,6 +294,8 @@ def _benchmark_scale(item_count: int, samples: int, use_compact: bool) -> dict[s
         s.WIMS_ACCESS_PIN = None
         s.ALLOWED_HOSTS = ["testserver"]
         log_mod.configure_logging()
+
+        seed_info = _seed_synthetic_inventory(db_path, upload_dir, item_count)
 
         eng = create_engine(s.DATABASE_URL, connect_args={"check_same_thread": False})
         sql_counter = {"count": 0}
@@ -465,9 +467,15 @@ def main() -> int:
         "compact_mode": args.compact,
         "scales": {},
     }
-    for n in scales:
-        print(f"Benchmarking {n} items (samples={args.samples}, compact={args.compact})...", flush=True)
-        results["scales"][str(n)] = _benchmark_scale(n, args.samples, args.compact)
+    with tempfile.TemporaryDirectory(prefix="wims_bench_env_") as boot_tmp:
+        boot_path = Path(boot_tmp)
+        (boot_path / "data").mkdir(parents=True, exist_ok=True)
+        (boot_path / "logs").mkdir(parents=True, exist_ok=True)
+        os.environ["DATA_DIR"] = str(boot_path / "data")
+        os.environ["LOG_DIR"] = str(boot_path / "logs")
+        for n in scales:
+            print(f"Benchmarking {n} items (samples={args.samples}, compact={args.compact})...", flush=True)
+            results["scales"][str(n)] = _benchmark_scale(n, args.samples, args.compact)
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
