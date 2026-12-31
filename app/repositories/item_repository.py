@@ -6,14 +6,15 @@ from typing import Any, List, Optional, Set, Tuple
 from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.orm import Session, selectinload
 from app.core.exceptions import BadRequestError
+from app.core.logging_config import logger
 from app.models.item import Item, ItemAttachment
 from app.models.location import Location, LocationPhoto
 from app.models.session import CaptureSessionRecord, LabelScanSessionRecord
 from app.schemas.common import ItemSortOrder
 
 
-_FTS_TOKEN_CLEAN_RE = re.compile(r"[^a-zA-Z0-9\-_.\u0080-\uffff]+")
-_PG_TSQUERY_CLEAN_RE = re.compile(r"[^a-zA-Z0-9\u0080-\uffff]+")
+_FTS_TOKEN_CLEAN_RE = re.compile(r"[^\w\-_.]+")
+_PG_TSQUERY_CLEAN_RE = re.compile(r"[^\w]+")
 
 
 def escape_like(term: str) -> str:
@@ -34,16 +35,25 @@ def build_sqlite_fts_query(tokens: List[str]) -> Optional[str]:
 
 
 def build_pg_tsquery(tokens: List[str]) -> Optional[str]:
-    """Build a safe PostgreSQL to_tsquery('simple', ...) prefix OR query."""
-    parts: List[str] = []
-    seen: Set[str] = set()
+    """Build a safe PostgreSQL to_tsquery('simple', ...) query.
+
+    Splits compound tokens on punctuation (e.g. 'USB-C', '2.2k') and groups their
+    parts with '&' so single-character suffixes do not flood results via OR.
+    """
+    groups: List[str] = []
+    seen_groups: Set[str] = set()
     for raw in tokens:
+        pieces: List[str] = []
         for piece in _PG_TSQUERY_CLEAN_RE.split(raw.lower()):
-            if not piece or piece in seen:
-                continue
-            seen.add(piece)
-            parts.append(f"{piece}:*")
-    return " | ".join(parts) if parts else None
+            if piece and piece not in pieces:
+                pieces.append(piece)
+        if not pieces:
+            continue
+        expr = f"{pieces[0]}:*" if len(pieces) == 1 else "(" + " & ".join(f"{p}:*" for p in pieces) + ")"
+        if expr not in seen_groups:
+            seen_groups.add(expr)
+            groups.append(expr)
+    return " | ".join(groups) if groups else None
 
 
 _PG_TSV_SQL = (
@@ -124,8 +134,7 @@ def _apply_item_filters(
     status: Optional[str] = None,
 ) -> Any:
     if category:
-        pat = f"%{escape_like(category.strip())}%"
-        stmt = stmt.where(Item.category.ilike(pat, escape="\\"))
+        stmt = stmt.where(func.lower(Item.category) == category.strip().lower())
     if location_ids is not None:
         if location_ids:
             stmt = stmt.where(Item.location_id.in_(location_ids))
@@ -305,8 +314,9 @@ class ItemRepository:
                             seen_ids.add(iid)
                             matched_ids.append(iid)
                     indexed_ok = True
-                except Exception:
+                except Exception as exc:
                     # Missing/corrupt FTS5 table or syntax quirk: fall back cleanly to ILIKE
+                    logger.warning("SQLite FTS5 search failed; falling back to ILIKE: %s", exc)
                     indexed_ok = False
         elif dialect == "postgresql":
             pg_q = build_pg_tsquery(tokens)
@@ -326,35 +336,58 @@ class ItemRepository:
                             seen_ids.add(iid)
                             matched_ids.append(iid)
                     indexed_ok = True
-                except Exception:
+                except Exception as exc:
+                    logger.warning("PostgreSQL tsvector search failed; falling back to ILIKE: %s", exc)
                     indexed_ok = False
 
         if matched_ids:
-            id_stmt = (
-                select(Item)
-                .where(Item.id.in_(matched_ids))
-                .order_by(Item.last_seen_at.desc(), Item.id.desc())
-            )
-            results = list(db.execute(id_stmt).scalars().all())
+            id_stmt = select(Item).where(Item.id.in_(matched_ids))
+            fetched = list(db.execute(id_stmt).scalars().all())
+            by_id = {it.id: it for it in fetched}
+            # Preserve index rank order (e.g. SQLite FTS5 BM25 order).
+            results = [by_id[iid] for iid in matched_ids if iid in by_id]
         else:
             results = []
 
-        # Include location matches and substring fallback (e.g., "4056" -> "TP4056", "S3" -> "ESP32-S3", "uF" -> "100uF").
-        # When indexed search already returned a full limit window, skip the extra ILIKE scan for fast common queries.
-        if (not indexed_ok) or len(results) < limit or descendant_location_ids:
-            remaining = max(0, limit - len(results))
-            if (not indexed_ok) or remaining > 0:
-                like_filter = _build_like_search_clause(tokens, descendant_location_ids)
+        # Include location matches even when indexed hits saturated `limit`,
+        # and run substring fallback when indexed hits have room (e.g. "4056" -> "TP4056").
+        if not indexed_ok:
+            like_filter = _build_like_search_clause(tokens, descendant_location_ids)
+            like_stmt = (
+                select(Item)
+                .where(like_filter)
+                .order_by(Item.last_seen_at.desc(), Item.id.desc())
+                .limit(limit)
+            )
+            results = list(db.execute(like_stmt).scalars().all())
+        else:
+            if descendant_location_ids:
+                loc_filter = Item.location_id.in_(descendant_location_ids)
+                if seen_ids:
+                    loc_filter = and_(loc_filter, Item.id.not_in(seen_ids))
+                loc_stmt = (
+                    select(Item)
+                    .where(loc_filter)
+                    .order_by(Item.last_seen_at.desc(), Item.id.desc())
+                    .limit(limit)
+                )
+                for loc_item in db.execute(loc_stmt).scalars().all():
+                    if loc_item.id not in seen_ids:
+                        seen_ids.add(loc_item.id)
+                        results.append(loc_item)
+
+            if len(results) < limit:
+                remaining = max(0, limit - len(results))
+                like_filter = _build_like_search_clause(tokens, set())
                 if seen_ids:
                     like_filter = and_(like_filter, Item.id.not_in(seen_ids))
                 like_stmt = (
                     select(Item)
                     .where(like_filter)
                     .order_by(Item.last_seen_at.desc(), Item.id.desc())
-                    .limit(limit if not indexed_ok else remaining)
+                    .limit(remaining)
                 )
-                extra = list(db.execute(like_stmt).scalars().all())
-                results.extend(extra)
+                results.extend(db.execute(like_stmt).scalars().all())
 
         return results[:limit]
 

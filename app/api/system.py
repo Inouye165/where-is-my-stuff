@@ -192,5 +192,5 @@ def rebuild_search_index_endpoint(
         rebuilt=result["rebuilt"],
         indexed_items=result["indexed_items"],
     )
-    return RebuildSearchIndexResponse(**result)  # type: ignore[arg-type]
+    return RebuildSearchIndexResponse(**result)
 

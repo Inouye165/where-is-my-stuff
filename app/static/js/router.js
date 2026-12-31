@@ -194,8 +194,8 @@ export function navToRoom(roomId, recordHistory = true) {
 
     updateNavStateAndCounts();
     renderRoomView(roomId);
-    void ensureSubtreeItemsLoaded(roomId).then((loaded) => {
-      if (loaded && loaded.length > 0 && state.currentView === 'room' && Number(state.currentLocationId) === Number(roomId)) {
+    void ensureSubtreeItemsLoaded(roomId).then(() => {
+      if (state.currentView === 'room' && Number(state.currentLocationId) === Number(roomId)) {
         renderRoomView(roomId);
       }
     }).catch(() => {});
@@ -220,8 +220,8 @@ export function navToStorageUnit(unitId, recordHistory = true, spotlightDrawerId
 
     updateNavStateAndCounts();
     renderStorageUnitView(unitId);
-    void ensureSubtreeItemsLoaded(unitId).then((loaded) => {
-      if (loaded && loaded.length > 0 && state.currentView === 'unit' && Number(state.currentLocationId) === Number(unitId)) {
+    void ensureSubtreeItemsLoaded(unitId).then(() => {
+      if (state.currentView === 'unit' && Number(state.currentLocationId) === Number(unitId)) {
         renderStorageUnitView(unitId);
       }
     }).catch(() => {});
@@ -245,8 +245,8 @@ export function navToDrawer(drawerId, recordHistory = true) {
 
     updateNavStateAndCounts();
     renderDrawerView(drawerId);
-    void ensureSubtreeItemsLoaded(drawerId).then((loaded) => {
-      if (loaded && loaded.length > 0 && state.currentView === 'drawer' && Number(state.currentLocationId) === Number(drawerId)) {
+    void ensureSubtreeItemsLoaded(drawerId).then(() => {
+      if (state.currentView === 'drawer' && Number(state.currentLocationId) === Number(drawerId)) {
         renderDrawerView(drawerId);
       }
     }).catch(() => {});

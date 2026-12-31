@@ -756,15 +756,13 @@ export function renderHomeSearchPanel() {
   `;
 }
 
-let _recentLoading = false;
-
 export function renderHomeRightColumn() {
   const rightCol = document.getElementById('home-right-col');
   if (!rightCol) return;
 
   const totalCount = Number.isFinite(state.itemsTotal) ? state.itemsTotal : state.items.length;
-  if (totalCount > 0 && state.recentItems === null && !_recentLoading) {
-    _recentLoading = true;
+  if (totalCount > 0 && state.recentItems === null && !state.recentLoading && !state.recentError) {
+    state.recentLoading = true;
     void loadRecentItems(6)
       .then(() => {
         if (state.currentView === 'home' && document.getElementById('home-right-col')) {
@@ -772,23 +770,19 @@ export function renderHomeRightColumn() {
         }
       })
       .catch(() => {
-        state.recentItems = [];
+        state.recentError = 'Could not load recent items.';
+        if (state.currentView === 'home' && document.getElementById('home-right-col')) {
+          renderHomeRightColumn();
+        }
       })
       .finally(() => {
-        _recentLoading = false;
+        state.recentLoading = false;
       });
   }
 
-  const recentSource = Array.isArray(state.recentItems) ? state.recentItems : state.items;
-  const recentItems = recentSource
-    .slice()
-    .sort((a, b) => {
-      const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
-      const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
-      if (tb !== ta) return tb - ta;
-      return (b.id || 0) - (a.id || 0);
-    })
-    .slice(0, 6);
+  const recentItems = Array.isArray(state.recentItems)
+    ? state.recentItems.slice(0, 6)
+    : [];
 
   const renderMiniItemRow = item => {
     const hier = getLocationHierarchy(item.location_id);
@@ -810,16 +804,22 @@ export function renderHomeRightColumn() {
     `;
   };
 
+  let recentBodyHtml = `<p class="right-col-empty">No items added yet. Items you add will show up here.</p>`;
+  if (state.recentLoading && recentItems.length === 0) {
+    recentBodyHtml = `<p class="right-col-empty" role="status">Loading recent items…</p>`;
+  } else if (state.recentError && recentItems.length === 0) {
+    recentBodyHtml = `<p class="right-col-empty" role="alert">${escapeHtml(state.recentError)}</p>`;
+  } else if (recentItems.length > 0) {
+    recentBodyHtml = `<div class="right-col-list">${recentItems.map(renderMiniItemRow).join('')}</div>`;
+  }
+
   rightCol.innerHTML = `
     <section class="right-col-card right-col-recent-card">
       <div class="right-col-heading-row">
         <h3 class="right-col-heading">Recently added</h3>
         <button type="button" class="right-col-link-btn" data-action="switchAppTab" ${dataArgsAttr(['items'])}>View all →</button>
       </div>
-      ${recentItems.length > 0
-      ? `<div class="right-col-list">${recentItems.map(renderMiniItemRow).join('')}</div>`
-      : `<p class="right-col-empty">No items added yet. Items you add will show up here.</p>`
-    }
+      ${recentBodyHtml}
     </section>
 
     <section class="right-col-card right-col-actions-card">

@@ -1814,8 +1814,8 @@ export async function adjustItemQty(itemId, delta) {
       if (entry.targetQty === desiredQty) break;
     }
     itemQtySyncState.delete(itemId);
-    if (updated) {
-      item.quantity = updated.quantity;
+    if (updated && updated.id != null) {
+      upsertItemInState(updated, { isNew: false });
       const finalViewEl = document.getElementById('item-view-qty-val');
       if (finalViewEl) finalViewEl.textContent = String(updated.quantity);
     }

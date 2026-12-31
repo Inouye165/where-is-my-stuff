@@ -21,6 +21,13 @@ let catalogReqSeq = 0;
 let catalogAbortController = null;
 let catalogDebounceTimer = null;
 
+function cancelPendingCatalogDebounce() {
+  if (catalogDebounceTimer) {
+    clearTimeout(catalogDebounceTimer);
+    catalogDebounceTimer = null;
+  }
+}
+
 function getCatalogSignature() {
   return JSON.stringify([
     state.itemsSearchQuery || '',
@@ -32,6 +39,11 @@ function getCatalogSignature() {
 
 function getWorkspaceScroller() {
   return document.getElementById('app-workspace');
+}
+
+function updateCatalogStatusRegion(text) {
+  const el = document.getElementById('catalog-status-region');
+  if (el) el.textContent = text;
 }
 
 function renderCatalogShell(workspace) {
@@ -70,34 +82,41 @@ function renderCatalogShell(workspace) {
             <option value="qty_desc" ${state.selectedSort === 'qty_desc' ? 'selected' : ''}>Most on hand</option>
           </select>
         </div>
-        <div class="category-scroll-strip" id="items-category-pills"></div>
+        <div class="category-scroll-strip" id="items-category-pills" role="group" aria-label="Filter by category"></div>
       </div>
-      <div id="items-catalog-results" aria-live="polite"></div>
+      <div id="catalog-status-region" class="sr-only" role="status" aria-live="polite"></div>
+      <div id="items-catalog-results"></div>
     </div>
   `;
 }
 
-function renderCatalogPills() {
+function renderCatalogPills({ restoreFocusCat = undefined } = {}) {
   const pillsEl = document.getElementById('items-category-pills');
   if (!pillsEl) return;
   const totalCount = Number.isFinite(state.itemsTotal) ? state.itemsTotal : state.items.length;
   const counts = state.categoryCounts || {};
   pillsEl.innerHTML = `
-    <button type="button" class="category-pill ${!state.selectedCategory ? 'active' : ''}" data-action="selectCategory" ${dataArgsAttr([''])}>
+    <button type="button" class="category-pill ${!state.selectedCategory ? 'active' : ''}" aria-pressed="${!state.selectedCategory ? 'true' : 'false'}" data-action="selectCategory" ${dataArgsAttr([''])}>
       All (${totalCount})
     </button>
     ${state.categories.map(cat => {
     const count = Number(counts[cat] || 0);
+    const active = state.selectedCategory === cat;
     return `
-        <button type="button" class="category-pill ${state.selectedCategory === cat ? 'active' : ''}" data-action="selectCategory" ${dataArgsAttr([cat])}>
+        <button type="button" class="category-pill ${active ? 'active' : ''}" aria-pressed="${active ? 'true' : 'false'}" data-action="selectCategory" ${dataArgsAttr([cat])}>
           ${escapeHtml(cat)} (${count})
         </button>
       `;
   }).join('')}
   `;
+  if (restoreFocusCat !== undefined) {
+    const buttons = Array.from(pillsEl.querySelectorAll('button.category-pill'));
+    const target = buttons.find((b) => b.getAttribute('aria-pressed') === 'true');
+    if (target && typeof target.focus === 'function') target.focus();
+  }
 }
 
-function renderCatalogResults() {
+function renderCatalogResults({ focusTarget = null } = {}) {
   const resultsEl = document.getElementById('items-catalog-results');
   if (!resultsEl) return;
 
@@ -114,11 +133,12 @@ function renderCatalogResults() {
 
   if (cp.loading && pageItems.length === 0) {
     resultsEl.innerHTML = `
-      <div class="empty-state" role="status">
+      <div class="empty-state">
         <h2 class="empty-state-title">Loading items…</h2>
         <p class="empty-state-desc">Fetching page ${pageNum} from your inventory.</p>
       </div>
     `;
+    updateCatalogStatusRegion(`Loading page ${pageNum}.`);
     return;
   }
 
@@ -130,6 +150,7 @@ function renderCatalogResults() {
         <button type="button" class="btn btn-secondary btn-sm" data-action="retryCatalogLoad">Try again</button>
       </div>
     `;
+    updateCatalogStatusRegion('Could not load items.');
     return;
   }
 
@@ -141,41 +162,56 @@ function renderCatalogResults() {
         <button type="button" class="btn btn-primary btn-sm" data-action="chooseAddAction" ${dataArgsAttr(['item'])}>+ Add item</button>
       </div>
     `;
+    updateCatalogStatusRegion('No items added yet.');
     return;
   }
 
   if (pageItems.length === 0) {
     resultsEl.innerHTML = `
       <div class="empty-state">
-        <h2 class="empty-state-title">No matching items</h2>
-        <p class="empty-state-desc">Try clearing filters or searching with another word.</p>
-        <button type="button" class="btn btn-secondary btn-sm" data-action="clearAllCatalogFilters">Reset filters</button>
+        <h2 class="empty-state-title">${hasPrev ? 'This page is now empty' : 'No matching items'}</h2>
+        <p class="empty-state-desc">${hasPrev ? 'Items on this page were moved or removed.' : 'Try clearing filters or searching with another word.'}</p>
+        <div style="display:flex;gap:0.6rem;justify-content:center;flex-wrap:wrap;">
+          ${hasPrev ? `<button type="button" class="btn btn-primary btn-sm" data-action="catalogPagePrev">← Previous page</button>` : ''}
+          <button type="button" class="btn btn-secondary btn-sm" data-action="clearAllCatalogFilters">Reset filters</button>
+        </div>
       </div>
     `;
+    updateCatalogStatusRegion(hasPrev ? 'This page is empty.' : 'No matching items.');
     return;
   }
 
   const totalPages = Math.max(pageNum, Math.ceil(filteredTotal / CATALOG_PAGE_SIZE));
   resultsEl.innerHTML = `
-    ${cp.error ? `<div class="inline-error-banner" role="alert">${escapeHtml(cp.error)} <button type="button" class="btn btn-secondary btn-sm" data-action="retryCatalogLoad">Retry</button></div>` : ''}
-    <div class="catalog-meta-row" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;margin-bottom:0.75rem;flex-wrap:wrap;color:var(--text-secondary);font-size:0.875rem;">
+    ${cp.error ? `<div class="inline-error-banner" role="alert"><span>${escapeHtml(cp.error)}</span> <button type="button" class="btn btn-secondary btn-sm" data-action="retryCatalogLoad">Retry</button></div>` : ''}
+    <div class="catalog-meta-row">
       <span>Showing <strong>${startIdx}–${endIdx}</strong> of <strong>${filteredTotal}</strong> items${cp.loading ? ' · Updating…' : ''}</span>
-      <span>Page ${pageNum} of ${totalPages}</span>
     </div>
-    <div class="items-grid${cp.loading ? ' is-loading' : ''}">
+    <div class="items-grid${cp.loading ? ' is-loading' : ''}"${cp.loading ? ' aria-busy="true"' : ''}>
       ${pageItems.map(item => renderItemCard(item)).join('')}
     </div>
     ${(hasPrev || hasNext) ? `
-      <nav aria-label="Catalog pages" class="home-pagination catalog-pagination" style="display:flex;align-items:center;justify-content:center;gap:0.75rem;margin-top:1.25rem;">
-        <button type="button" class="btn btn-secondary btn-sm" data-action="catalogPagePrev" ${hasPrev ? '' : 'disabled'}>← Previous</button>
-        <span class="catalog-page-indicator" style="font-size:0.875rem;color:var(--text-secondary);">Page ${pageNum} of ${totalPages}</span>
-        <button type="button" class="btn btn-secondary btn-sm" data-action="catalogPageNext" ${hasNext ? '' : 'disabled'}>Next →</button>
+      <nav aria-label="Catalog pages" class="home-pagination catalog-pagination">
+        <button type="button" class="btn btn-secondary btn-sm" data-action="catalogPagePrev" ${(!hasPrev || cp.loading) ? 'disabled' : ''}>← Previous</button>
+        <span class="catalog-page-indicator">Page ${pageNum} of ${totalPages}</span>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="catalogPageNext" ${(!hasNext || cp.loading) ? 'disabled' : ''}>Next →</button>
       </nav>
     ` : ''}
   `;
+  updateCatalogStatusRegion(`Showing ${startIdx} to ${endIdx} of ${filteredTotal} items, page ${pageNum} of ${totalPages}.`);
+
+  if (focusTarget === 'prev' || focusTarget === 'next') {
+    const navBtn = resultsEl.querySelector(`button[data-action="${focusTarget === 'prev' ? 'catalogPagePrev' : 'catalogPageNext'}"]`);
+    if (navBtn && !navBtn.disabled && typeof navBtn.focus === 'function') {
+      navBtn.focus();
+    } else {
+      const firstCardBtn = resultsEl.querySelector('.card-title-btn');
+      if (firstCardBtn && typeof firstCardBtn.focus === 'function') firstCardBtn.focus();
+    }
+  }
 }
 
-export async function fetchCatalogPage({ cursor = null, pushCursor = null, reset = false, includeTotal = true } = {}) {
+export async function fetchCatalogPage({ cursor = null, pushCursor = null, popPrev = false, reset = false, includeTotal = true, focusTarget = null } = {}) {
   const cp = state.catalogPage;
   const epoch = getStateEpoch();
   const reqSeq = ++catalogReqSeq;
@@ -186,15 +222,17 @@ export async function fetchCatalogPage({ cursor = null, pushCursor = null, reset
   catalogAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const signal = catalogAbortController ? catalogAbortController.signal : undefined;
 
+  // Compute candidate cursor state without mutating cp.cursorStack until fetch succeeds.
+  let nextStack = Array.isArray(cp.cursorStack) ? cp.cursorStack.slice() : [];
+  let targetCursor = cursor;
   if (reset) {
-    cp.cursorStack = [];
-    cp.currentCursor = null;
-    cp.scrollTop = 0;
+    nextStack = [];
+    targetCursor = null;
   } else if (pushCursor !== null) {
-    cp.cursorStack.push(cp.currentCursor || '');
-    cp.currentCursor = pushCursor;
-  } else {
-    cp.currentCursor = cursor;
+    nextStack.push(cp.currentCursor || '');
+    targetCursor = pushCursor;
+  } else if (popPrev) {
+    targetCursor = nextStack.length > 0 ? (nextStack.pop() || null) : null;
   }
 
   cp.loading = true;
@@ -216,13 +254,16 @@ export async function fetchCatalogPage({ cursor = null, pushCursor = null, reset
     params.set('location_id', String(state.selectedContainerId));
     params.set('include_descendants', 'true');
   }
-  if (cp.currentCursor) params.set('cursor', cp.currentCursor);
+  if (targetCursor) params.set('cursor', targetCursor);
 
   try {
     const page = await apiGet(`/api/v1/items/page?${params.toString()}`, 'Could not load items.', { signal });
     if (reqSeq !== catalogReqSeq || epoch !== getStateEpoch()) return;
 
     const batch = Array.isArray(page) ? page : (Array.isArray(page?.items) ? page.items : []);
+    cp.cursorStack = nextStack;
+    cp.currentCursor = targetCursor;
+    if (reset) cp.scrollTop = 0;
     cp.items = batch.map((it) => hydrateItemFromLocation(it));
     cp.hasMore = Boolean(page?.has_more && page?.next_cursor);
     cp.nextCursor = page?.next_cursor || null;
@@ -237,7 +278,7 @@ export async function fetchCatalogPage({ cursor = null, pushCursor = null, reset
     cp.error = '';
     cp._sig = getCatalogSignature();
 
-    renderCatalogResults();
+    renderCatalogResults({ focusTarget });
     const scroller = getWorkspaceScroller();
     if (scroller && cp.scrollTop > 0 && !reset) {
       scroller.scrollTop = cp.scrollTop;
@@ -294,9 +335,18 @@ state.onCatalogRefresh = () => {
   return fetchCatalogPage({ cursor: state.catalogPage.currentCursor, reset: false });
 };
 
+state.onCatalogClear = () => {
+  cancelPendingCatalogDebounce();
+  catalogReqSeq += 1;
+  if (catalogAbortController) {
+    catalogAbortController.abort();
+    catalogAbortController = null;
+  }
+};
+
 export function handleItemsSearchInput(e) {
   state.itemsSearchQuery = (e.target.value || '').trim();
-  if (catalogDebounceTimer) clearTimeout(catalogDebounceTimer);
+  cancelPendingCatalogDebounce();
   catalogDebounceTimer = setTimeout(() => {
     catalogDebounceTimer = null;
     void fetchCatalogPage({ reset: true });
@@ -304,12 +354,14 @@ export function handleItemsSearchInput(e) {
 }
 
 export function selectCategory(cat) {
+  cancelPendingCatalogDebounce();
   state.selectedCategory = cat;
-  renderCatalogPills();
+  renderCatalogPills({ restoreFocusCat: cat });
   void fetchCatalogPage({ reset: true });
 }
 
 export function handleSubFilterChange() {
+  cancelPendingCatalogDebounce();
   const contSelect = document.getElementById('toolbar-storage-filter');
   const sortSelect = document.getElementById('toolbar-sort-select');
   if (contSelect) state.selectedContainerId = contSelect.value;
@@ -318,6 +370,7 @@ export function handleSubFilterChange() {
 }
 
 export function clearAllCatalogFilters() {
+  cancelPendingCatalogDebounce();
   state.itemsSearchQuery = '';
   state.selectedCategory = '';
   state.selectedContainerId = '';
@@ -327,28 +380,31 @@ export function clearAllCatalogFilters() {
   if (contSelect) contSelect.value = '';
   renderCatalogPills();
   void fetchCatalogPage({ reset: true });
+  if (input && typeof input.focus === 'function') input.focus();
 }
 
 export function catalogPageNext() {
+  cancelPendingCatalogDebounce();
   const cp = state.catalogPage;
-  if (!cp.hasMore || !cp.nextCursor) return;
+  if (cp.loading || !cp.hasMore || !cp.nextCursor) return;
   cp.scrollTop = 0;
   const scroller = getWorkspaceScroller();
   if (scroller) scroller.scrollTop = 0;
-  void fetchCatalogPage({ pushCursor: cp.nextCursor });
+  void fetchCatalogPage({ pushCursor: cp.nextCursor, focusTarget: 'next' });
 }
 
 export function catalogPagePrev() {
+  cancelPendingCatalogDebounce();
   const cp = state.catalogPage;
-  if (!Array.isArray(cp.cursorStack) || cp.cursorStack.length === 0) return;
-  const prev = cp.cursorStack.pop() || null;
+  if (cp.loading || !Array.isArray(cp.cursorStack) || cp.cursorStack.length === 0) return;
   cp.scrollTop = 0;
   const scroller = getWorkspaceScroller();
   if (scroller) scroller.scrollTop = 0;
-  void fetchCatalogPage({ cursor: prev || null });
+  void fetchCatalogPage({ popPrev: true, focusTarget: 'prev' });
 }
 
 export function retryCatalogLoad() {
+  cancelPendingCatalogDebounce();
   void fetchCatalogPage({ cursor: state.catalogPage.currentCursor });
 }
 
@@ -387,11 +443,10 @@ export function renderItemCard(item) {
       <button
         type="button"
         class="item-card-loc-box"
-        aria-label="Show ${escapeHtml(item.name)} in container"
         data-action="locateDrawerInUnit"
         ${dataArgsAttr([safeUnitId, safeDrawerId])}
         data-stop-propagation
-        title="Show in container"
+        title="Show ${escapeHtml(item.name)} in container"
       >
         <span class="item-card-loc-parent">${escapeHtml(parentLine)}</span>
         <span class="item-card-loc-bin">↳ ${escapeHtml(hier.drawerName)}</span>

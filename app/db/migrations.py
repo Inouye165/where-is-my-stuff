@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import threading
 import time
-from typing import Callable, Iterator, List, Optional, Tuple
+from typing import Callable, Iterator, List, Optional, Tuple, TypedDict
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 from app.core.database import Base, format_sqlite_utc
@@ -531,21 +531,34 @@ def _migration_015_search_indexes_and_query_perf(conn: Connection) -> None:
     inspector = inspect(conn)
     if "items" not in inspector.get_table_names():
         return
-    # Composite pagination/filter indexes (PERF-08)
-    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_lower_name_id ON items (lower(name), id)"))
-    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_qty_id ON items (coalesce(quantity, 0), id)"))
-    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_category_id ON items (category, id)"))
+    cols = {c["name"] for c in inspector.get_columns("items")}
+    # Composite pagination/filter indexes (PERF-08) — guard columns for minimal synthetic schemas
+    if {"name", "id"}.issubset(cols):
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_lower_name_id ON items (lower(name), id)"))
+    if {"quantity", "id"}.issubset(cols):
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_qty_id ON items (coalesce(quantity, 0), id)"))
+    if {"category", "id"}.issubset(cols):
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_category_id ON items (category, id)"))
 
+    fts_required = {"name", "description", "category", "tags", "serial_or_part_number", "placement"}
+    if not fts_required.issubset(cols):
+        return
     if conn.dialect.name == "sqlite":
         _ensure_sqlite_fts5(conn)
     elif conn.dialect.name == "postgresql":
         _ensure_pg_search_gin(conn)
 
 
-def rebuild_search_index(bind: Engine | Connection) -> dict[str, object]:
+class RebuildSearchIndexResult(TypedDict):
+    engine: str
+    rebuilt: bool
+    indexed_items: int
+
+
+def rebuild_search_index(bind: Engine | Connection) -> RebuildSearchIndexResult:
     """Rebuild derived search index from authoritative items rows."""
 
-    def _run(conn: Connection) -> dict[str, object]:
+    def _run(conn: Connection) -> RebuildSearchIndexResult:
         if conn.dialect.name == "sqlite":
             ok = _ensure_sqlite_fts5(conn)
             if not ok:
@@ -553,7 +566,9 @@ def rebuild_search_index(bind: Engine | Connection) -> dict[str, object]:
             count = int(conn.execute(text("SELECT COUNT(*) FROM items")).scalar() or 0)
             return {"engine": "sqlite_fts5", "rebuilt": True, "indexed_items": count}
         if conn.dialect.name == "postgresql":
-            _ensure_pg_search_gin(conn)
+            ok = _ensure_pg_search_gin(conn)
+            if not ok:
+                return {"engine": "postgresql_missing_items", "rebuilt": False, "indexed_items": 0}
             conn.execute(text("REINDEX INDEX ix_items_search_tsv_gin"))
             count = int(conn.execute(text("SELECT COUNT(*) FROM items")).scalar() or 0)
             return {"engine": "postgresql_tsvector_gin", "rebuilt": True, "indexed_items": count}

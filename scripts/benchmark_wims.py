@@ -402,11 +402,11 @@ def _benchmark_scale(
                 for _ in range(w):
                     fn()
                 times: list[float] = []
-                last_raw = 0
-                last_wire = 0
-                last_sql = 0
-                last_sql_ms = 0.0
-                last_reqs = 0
+                raw_vals: list[int] = []
+                wire_vals: list[int] = []
+                sql_counts: list[int] = []
+                sql_ms_vals: list[float] = []
+                req_vals: list[int] = []
                 for _ in range(n):
                     sql_stats["count"] = 0
                     sql_stats["ms"] = 0.0
@@ -414,18 +414,19 @@ def _benchmark_scale(
                     ts = time.perf_counter()
                     raw_b, reqs = fn()
                     times.append((time.perf_counter() - ts) * 1000.0)
-                    last_raw = raw_b
-                    last_wire = wire_counter["wire_bytes"]
-                    last_sql = sql_stats["count"]
-                    last_sql_ms = sql_stats["ms"]
-                    last_reqs = reqs
+                    raw_vals.append(raw_b)
+                    wire_vals.append(wire_counter["wire_bytes"])
+                    sql_counts.append(sql_stats["count"])
+                    sql_ms_vals.append(sql_stats["ms"])
+                    req_vals.append(reqs)
+                med_reqs = int(statistics.median(req_vals)) if req_vals else 0
                 return _summarize(
                     times,
-                    raw_bytes=last_raw,
-                    wire_bytes=last_wire,
-                    sql_queries=last_sql,
-                    sql_ms=last_sql_ms,
-                    http_requests=last_reqs if last_reqs != 1 else None,
+                    raw_bytes=int(statistics.median(raw_vals)) if raw_vals else None,
+                    wire_bytes=int(statistics.median(wire_vals)) if wire_vals else None,
+                    sql_queries=int(statistics.median(sql_counts)) if sql_counts else None,
+                    sql_ms=statistics.median(sql_ms_vals) if sql_ms_vals else None,
+                    http_requests=med_reqs if med_reqs != 1 else None,
                 )
 
             def _initial_load() -> tuple[int, int]:

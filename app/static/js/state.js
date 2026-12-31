@@ -96,7 +96,10 @@ export const state = {
   themePref: (typeof localStorage !== 'undefined' && localStorage.getItem('wims_theme_pref')) || 'dark',
   spotlightTimer: null,
   onWorkspaceRefresh: null,
-  onCatalogRefresh: null
+  onCatalogRefresh: null,
+  onCatalogClear: null,
+  recentLoading: false,
+  recentError: ''
 };
 
 export function isUnknownPlaceholder(loc) {
@@ -654,6 +657,11 @@ export function updateNavStateAndCounts() {
 
 let loadAllDataSeq = 0;
 let stateEpoch = 0;
+let locationsTreeSeq = 0;
+let summarySeq = 0;
+let recentSeq = 0;
+const _scopeSeq = new Map();
+const _itemSeq = new Map();
 let hasCompletedInitialLoad = false;
 let initialRetryTimer = null;
 let initialRetryCount = 0;
@@ -687,15 +695,23 @@ export function getStateEpoch() {
 export function clearInventoryState() {
   stateEpoch += 1;
   loadAllDataSeq += 1;
+  locationsTreeSeq += 1;
+  summarySeq += 1;
+  recentSeq += 1;
   hasCompletedInitialLoad = false;
   initialRetryCount = 0;
   if (initialRetryTimer) {
     clearTimeout(initialRetryTimer);
     initialRetryTimer = null;
   }
+  if (typeof state.onCatalogClear === 'function') {
+    state.onCatalogClear();
+  }
   _loadedScopes.clear();
   _inFlightScopes.clear();
   _inFlightItems.clear();
+  _scopeSeq.clear();
+  _itemSeq.clear();
   _bootstrapInFlight = null;
   state.items = [];
   state.itemsTotal = 0;
@@ -708,8 +724,16 @@ export function clearInventoryState() {
   state.containerIdSet = new Set();
   state.categories = [];
   state.recentItems = null;
+  state.recentLoading = false;
+  state.recentError = '';
+  state.homeSearchQuery = '';
   state.homeSearchResults = null;
   state.homeSearchLoading = false;
+  state.unitQuickSearchQuery = '';
+  state.itemsSearchQuery = '';
+  state.selectedCategory = '';
+  state.selectedContainerId = '';
+  state.selectedSort = 'name_asc';
   state.catalogPage = {
     items: [],
     total: 0,
@@ -810,8 +834,9 @@ function _mergeItemsIntoCache(items, { replaceScopeIds = null } = {}) {
   }
   let merged = Array.from(byId.values());
   if (!state.fullInventoryLoaded && merged.length > MAX_STATE_ITEMS_CACHE) {
-    // Keep the most recently merged entries so memory stays bounded during long sessions.
+    // Keep the most recently merged entries and prune _loadedScopes so evicted locations re-fetch.
     merged = merged.slice(merged.length - MAX_STATE_ITEMS_CACHE);
+    _loadedScopes.clear();
   }
   state.items = merged;
   _invalidateItemsIndex();
@@ -823,6 +848,8 @@ export function upsertItemInState(item, { oldLocationId = null, oldCategory = nu
   const idx = state.items.findIndex((it) => Number(it.id) === Number(hydrated.id));
   const existed = idx >= 0;
   const prev = existed ? state.items[idx] : null;
+  const hasKnownPrevLoc = oldLocationId != null || existed;
+  const hasKnownPrevCat = oldCategory !== null || existed;
   const prevLocId = oldLocationId != null ? Number(oldLocationId) : (prev ? Number(prev.location_id) : null);
   const prevCat = oldCategory !== null ? oldCategory : (prev ? prev.category : null);
   const newLocId = hydrated.location_id != null ? Number(hydrated.location_id) : null;
@@ -830,12 +857,12 @@ export function upsertItemInState(item, { oldLocationId = null, oldCategory = nu
   const treatedAsNew = isNew !== null ? Boolean(isNew) : !existed;
 
   if (existed) {
-    state.items[idx] = hydrated;
-  } else {
-    state.items.push(hydrated);
-    if (!state.fullInventoryLoaded && state.items.length > MAX_STATE_ITEMS_CACHE) {
-      state.items.shift();
-    }
+    state.items.splice(idx, 1);
+  }
+  state.items.push(hydrated);
+  if (!state.fullInventoryLoaded && state.items.length > MAX_STATE_ITEMS_CACHE) {
+    state.items.shift();
+    _loadedScopes.clear();
   }
   _invalidateItemsIndex();
 
@@ -845,24 +872,31 @@ export function upsertItemInState(item, { oldLocationId = null, oldCategory = nu
     _bumpCategoryCount(newCat, 1);
     _syncCategoryFromCounts();
   } else if (!treatedAsNew) {
-    if (prevLocId !== newLocId) {
+    if (hasKnownPrevLoc && prevLocId !== newLocId) {
       _adjustAncestorCounts(prevLocId, -1);
       _adjustAncestorCounts(newLocId, 1);
     }
-    if ((prevCat || '') !== (newCat || '')) {
+    if (hasKnownPrevCat && (prevCat || '') !== (newCat || '')) {
       _bumpCategoryCount(prevCat, -1);
       _bumpCategoryCount(newCat, 1);
       _syncCategoryFromCounts();
     }
   }
 
-  if (Array.isArray(state.catalogPage?.items)) {
-    const cIdx = state.catalogPage.items.findIndex((it) => Number(it.id) === Number(hydrated.id));
+  const cp = state.catalogPage;
+  const hasCatalogFilters = Boolean(cp?.query || cp?.category || cp?.containerId);
+  if (Array.isArray(cp?.items)) {
+    const cIdx = cp.items.findIndex((it) => Number(it.id) === Number(hydrated.id));
     if (cIdx >= 0) {
-      state.catalogPage.items[cIdx] = hydrated;
+      cp.items[cIdx] = hydrated;
     }
-    if (treatedAsNew && !existed) {
-      state.catalogPage.total = Math.max(0, Number(state.catalogPage.total || 0) + 1);
+    if (treatedAsNew && !existed && cp.loaded) {
+      if (!hasCatalogFilters) cp.total = Math.max(0, Number(cp.total || 0) + 1);
+      else cp.loaded = false;
+    } else if (!treatedAsNew && hasCatalogFilters && cp.loaded && (
+      (hasKnownPrevLoc && prevLocId !== newLocId) || (hasKnownPrevCat && (prevCat || '') !== (newCat || ''))
+    )) {
+      cp.loaded = false;
     }
   }
 
@@ -894,9 +928,17 @@ export function removeItemFromState(itemId, { locationId = null, category = null
     _bumpCategoryCount(cat, -1);
     _syncCategoryFromCounts();
   }
-  if (Array.isArray(state.catalogPage?.items)) {
-    state.catalogPage.items = state.catalogPage.items.filter((it) => Number(it.id) !== numId);
-    state.catalogPage.total = Math.max(0, Number(state.catalogPage.total || 0) - 1);
+  const cp = state.catalogPage;
+  if (Array.isArray(cp?.items)) {
+    const wasOnPage = cp.items.some((it) => Number(it.id) === numId);
+    cp.items = cp.items.filter((it) => Number(it.id) !== numId);
+    if (cp.loaded && wasOnPage) {
+      cp.total = Math.max(0, Number(cp.total || 0) - 1);
+    } else if (cp.loaded && (cp.query || cp.category || cp.containerId)) {
+      cp.loaded = false;
+    } else if (cp.loaded) {
+      cp.total = Math.max(0, Number(cp.total || 0) - 1);
+    }
   }
   if (Array.isArray(state.recentItems)) {
     state.recentItems = state.recentItems.filter((it) => Number(it.id) !== numId);
@@ -906,8 +948,9 @@ export function removeItemFromState(itemId, { locationId = null, category = null
 
 export async function refreshLocationsTree() {
   const epoch = stateEpoch;
+  const seq = ++locationsTreeSeq;
   const locations = await apiGet('/api/v1/locations/tree?include_breadcrumbs=false', 'Could not load spaces and containers.');
-  if (epoch !== stateEpoch) return null;
+  if (epoch !== stateEpoch || seq !== locationsTreeSeq) return null;
   state.locations = locations;
   indexLocations();
   populateLocationDropdowns();
@@ -917,8 +960,9 @@ export async function refreshLocationsTree() {
 
 export async function refreshSummary() {
   const epoch = stateEpoch;
+  const seq = ++summarySeq;
   const summary = await apiGet('/api/v1/items/summary', 'Could not load inventory summary.');
-  if (epoch !== stateEpoch) return null;
+  if (epoch !== stateEpoch || seq !== summarySeq) return null;
   state.itemsTotal = Number(summary?.total_items ?? summary?.total ?? 0);
   const counts = {};
   if (Array.isArray(summary?.categories)) {
@@ -933,17 +977,19 @@ export async function refreshSummary() {
   return summary;
 }
 
-export async function bootstrapInventory() {
+export async function bootstrapInventory({ force = false } = {}) {
   const epoch = stateEpoch;
-  if (_bootstrapInFlight && _bootstrapInFlight.epoch === epoch) {
+  if (!force && _bootstrapInFlight && _bootstrapInFlight.epoch === epoch) {
     return _bootstrapInFlight.promise;
   }
+  const treeReqSeq = ++locationsTreeSeq;
+  const sumReqSeq = ++summarySeq;
   const promise = (async () => {
     const [locations, summary] = await Promise.all([
       apiGet('/api/v1/locations/tree?include_breadcrumbs=false', 'Could not load spaces and containers.'),
       apiGet('/api/v1/items/summary', 'Could not load inventory summary.')
     ]);
-    if (epoch !== stateEpoch) return null;
+    if (epoch !== stateEpoch || treeReqSeq !== locationsTreeSeq || sumReqSeq !== summarySeq) return null;
     state.locations = locations;
     state.itemsTotal = Number(summary?.total_items ?? summary?.total ?? 0);
     const counts = {};
@@ -985,6 +1031,8 @@ export async function ensureSubtreeItemsLoaded(locationId, { force = false, maxI
   if (_inFlightScopes.has(key) && !force) {
     return _inFlightScopes.get(key);
   }
+  const reqSeq = (_scopeSeq.get(key) || 0) + 1;
+  _scopeSeq.set(key, reqSeq);
 
   const root = state.locationMap.get(numId);
   const scopeIds = new Set();
@@ -1001,18 +1049,29 @@ export async function ensureSubtreeItemsLoaded(locationId, { force = false, maxI
   const promise = (async () => {
     const collected = [];
     let cursor = null;
+    let truncated = false;
     for (let p = 0; p < 10 && collected.length < maxItems; p++) {
       const qs = `/api/v1/items/page?location_id=${numId}&include_descendants=true&include_breadcrumbs=false&include_total=false&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
       const page = await apiGet(qs, 'Could not load items for this location.');
-      if (epoch !== stateEpoch) return [];
-      const batch = Array.isArray(page) ? page : (Array.isArray(page?.items) ? page.items : []);
+      if (epoch !== stateEpoch || _scopeSeq.get(key) !== reqSeq) return [];
+      const batch = Array.isArray(page) ? page : (Array.isArray(page?.items) ? page.items : null);
+      if (batch === null) {
+        // Unexpected non-page payload: do not wipe already cached items in this scope.
+        return getSubtreeItems(numId);
+      }
       collected.push(...batch);
-      if (!page?.has_more || !page?.next_cursor) break;
+      if (!page?.has_more || !page?.next_cursor) {
+        truncated = false;
+        break;
+      }
+      truncated = true;
       cursor = page.next_cursor;
     }
-    if (epoch !== stateEpoch) return [];
+    if (epoch !== stateEpoch || _scopeSeq.get(key) !== reqSeq) return [];
     _mergeItemsIntoCache(collected, { replaceScopeIds: scopeIds });
-    _touchScopeCache(key, Date.now());
+    if (!truncated && collected.length < maxItems) {
+      _touchScopeCache(key, Date.now());
+    }
     return collected;
   })();
 
@@ -1034,14 +1093,20 @@ export async function ensureItemLoaded(itemId, { force = false } = {}) {
   }
   const key = `item:${numId}`;
   if (_inFlightItems.has(key) && !force) return _inFlightItems.get(key);
+  const reqSeq = (_itemSeq.get(key) || 0) + 1;
+  _itemSeq.set(key, reqSeq);
   const promise = (async () => {
     const item = await apiGet(`/api/v1/items/${numId}`, 'Could not load item.');
-    if (epoch !== stateEpoch) return null;
+    if (epoch !== stateEpoch || _itemSeq.get(key) !== reqSeq) return null;
     if (item && item.id != null) {
       const hydrated = hydrateItemFromLocation(item);
       const idx = state.items.findIndex((it) => Number(it.id) === Number(hydrated.id));
-      if (idx >= 0) state.items[idx] = hydrated;
-      else state.items.push(hydrated);
+      if (idx >= 0) state.items.splice(idx, 1);
+      state.items.push(hydrated);
+      if (!state.fullInventoryLoaded && state.items.length > MAX_STATE_ITEMS_CACHE) {
+        state.items.shift();
+        _loadedScopes.clear();
+      }
       _invalidateItemsIndex();
       return hydrated;
     }
@@ -1057,10 +1122,12 @@ export async function ensureItemLoaded(itemId, { force = false } = {}) {
 
 export async function loadRecentItems(limit = 6) {
   const epoch = stateEpoch;
+  const seq = ++recentSeq;
   const page = await apiGet(`/api/v1/items/page?limit=${Math.max(1, limit)}&sort=updated_desc&include_breadcrumbs=false&include_total=false`, 'Could not load recent items.');
-  if (epoch !== stateEpoch) return [];
+  if (epoch !== stateEpoch || seq !== recentSeq) return [];
   const items = Array.isArray(page) ? page : (Array.isArray(page?.items) ? page.items : []);
   state.recentItems = items.map((it) => hydrateItemFromLocation(it));
+  state.recentError = '';
   return state.recentItems;
 }
 
@@ -1150,6 +1217,7 @@ async function loadAllItemsPaginated(reqSeq) {
   const collected = [];
   let cursor = null;
   let total = 0;
+  let truncated = false;
 
   for (let pageIdx = 0; pageIdx < 200; pageIdx++) {
     const qs = cursor
@@ -1159,17 +1227,19 @@ async function loadAllItemsPaginated(reqSeq) {
     if (reqSeq !== loadAllDataSeq) return null;
 
     if (Array.isArray(page)) {
-      return { items: page, total: page.length };
+      return { items: page, total: page.length, truncated: false };
     }
     const batch = Array.isArray(page?.items) ? page.items : [];
     collected.push(...batch);
     total = typeof page?.total === 'number' ? page.total : collected.length;
     if (!page?.has_more || !page?.next_cursor) {
+      truncated = false;
       break;
     }
+    truncated = true;
     cursor = page.next_cursor;
   }
-  return { items: collected, total };
+  return { items: collected, total, truncated };
 }
 
 export async function loadAllData({ forceFull = false } = {}) {
@@ -1192,7 +1262,7 @@ export async function loadAllData({ forceFull = false } = {}) {
       initialRetryCount = 0;
       state.items = itemPage.items;
       state.itemsTotal = itemPage.total;
-      state.fullInventoryLoaded = true;
+      state.fullInventoryLoaded = !itemPage.truncated;
       state.locations = locations;
       indexLocations();
       for (const it of state.items) hydrateItemFromLocation(it);
@@ -1208,7 +1278,7 @@ export async function loadAllData({ forceFull = false } = {}) {
       populateLocationDropdowns();
       updateNavStateAndCounts();
     } else {
-      const boot = await bootstrapInventory();
+      const boot = await bootstrapInventory({ force: true });
       if (reqSeq !== loadAllDataSeq || epoch !== stateEpoch || !boot) return;
       hasCompletedInitialLoad = true;
       initialRetryCount = 0;
@@ -1225,6 +1295,7 @@ export async function loadAllData({ forceFull = false } = {}) {
           await ensureSubtreeItemsLoaded(unknownLoc.id, { force: true }).catch(() => {});
         }
       } else if (state.activeTab === 'items' && typeof state.onCatalogRefresh === 'function') {
+        if (typeof state.onWorkspaceRefresh === 'function') state.onWorkspaceRefresh();
         await state.onCatalogRefresh();
         return;
       }

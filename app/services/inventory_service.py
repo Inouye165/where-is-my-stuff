@@ -213,9 +213,9 @@ class InventoryService:
         search_desc_ids = None
         cleaned_q = (q or "").strip()
         if cleaned_q:
-            from app.services.search_service import _extract_meaningful_tokens
+            from app.services.search_tokens import extract_meaningful_tokens
 
-            search_tokens = _extract_meaningful_tokens(cleaned_q)
+            search_tokens = extract_meaningful_tokens(cleaned_q)
             if search_tokens:
                 search_desc_ids = location_repository.search_matching_and_descendant_ids(db, search_tokens)
             else:

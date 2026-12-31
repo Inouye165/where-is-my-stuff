@@ -1,6 +1,7 @@
 import re
 import time
 import uuid
+from typing import Optional
 import anyio
 from fastapi import status
 from fastapi.responses import JSONResponse
@@ -12,6 +13,7 @@ from app.core.logging_config import log_security_event, logger, redact_log_path,
 from app.core.rate_limit import match_rate_limit_bucket, rate_limiter
 from app.core.security import (
     SESSION_SCOPE_FULL,
+    SessionIdentity,
     has_pin_header_credentials,
     is_allowed_request_host,
     is_auth_enabled,
@@ -95,7 +97,7 @@ class SecurityAndRateLimitMiddleware:
         if is_auth_enabled():
             # PERF-09: resolve identity at most ONCE per request and reuse across header/auth/RBAC checks.
             ident_resolved = False
-            ident = None
+            ident: Optional[SessionIdentity] = None
 
             if settings.RATE_LIMIT_ENABLED and has_pin_header_credentials(headers):
                 blocked, retry_after = rate_limiter.is_limited(

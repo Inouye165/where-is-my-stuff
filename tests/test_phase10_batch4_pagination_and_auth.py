@@ -71,13 +71,19 @@ def test_perf08_explain_query_plan_uses_v15_indexes(client, db_session):
         text("EXPLAIN QUERY PLAN SELECT id, name FROM items ORDER BY lower(name) ASC, id ASC LIMIT 50")
     ).fetchall()
     plan = " ".join(str(r) for r in rows).upper()
-    assert "IX_ITEMS_LOWER_NAME_ID" in plan or "INDEX" in plan
+    assert "IX_ITEMS_LOWER_NAME_ID" in plan, f"Expected ix_items_lower_name_id, got: {plan}"
+
+    qty_rows = db_session.execute(
+        text("EXPLAIN QUERY PLAN SELECT id FROM items ORDER BY coalesce(quantity, 0) DESC, id DESC LIMIT 50")
+    ).fetchall()
+    qty_plan = " ".join(str(r) for r in qty_rows).upper()
+    assert "IX_ITEMS_QTY_ID" in qty_plan, f"Expected ix_items_qty_id, got: {qty_plan}"
 
     fts_rows = db_session.execute(
         text("EXPLAIN QUERY PLAN SELECT rowid FROM items_fts WHERE items_fts MATCH 'esp32*' LIMIT 50")
     ).fetchall()
     fts_plan = " ".join(str(r) for r in fts_rows).upper()
-    assert "ITEMS_FTS" in fts_plan
+    assert "VIRTUAL TABLE INDEX" in fts_plan, f"Expected FTS5 virtual table index scan, got: {fts_plan}"
 
 
 def test_perf09_middleware_resolves_identity_once_per_request(client, monkeypatch):

@@ -145,6 +145,41 @@ def test_perf03_backup_restore_remains_searchable(tmp_path):
 
         hits = item_repository.search_items(s, ["esp32-s3"], set(), limit=10)
         assert any(h.name == "ESP32-S3 Restore Probe" for h in hits)
-        # Also verify rebuild_search_index is idempotent on restored DB
+        # Also verify FTS5 integrity-check on restored DB and rebuild idempotency
+        s.execute(text("INSERT INTO items_fts(items_fts) VALUES('integrity-check')"))
         assert rebuild_search_index(s.connection())["rebuilt"] is True
+        s.execute(text("INSERT INTO items_fts(items_fts) VALUES('integrity-check')"))
     d_eng.dispose()
+
+
+def test_perf03_pg_tsquery_compound_grouping_and_unicode_punctuation():
+    from app.repositories.item_repository import build_pg_tsquery
+
+    assert build_pg_tsquery(["USB-C"]) == "(usb:* & c:*)"
+    assert build_pg_tsquery(["2.2k"]) == "(2:* & 2k:*)"
+    assert build_pg_tsquery(["ESP32-S3"]) == "(esp32:* & s3:*)"
+    # Non-ASCII punctuation must not leak into to_tsquery syntax
+    cleaned = build_pg_tsquery(["foo×bar—baz’qux"])
+    assert cleaned is not None
+    for ch in ("×", "—", "’", "“", "”"):
+        assert ch not in cleaned
+
+
+def test_perf03_fts5_limit_saturation_still_includes_descendant_location_match(client, db_session):
+    from app.repositories.item_repository import item_repository
+
+    room = client.post("/api/v1/locations", json={"name": "Charger Bay", "location_type": "room"}).json()
+    other = client.post("/api/v1/locations", json={"name": "Other Shelf", "location_type": "room"}).json()
+    # Two newer FTS matches outside Charger Bay
+    client.post("/api/v1/items", json={"name": "USB charger alpha", "location_id": other["id"]})
+    client.post("/api/v1/items", json={"name": "USB charger beta", "location_id": other["id"]})
+    # One item inside Charger Bay without "charger" in its name
+    bay_item = client.post("/api/v1/items", json={"name": "TP4056 module", "location_id": room["id"]}).json()
+
+    # When FTS matches fill the requested window alongside a matching location, verify exact count + integrity.
+    hits = item_repository.search_items(db_session, ["charger"], {room["id"]}, limit=3)
+    ids = {h.id for h in hits}
+    assert bay_item["id"] in ids
+    assert len(hits) == 3
+    # Direct integrity check confirms FTS5 index is consistent
+    db_session.execute(text("INSERT INTO items_fts(items_fts) VALUES('integrity-check')"))
