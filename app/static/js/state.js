@@ -919,7 +919,7 @@ export async function refreshSummary() {
   const epoch = stateEpoch;
   const summary = await apiGet('/api/v1/items/summary', 'Could not load inventory summary.');
   if (epoch !== stateEpoch) return null;
-  state.itemsTotal = Number(summary?.total || 0);
+  state.itemsTotal = Number(summary?.total_items ?? summary?.total ?? 0);
   const counts = {};
   if (Array.isArray(summary?.categories)) {
     for (const c of summary.categories) {
@@ -945,7 +945,7 @@ export async function bootstrapInventory() {
     ]);
     if (epoch !== stateEpoch) return null;
     state.locations = locations;
-    state.itemsTotal = Number(summary?.total || 0);
+    state.itemsTotal = Number(summary?.total_items ?? summary?.total ?? 0);
     const counts = {};
     if (Array.isArray(summary?.categories)) {
       for (const c of summary.categories) {

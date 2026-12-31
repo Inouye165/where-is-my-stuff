@@ -164,6 +164,18 @@ def test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard():
             item_id = page.request.get(f"{server.base_url}/api/v1/items/page?limit=5").json()["items"][0]["id"]
             page.goto(f"{server.base_url}/#/item/{item_id}", wait_until="networkidle")
             page.wait_for_timeout(400)
+            # Item Detail contrast check (dark theme)
+            detail_contrast_dark = page.evaluate(_CONTRAST_JS)
+            assert not detail_contrast_dark, f"WCAG contrast issues on Item Detail (dark): {detail_contrast_dark}"
+
+            # Light theme contrast check on Home & Item Detail
+            page.evaluate("() => { document.documentElement.dataset.theme = 'light'; localStorage.setItem('wims_theme_pref', 'light'); }")
+            page.wait_for_timeout(150)
+            detail_contrast_light = page.evaluate(_CONTRAST_JS)
+            assert not detail_contrast_light, f"WCAG contrast issues on Item Detail (light): {detail_contrast_light}"
+            page.evaluate("() => { document.documentElement.dataset.theme = 'dark'; localStorage.setItem('wims_theme_pref', 'dark'); }")
+            page.wait_for_timeout(100)
+
             # Check overflow menu keyboard nav (UX-08) when present
             more_menu_btn = page.locator("button[aria-haspopup='menu']").first
             if more_menu_btn.count() > 0 and more_menu_btn.is_visible():

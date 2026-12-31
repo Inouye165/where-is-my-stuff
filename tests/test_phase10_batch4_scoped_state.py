@@ -65,7 +65,7 @@ globalThis.fetch = async (url) => {
   }
   if (url === '/api/v1/items/summary') {
     return new Response(JSON.stringify({
-      total: 10000,
+      total_items: 10000,
       categories: [{ name: 'Resistors', count: 500 }, { name: 'ICs', count: 200 }]
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }

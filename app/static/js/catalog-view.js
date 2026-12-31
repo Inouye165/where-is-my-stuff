@@ -133,7 +133,7 @@ function renderCatalogResults() {
     return;
   }
 
-  if (totalKnown === 0 && !hasFilters) {
+  if (totalKnown === 0 && pageItems.length === 0 && !hasFilters) {
     resultsEl.innerHTML = `
       <div class="empty-state">
         <h2 class="empty-state-title">No items added yet</h2>
@@ -226,7 +226,12 @@ export async function fetchCatalogPage({ cursor = null, pushCursor = null, reset
     cp.items = batch.map((it) => hydrateItemFromLocation(it));
     cp.hasMore = Boolean(page?.has_more && page?.next_cursor);
     cp.nextCursor = page?.next_cursor || null;
-    if (typeof page?.total === 'number') cp.total = page.total;
+    if (typeof page?.total === 'number') {
+      cp.total = page.total;
+      if (!state.itemsSearchQuery && !state.selectedCategory && !state.selectedContainerId) {
+        state.itemsTotal = page.total;
+      }
+    }
     cp.loaded = true;
     cp.loading = false;
     cp.error = '';
