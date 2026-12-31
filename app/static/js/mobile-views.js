@@ -118,6 +118,9 @@ function renderMobileBrandBar() {
         <span class="m-brand-title">WhereIsMyStuff</span>
       </div>
       <div class="m-brand-actions">
+        <button type="button" id="m-trash-btn" class="m-theme-btn" data-action="openTrashModal" aria-label="Recently Deleted (Trash)">
+          ${lucideIcon('trash', '', 16)} Trash
+        </button>
         ${!standalone ? `
           <button type="button" id="m-install-app-btn" class="m-install-btn" data-action="triggerPwaInstall">
             ${lucideIcon('plus', '', 16)} Install

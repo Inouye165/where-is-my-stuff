@@ -9,8 +9,8 @@ import { apiDelete, apiGet, apiPatch, apiPost, apiUpload } from './api.js';
 import { createSubBoxFromDetectedRow } from './box-actions.js';
 import { closeModal, confirmAction, escapeHtml, escapeJsStr, isDomEventOrNode, openLightbox, pluralize, registerModalForceCloseHook, sanitizePhotoUrl, showToast } from './dom.js';
 import { registerModalDirtyCheck } from './unsaved-guard.js';
+import { getRegisteredAction } from './events.js';
 import { lucideIcon } from './icons.js';
-import { openAddStorageModal } from './item-storage-modals.js';
 import { compressImageFile } from './photo-compress.js';
 import { navToStorageUnit } from './router.js';
 import { loadAllData, state } from './state.js';
@@ -1240,7 +1240,7 @@ function bindWizardEvents() {
   document.getElementById('usw-choose-manual-btn')?.addEventListener('click', () => {
     const rId = wizardState.roomId;
     closeUnitSetupWizard();
-    openAddStorageModal(rId, 'unit');
+    getRegisteredAction('openAddStorageModal')?.(rId, 'unit');
   });
 
   document.getElementById('usw-copy-url-btn')?.addEventListener('click', async () => {

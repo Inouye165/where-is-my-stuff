@@ -927,9 +927,7 @@ function renderStep4Done() {
   `;
 }
 
-function isSafeHttpUrl(url) {
-  return typeof url === 'string' && /^https?:\/\/[^/\s]+/i.test(url);
-}
+import { isSafeHttpUrl } from './shared-utils.js';
 
 async function fetchActiveSetupSession() {
   try {

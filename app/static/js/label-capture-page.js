@@ -51,9 +51,7 @@ function setStatus(msg, kind) {
   statusArea.appendChild(pill);
 }
 
-function isSafeHttpUrl(url) {
-  return typeof url === 'string' && /^https?:\/\/[^/\s]+/i.test(url);
-}
+import { isSafeHttpUrl } from './shared-utils.js';
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
   const controller = new AbortController();

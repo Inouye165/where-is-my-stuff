@@ -1897,7 +1897,7 @@ export async function deleteItemFromView(itemId) {
   try {
     await apiDelete(`/api/v1/items/${item.id}`, 'Could not delete item.');
     removeItemFromState(item.id, { locationId: item.location_id, category: item.category });
-    showToast(`Deleted "${item.name}".`);
+    showToast(`Moved "${item.name}" to Trash.`);
     handleGlobalBack();
     if (typeof state.onWorkspaceRefresh === 'function') state.onWorkspaceRefresh();
   } catch (err) {

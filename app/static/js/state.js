@@ -37,6 +37,7 @@ export function saveJsonStorage(key, val) {
 export const state = {
   items: [],
   itemsTotal: 0,
+  trashedCount: 0,
   categoryCounts: {},
   fullInventoryLoaded: false,
   locations: [],
@@ -653,6 +654,17 @@ export function updateNavStateAndCounts() {
   }
   if (contEl) contEl.textContent = String(state.containers.length);
   if (drawEl) drawEl.textContent = String(totalDrawers);
+  const trashCount = Math.max(0, Number(state.trashedCount) || 0);
+  const railTrashBadge = document.getElementById('rail-trash-badge');
+  if (railTrashBadge) {
+    railTrashBadge.textContent = trashCount > 99 ? '99+' : String(trashCount);
+    railTrashBadge.hidden = trashCount === 0;
+  }
+  const moreTrashBadge = document.getElementById('more-trash-badge');
+  if (moreTrashBadge) {
+    moreTrashBadge.textContent = trashCount > 0 ? String(trashCount) : 'Empty';
+    moreTrashBadge.classList.toggle('is-empty', trashCount === 0);
+  }
 }
 
 let loadAllDataSeq = 0;
@@ -923,6 +935,7 @@ export function removeItemFromState(itemId, { locationId = null, category = null
     _invalidateItemsIndex();
   }
   state.itemsTotal = Math.max(0, Number(state.itemsTotal || 0) - 1);
+  state.trashedCount = Math.max(0, Number(state.trashedCount || 0) + 1);
   if (locId) _adjustAncestorCounts(locId, -1);
   if (cat) {
     _bumpCategoryCount(cat, -1);
@@ -964,6 +977,9 @@ export async function refreshSummary() {
   const summary = await apiGet('/api/v1/items/summary', 'Could not load inventory summary.');
   if (epoch !== stateEpoch || seq !== summarySeq) return null;
   state.itemsTotal = Number(summary?.total_items ?? summary?.total ?? 0);
+  if (typeof summary?.trashed_items === 'number') {
+    state.trashedCount = Math.max(0, summary.trashed_items);
+  }
   const counts = {};
   if (Array.isArray(summary?.categories)) {
     for (const c of summary.categories) {
@@ -992,6 +1008,9 @@ export async function bootstrapInventory({ force = false } = {}) {
     if (epoch !== stateEpoch || treeReqSeq !== locationsTreeSeq || sumReqSeq !== summarySeq) return null;
     state.locations = locations;
     state.itemsTotal = Number(summary?.total_items ?? summary?.total ?? 0);
+    if (typeof summary?.trashed_items === 'number') {
+      state.trashedCount = Math.max(0, summary.trashed_items);
+    }
     const counts = {};
     if (Array.isArray(summary?.categories)) {
       for (const c of summary.categories) {

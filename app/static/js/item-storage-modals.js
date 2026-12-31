@@ -34,10 +34,9 @@ import {
   saveJsonStorage,
   state
 } from './state.js';
-import { openUnitSetupWizard } from './unit-setup-wizard.js';
 import { markModalClean } from './unsaved-guard.js';
 import { extractImageFromClipboard } from './utility-modals.js';
-import { ensureRoomExists } from './views-shared.js';
+import { ensureRoomExists, invokeRegisteredAction } from './views-shared.js';
 
 // ============================================================================
 // 1. UNIFIED '+' ACTION SHEET
@@ -95,14 +94,14 @@ export function chooseAddAction(choice) {
     openAddItemModal(ctxLocId, null);
   } else if (choice === 'container' || choice === 'location') {
     const parentId = state.currentView === 'room' && ctxLocId ? ctxLocId : null;
-    openUnitSetupWizard(parentId);
+    invokeRegisteredAction('openUnitSetupWizard', [parentId]);
   } else if (choice === 'space') {
     openAddStorageModal(null, 'room', { lockType: true });
   } else if (choice === 'place') {
     const ctxLoc = getAddSheetContextLocation();
     const ctxType = ctxLoc ? getLocType(ctxLoc) : null;
     if (ctxLoc && (ctxType === 'room' || ctxType === 'site')) {
-      openUnitSetupWizard(ctxLoc.id);
+      invokeRegisteredAction('openUnitSetupWizard', [ctxLoc.id]);
     } else if (ctxLoc) {
       openAddStorageModal(ctxLoc.id, 'drawer');
     } else {

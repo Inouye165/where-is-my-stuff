@@ -63,13 +63,7 @@ function isImageFile(file) {
   return IMAGE_EXT_RE.test(file.name || '');
 }
 
-function formatBytes(bytes) {
-  const n = Number(bytes || 0);
-  if (!n) return '';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
+import { formatBytes } from './shared-utils.js';
 
 function addFilesToBundleStaging(rawFiles) {
   const files = Array.from(rawFiles || []).filter(Boolean);

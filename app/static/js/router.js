@@ -34,12 +34,36 @@ function runGuarded(fn) {
     }
   });
 }
-import { renderCatalogView } from './catalog-view.js';
-import { renderDrawerView } from './drawer-view.js';
-import { renderHomePlacesView, renderNeedsHomeView } from './home-view.js';
-import { renderItemView } from './item-detail-view.js';
-import { renderRoomView, renderStorageUnitView } from './unit-view.js';
-import { isPhoneViewport, navToTouchCapture, renderTouchCaptureView, resetMobileFindState } from './mobile-views.js';
+// View renderers registered by app.js to eliminate circular ES imports (ARCH-04).
+const _routeViews = {
+  renderCatalogView: () => {},
+  renderDrawerView: () => {},
+  renderHomePlacesView: () => {},
+  renderNeedsHomeView: () => {},
+  renderItemView: () => {},
+  renderRoomView: () => {},
+  renderStorageUnitView: () => {},
+  isPhoneViewport: () => false,
+  navToTouchCapture: () => {},
+  renderTouchCaptureView: () => {},
+  resetMobileFindState: () => {},
+};
+
+export function registerRouteViews(handlers) {
+  Object.assign(_routeViews, handlers);
+}
+
+const renderCatalogView = (...a) => _routeViews.renderCatalogView(...a);
+const renderDrawerView = (...a) => _routeViews.renderDrawerView(...a);
+const renderHomePlacesView = (...a) => _routeViews.renderHomePlacesView(...a);
+const renderNeedsHomeView = (...a) => _routeViews.renderNeedsHomeView(...a);
+const renderItemView = (...a) => _routeViews.renderItemView(...a);
+const renderRoomView = (...a) => _routeViews.renderRoomView(...a);
+const renderStorageUnitView = (...a) => _routeViews.renderStorageUnitView(...a);
+const isPhoneViewport = (...a) => _routeViews.isPhoneViewport(...a);
+const navToTouchCapture = (...a) => _routeViews.navToTouchCapture(...a);
+const renderTouchCaptureView = (...a) => _routeViews.renderTouchCaptureView(...a);
+const resetMobileFindState = (...a) => _routeViews.resetMobileFindState(...a);
 
 const LAST_ROUTE_KEY = 'wims_last_route';
 const LAST_SCROLL_KEY = 'wims_last_scroll';
