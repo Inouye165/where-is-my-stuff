@@ -6,7 +6,7 @@ from typing import List
 
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import create_engine, event, inspect
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session
 
 import app.api.system as system_api
@@ -48,10 +48,18 @@ def test_migration_010_photo_path_indexes_and_idempotency(tmp_path: Path):
             "location_photos": {"ix_location_photos_photo_path"},
             "item_attachments": {"ix_item_attachments_file_path"},
         }
-        for table_name, expected in expected_indexes.items():
-            actual = {idx["name"] for idx in inspector.get_indexes(table_name)}
-            missing = expected - actual
-            assert not missing, f"Missing indexes on {table_name}: {missing}"
+        with engine.connect() as conn:
+            for table_name, expected in expected_indexes.items():
+                if engine.dialect.name == "sqlite":
+                    rows = conn.execute(
+                        text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=:t"),
+                        {"t": table_name},
+                    ).fetchall()
+                    actual = {str(r[0]) for r in rows}
+                else:
+                    actual = {idx["name"] for idx in inspector.get_indexes(table_name)}
+                missing = expected - actual
+                assert not missing, f"Missing indexes on {table_name}: {missing}"
     finally:
         engine.dispose()
 

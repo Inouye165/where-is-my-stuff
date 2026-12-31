@@ -44,7 +44,7 @@ def test_server_side_revocable_sessions_and_per_device_revocation(client, monkey
 
     # Listing sessions as Device 1 shows both active sessions
     client.cookies.clear()
-    sess_resp = client.get("/api/v1/auth/sessions", cookies={"wims_session": cookie1})
+    sess_resp = client.get("/api/v1/auth/sessions", headers={"Cookie": f"wims_session={cookie1}"})
     assert sess_resp.status_code == 200
     sessions = sess_resp.json()["sessions"]
     assert len(sessions) == 2
@@ -59,25 +59,24 @@ def test_server_side_revocable_sessions_and_per_device_revocation(client, monkey
     origin_hdr = {"Origin": "http://testserver"}
     del_resp = client.delete(
         f"/api/v1/auth/sessions/{other_list[0]['id']}",
-        cookies={"wims_session": cookie1},
-        headers=origin_hdr,
+        headers={**origin_hdr, "Cookie": f"wims_session={cookie1}"},
     )
     assert del_resp.status_code == 200
 
     # Replaying Device 2's cookie must fail with 401; Device 1 stays valid
-    assert client.get("/api/v1/items", cookies={"wims_session": cookie2}).status_code == 401
-    assert client.get("/api/v1/items", cookies={"wims_session": cookie1}).status_code == 200
+    assert client.get("/api/v1/items", headers={"Cookie": f"wims_session={cookie2}"}).status_code == 401
+    assert client.get("/api/v1/items", headers={"Cookie": f"wims_session={cookie1}"}).status_code == 200
 
     # Logout revokes Device 1 cookie server-side (replay must return 401)
-    assert client.post("/api/v1/auth/logout", cookies={"wims_session": cookie1}, headers=origin_hdr).status_code == 200
-    assert client.get("/api/v1/items", cookies={"wims_session": cookie1}).status_code == 401
+    assert client.post("/api/v1/auth/logout", headers={**origin_hdr, "Cookie": f"wims_session={cookie1}"}).status_code == 200
+    assert client.get("/api/v1/items", headers={"Cookie": f"wims_session={cookie1}"}).status_code == 401
 
     # Revoke-all invalidates all remaining active cookies
     r3 = client.post("/api/v1/auth/login", json={"pin": "pin-revoke-1234"})
     cookie3 = r3.cookies.get("wims_session")
-    assert client.get("/api/v1/items", cookies={"wims_session": cookie3}).status_code == 200
-    assert client.post("/api/v1/auth/sessions/revoke-all", cookies={"wims_session": cookie3}, headers=origin_hdr).status_code == 200
-    assert client.get("/api/v1/items", cookies={"wims_session": cookie3}).status_code == 401
+    assert client.get("/api/v1/items", headers={"Cookie": f"wims_session={cookie3}"}).status_code == 200
+    assert client.post("/api/v1/auth/sessions/revoke-all", headers={**origin_hdr, "Cookie": f"wims_session={cookie3}"}).status_code == 200
+    assert client.get("/api/v1/items", headers={"Cookie": f"wims_session={cookie3}"}).status_code == 401
 
 
 def test_accounts_mode_registration_scrypt_and_admin_rbac(client, db_session, monkeypatch):
