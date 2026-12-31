@@ -14,7 +14,7 @@
 d:\inventory\
 ├── app\
 │   ├── api\                         # 9 versioned FastAPI routers (/api/v1/...)
-│   │   ├── auth.py                  # PIN login/logout/status
+│   │   ├── auth.py                  # PIN / accounts login, logout, session list/revoke, admin RBAC
 │   │   ├── documents.py             # Scanner discovery, enhance, OCR, stitching, attachment CRUD/rotate
 │   │   ├── items.py                 # Item CRUD, bulk quick-entry, verify, bundle import, box conversion
 │   │   ├── label_scan.py            # Phone overview + zone close-up label scanning & grid apply
@@ -25,27 +25,28 @@ d:\inventory\
 │   │   └── unit_setup.py            # Guided mobile container setup sessions
 │   ├── core\                        # Cross-cutting infrastructure (9 modules)
 │   │   ├── config.py                # Pydantic settings + .env loader
-│   │   ├── database.py              # Engine, SessionLocal, session_scope, SQLite PRAGMA hook
+│   │   ├── database.py              # Engine, SessionLocal, UTCDateTimeType, acquire_write_lock, SQLite PRAGMA hook
 │   │   ├── exceptions.py            # AppError hierarchy & structured JSON error envelope handlers
 │   │   ├── logging_config.py        # Request-ID context filter + rotating logs under logs/
 │   │   ├── middleware.py            # Request correlation ID, latency logging, CSP & security headers
 │   │   ├── network.py               # LAN IP detection, Host-header/base-URL validation, QR PNG generation
-│   │   ├── rate_limit.py            # Per-IP sliding-window rate limits (auth, vision, system, upload)
+│   │   ├── rate_limit.py            # Per-IP sliding-window rate limits (auth, backup_download, vision, system, upload, api_read/write)
 │   │   ├── security.py              # HMAC session tokens, constant-time PIN verify, LAN/localhost guards
 │   │   └── tls.py                   # Self-signed LAN TLS certificate generation & caching
 │   ├── db\
 │   │   ├── backup.py                # Online SQLite .backup() + PRAGMA integrity_check + retention pruning + scheduler
-│   │   └── migrations.py            # Idempotent versioned schema migrations (v1..v13)
+│   │   └── migrations.py            # Idempotent versioned schema migrations (v1..v14)
 │   ├── models\                      # SQLAlchemy 2.0 typed ORM entities (4 files)
 │   │   ├── audit.py                 # AuditLog (immutable presence/move log)
 │   │   ├── item.py                  # Item + ItemAttachment
 │   │   ├── location.py              # Location tree/grid + LocationPhoto gallery
-│   │   └── session.py               # CaptureSessionRecord, UnitSetupSessionRecord, LabelScanSessionRecord
+│   │   └── session.py               # UserRecord, AuthSessionRecord, CaptureSessionRecord, UnitSetupSessionRecord, LabelScanSessionRecord
 │   ├── repositories\                # Parameterized SQLAlchemy data access (2 files)
 │   │   ├── item_repository.py       # Filtered/sorted queries, selectinload audits+attachments, escaped ILIKE, ref counts
 │   │   └── location_repository.py   # Ordered fetch, grouped item counts, recursive ancestor/descendant CTEs
 │   ├── schemas\                     # Pydantic v2 contracts (audit, auth, common, document, item, label_scan, location, search, system, unit_setup)
-│   ├── services\                    # Business & media orchestration (17 modules)
+│   ├── services\                    # Business & media orchestration (18 modules)
+│   │   ├── auth_session_service.py
 │   │   ├── capture_session_service.py
 │   │   ├── document_enhance_service.py
 │   │   ├── document_ocr_service.py
@@ -99,6 +100,7 @@ d:\inventory\
 11. `011_placement_spot` — adds `placement` columns on `locations` and `items` for human-readable sub-locations.
 12. `012_auth_sessions_and_users` — creates `auth_sessions` (revocable server-side sessions) and `users` (opt-in `accounts` mode with `scrypt` hashes and RBAC roles).
 13. `013_query_perf_indexes` — adds composite/lookup indexes for paginated item sorting, status filtering, and location photo thumbnail reference checks.
+14. `014_session_fks_and_utc_timestamps` — cleans dangling location references and enforces foreign keys on `capture_sessions`, `unit_setup_sessions`, and `label_scan_sessions`, plus normalizes legacy ISO `T`/`+00:00`/`Z` timestamps to canonical UTC format on SQLite.
 
 ### Query Efficiency & Caching
 - **Hierarchy Snapshot (`LocationHierarchySnapshot`):** Computes full breadcrumbs, inherited photos, and recursive `total_item_count` in `O(N)` memory from at most 2–3 SQL queries (`Location` rows, grouped `Item` counts, and optional `LocationPhoto` rows).

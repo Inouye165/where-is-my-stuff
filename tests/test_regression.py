@@ -277,14 +277,10 @@ def test_consumer_ux_navigation_and_jargon_free_markup():
     for phrase in forbidden_html_phrases:
         assert phrase not in html, f"Deprecated jargon '{phrase}' still present in index.html"
 
-    # 4. Every inline handler in index.html must be explicitly exposed in Object.assign(window, {...})
+    # 4. Zero inline on*= handlers remain in index.html (strict script-src 'self' CSP invariant)
     import re
-    window_block_match = re.search(r"Object\.assign\(\s*window\s*,\s*\{([^}]+)\}", js, re.DOTALL)
-    assert window_block_match, "Expected Object.assign(window, {...}) export block in app.js"
-    exported_names = set(re.findall(r"\b([a-zA-Z0-9_]+)\b", window_block_match.group(1)))
-    html_handlers = set(re.findall(r'on\w+=\s*["\x27](?:return\s+)?([a-zA-Z0-9_]+)\s*\(', html))
-    missing_window = html_handlers - exported_names
-    assert not missing_window, f"Inline handlers in index.html not exposed on window: {missing_window}"
+    html_handlers = re.findall(r'\bon[a-z]+\s*=\s*["\x27]', html, re.IGNORECASE)
+    assert html_handlers == [], f"Unexpected inline event handlers in index.html: {html_handlers}"
 
 
 def test_landing_page_v2_ux_invariants():

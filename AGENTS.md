@@ -17,7 +17,7 @@ This codebase is maintained with direct, pragmatic human engineering standards.
 - **Runtime**: Python 3.11+
 - **Framework**: FastAPI (async REST API + static UI mounting)
 - **Validation & Serialization**: Pydantic v2
-- **ORM / Persistence**: SQLAlchemy 2.0 (Declarative Dataclass / modern mapped columns)
+- **ORM / Persistence**: SQLAlchemy 2.0 (`Mapped[]` / `mapped_column()` declarative models)
 - **Database Engine**: SQLite with `PRAGMA foreign_keys = ON;`, `PRAGMA journal_mode = WAL;`, `PRAGMA synchronous = NORMAL;`, and `PRAGMA busy_timeout = 5000;`. Must remain fully compatible with PostgreSQL.
 - **Testing**: `pytest`, `httpx` (async test client), `pytest-asyncio`
 - **Image, Document & Media Processing**: `Pillow` (resizing, EXIF orientation, WebP thumbnails), `opencv-python-headless`, `rapidocr-onnxruntime`, `reportlab`, `pypdf`, `qrcode[pil]`, `cryptography` (local LAN TLS)
@@ -60,7 +60,7 @@ d:\inventory\
 │   │   ├── item_repository.py
 │   │   └── location_repository.py
 │   ├── schemas\           # Pydantic v2 request/response models (10 files)
-│   ├── services\          # Business logic, vision, OCR, PDF & storage (17 modules)
+│   ├── services\          # Business logic, vision, OCR, PDF, auth & storage
 │   ├── static\            # Zero-build ES module SPA & mobile handoff pages
 │   │   ├── css\           # app.css, unit-setup.css
 │   │   ├── icons\
@@ -81,22 +81,26 @@ d:\inventory\
 │       ├── thumbnails\
 │       └── attachments\
 ├── logs\                  # Rotating server logs
-├── tests\                 # Isolated pytest + Node ESM test suite (39 test_*.py files)
+├── tests\                 # Isolated pytest + Node ESM test suite
 │   ├── conftest.py        # Fixtures, test DB session, test client
 │   ├── http_mocks.py
 │   └── test_*.py
 ├── .env.example
+├── .github\workflows\ci.yml
 ├── AGENTS.md
 ├── ARCHITECTURE.md
 ├── CODE_AUDIT.md
 ├── README.md
+├── SECURITY_PUBLIC_LAUNCH.md
 ├── TODO.md
 ├── VISION.md
 ├── inventory.ps1          # Windows PowerShell foreground launcher
 ├── pyproject.toml
 ├── pytest.ini
+├── requirements.lock
 ├── requirements.txt
-└── run.py                 # Dual HTTP/HTTPS network runner (0.0.0.0)
+├── restore_backup.py
+└── run.py                 # HTTP/optional HTTPS runner (127.0.0.1 behind Tailscale or 0.0.0.0 for LAN)
 ```
 
 ---
@@ -132,7 +136,7 @@ All tests must execute against an isolated in-memory or temporary test SQLite da
           cursor.execute("PRAGMA busy_timeout=5000")
           cursor.close()
   ```
-- Use async sessions or clean dependency-injected session management (`get_db`).
+- Use clean dependency-injected synchronous SQLAlchemy session management (`Depends(get_db, scope="function")`) so commits complete before HTTP responses are sent; services call `db.flush()` and leave `commit()`/`rollback()` to the caller.
 - Every mutation must commit or rollback cleanly.
 
 ### 2. Location Tree Hierarchy
@@ -145,14 +149,14 @@ All tests must execute against an isolated in-memory or temporary test SQLite da
   - `context_photo`: Wide shot of the area where the bin or shelf sits.
   - `container_photo`: Close-up of the bin, tote, or organizer.
 - **Item Photos**: Attached to the Item itself (`item_photo`).
-- Uploads must be stored with content-addressed or UUID filenames. Raw files must never overwrite existing assets.
+- Uploads must be stored with UUID filenames. Raw files must never overwrite existing assets.
 
 ### 4. "Last Seen" / Audit Invariant
 - Any item creation, move, or explicit "Verify" action writes an entry to `audit_logs` and updates `item.last_seen_at`.
 - Timezones must always be stored in UTC (`datetime.now(timezone.utc)`).
 
 ### 5. Network & Binding Invariants
-- The development and production runners must bind to `0.0.0.0` so any device on the local LAN (e.g. phone scanning or inspecting storage) can connect without proxy reconfiguration.
+- Use `HOST=127.0.0.1` (with `HTTPS_ENABLED=false`) when fronted by Tailscale Serve or another local TLS reverse proxy; use `HOST=0.0.0.0` only for direct unproxied LAN access.
 - Port defaults: `8000` (HTTP) and `8443` (optional companion HTTPS when `HTTPS_ENABLED=true`).
 
 ---

@@ -2,7 +2,9 @@
 
 > **Scope:** Full-stack audit of `app/` (FastAPI backend, SQLAlchemy data layer, services, and `app/static/` frontend) plus runtime/tooling configuration (`run.py`, `requirements.txt`, `pytest.ini`, `.env.example`) evaluated against modern production engineering standards (Meta / Google bar: security, scalability, concurrency, modularity, reliability, observability, and maintainability).
 >
-> **Status:** Hardening complete for a personal/family home-LAN deployment (`269 passed` in `pytest -v`). Security, concurrency, session persistence, pagination, strict CSP (`script-src 'self'` with zero inline handlers), cross-process migration locking, and full upload+DB backups are verified. Remaining deferred items (optional enterprise-scale refactors such as Alembic, FTS5, Vite/TypeScript rewrite) are noted inline.
+> **Historical Point-in-Time Snapshot:** This document reflects an earlier pre-Phase-10 audit (`269 passed` at that time). For the authoritative current reconciliation of all 105 Phase 10 audit findings, see [audit/REMEDIATION_STATUS.md](audit/REMEDIATION_STATUS.md) and `audit/manifest.json`.
+>
+> **Status:** Historical hardening snapshot (superseded by Phase 10). Security, concurrency, session persistence, pagination, strict CSP (`script-src 'self'` with zero inline handlers), cross-process migration locking, and full upload+DB backups are verified. Remaining deferred items are tracked in `audit/REMEDIATION_STATUS.md`.
 
 ---
 

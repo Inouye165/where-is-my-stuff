@@ -3,7 +3,7 @@
 WIMS includes built-in single-node hardening (rate limits, host/CSRF checks, SSRF IP pinning, revocable sessions, optional `accounts` mode with `scrypt` passwords and admin RBAC, and JSON security audit logs). Before exposing any deployment to the public internet, complete the external-infrastructure steps below.
 
 ## 1. Pre-Public Infrastructure Checklist
-- **Multi-Tenant Data Isolation:** Current `locations`, `items`, `audit_logs`, `item_attachments`, and QR sessions are shared within one workspace. Before hosting unrelated public users on one instance, add `owner_id`/`tenant_id` foreign keys, repository-level ownership filters, and replace unauthenticated `/uploads/` `StaticFiles` with signed/authorized downloads.
+- **Multi-Tenant Data Isolation:** Current `locations`, `items`, `audit_logs`, `item_attachments`, and QR sessions are shared within one workspace. `/uploads/` is already gated behind authentication whenever auth is enabled; before hosting unrelated public users on one instance, add `owner_id`/`tenant_id` foreign keys, repository-level ownership filters, and per-tenant signed/authorized object-storage URLs.
 - **Database & Shared State:** Migrate from SQLite to managed PostgreSQL (`DATABASE_URL=postgresql+psycopg://...`) and replace process-local `SlidingWindowRateLimiter` with Redis for multi-worker/container deployments.
 - **Public Edge & Auth Settings:**
   - Set `WIMS_AUTH_MODE="accounts"`, `ALLOW_SELF_REGISTRATION="false"` (or front with OIDC/passkey SSO + MFA), `WIMS_AUTH_BYPASS_LOCALHOST="false"`, `SCANNER_ENABLED="false"`, `ALLOW_LOCAL_OLLAMA="false"`, `MAX_TOTAL_UPLOADS_MB` to an explicit cap, and `ALLOWED_HOSTS` / `PUBLIC_BASE_URL` to your exact public domain.
