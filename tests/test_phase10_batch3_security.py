@@ -35,6 +35,22 @@ def test_sec03_proxy_ip_validation_and_xfp_last_hop(monkeypatch):
     # Non-loopback peer cannot spoof proxy headers.
     assert resolve_client_ip("192.168.1.50", Headers({"x-forwarded-for": "1.2.3.4"})) == "192.168.1.50"
 
+    # Multi-line XFF/XFP headers parsed across all lines (last hop wins).
+    ml_hdrs = Headers(raw=[(b"x-forwarded-for", b"1.2.3.4"), (b"x-forwarded-for", b"100.64.1.9")])
+    assert resolve_client_ip("127.0.0.1", ml_hdrs) == "100.64.1.9"
+    ml_xfp = Headers(raw=[(b"x-forwarded-proto", b"https"), (b"x-forwarded-proto", b"http")])
+    assert is_effective_https("http", ml_xfp, "127.0.0.1") is False
+
+    # Invalid XFF last hop does NOT fall through to X-Real-IP.
+    assert resolve_client_ip(
+        "127.0.0.1",
+        Headers({"x-forwarded-for": "not-an-ip", "x-real-ip": "100.64.9.8"}),
+    ) == "127.0.0.1"
+
+    # IPv4-mapped IPv6 unwrapped; %zone rejected.
+    assert resolve_client_ip("127.0.0.1", Headers({"x-forwarded-for": "::ffff:100.64.2.3"})) == "100.64.2.3"
+    assert resolve_client_ip("127.0.0.1", Headers({"x-forwarded-for": "fe80::1%eth0"})) == "127.0.0.1"
+
     # X-Forwarded-Proto parses the last hop (matching XFF last-hop semantics).
     assert is_effective_https("http", Headers({"x-forwarded-proto": "https, http"}), "127.0.0.1") is False
     assert is_effective_https("http", Headers({"x-forwarded-proto": "http, https"}), "127.0.0.1") is True
@@ -47,9 +63,12 @@ def test_sec07_csrf_cookie_mutation_requires_origin_or_same_origin(monkeypatch):
     # Missing both Origin and Sec-Fetch-Site rejected for cookie-authenticated mutations.
     assert is_same_origin_mutation(Headers(cookie_hdr), "http", "127.0.0.1") is False
 
-    # Sec-Fetch-Site: same-site without Origin rejected for cookie-authenticated mutations.
+    # Sec-Fetch-Site: same-site or none without Origin rejected for cookie-authenticated mutations.
     assert is_same_origin_mutation(
         Headers({**cookie_hdr, "sec-fetch-site": "same-site"}), "http", "127.0.0.1"
+    ) is False
+    assert is_same_origin_mutation(
+        Headers({**cookie_hdr, "sec-fetch-site": "none"}), "http", "127.0.0.1"
     ) is False
 
     # Exact matching Origin passes.
@@ -134,9 +153,12 @@ def test_sec09_docs_csp_hsts_network_info_host_and_tsnet_pinning(client, monkeyp
     bad_host = client.get("/api/v1/locations/network-info", headers={"Host": "evil.example"})
     assert bad_host.status_code == 400
 
-    # *.ts.net pinned to configured PUBLIC_BASE_URL host when set.
+    # *.ts.net pinned to configured PUBLIC_BASE_URL host when set (even non-ts.net).
     monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://my-host.tail1234.ts.net")
     assert is_allowed_local_host("my-host.tail1234.ts.net") is True
+    assert is_allowed_local_host("other-host.tail9999.ts.net") is False
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://inventory.example.com")
+    assert is_allowed_local_host("inventory.example.com") is True
     assert is_allowed_local_host("other-host.tail9999.ts.net") is False
 
     # Wildcard *.ts.net remains allowed when PUBLIC_BASE_URL is unset.

@@ -714,6 +714,8 @@ export function openAppPopupWindow() {
   }
 }
 
+let userApprovedSwReload = false;
+
 function showSwUpdateBanner(waitingWorker) {
   if (typeof document === 'undefined' || document.getElementById('sw-update-banner')) return;
   const banner = document.createElement('div');
@@ -728,6 +730,7 @@ function showSwUpdateBanner(waitingWorker) {
   btn.className = 'btn btn-primary btn-xs';
   btn.textContent = 'Reload';
   btn.addEventListener('click', () => {
+    userApprovedSwReload = true;
     if (waitingWorker) {
       waitingWorker.postMessage({ type: 'SKIP_WAITING' });
     } else {
@@ -752,10 +755,11 @@ function initPwaAndWindowModes() {
   if (typeof window === 'undefined') return;
 
   if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
     let refreshingForSw = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshingForSw) return;
-      if (typeof hasAnyUnsavedChanges === 'function' && hasAnyUnsavedChanges()) {
+      if (!hadController || refreshingForSw) return;
+      if (!userApprovedSwReload && typeof hasAnyUnsavedChanges === 'function' && hasAnyUnsavedChanges()) {
         showSwUpdateBanner(null);
         return;
       }

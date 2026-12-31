@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 from typing import List, Optional
 from fastapi import UploadFile
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
 from app.models.audit import AuditLog
 from app.models.item import Item, ItemAttachment
@@ -34,19 +36,31 @@ from app.services.quick_entry_parser import parse_quick_entry_lines as _parse_qu
 
 class InventoryService:
     @classmethod
-    def _resolve_item_thumbnail(cls, item_photo: Optional[str]) -> Optional[str]:
+    def _existing_thumbnail_names(cls) -> set[str]:
+        try:
+            return {entry.name for entry in os.scandir(settings.THUMBNAILS_DIR) if entry.is_file()}
+        except OSError:
+            return set()
+
+    @classmethod
+    def _resolve_item_thumbnail(
+        cls,
+        item_photo: Optional[str],
+        thumb_names: Optional[set[str]] = None,
+    ) -> Optional[str]:
         if not item_photo:
             return None
         if item_photo.startswith("/uploads/originals/"):
-            stem = Path(item_photo).stem
-            thumb_rel = f"/uploads/thumbnails/{stem}_thumb.webp"
-            try:
-                from app.core.config import settings
-
-                if (settings.THUMBNAILS_DIR / f"{stem}_thumb.webp").is_file():
-                    return thumb_rel
-            except OSError:
-                pass
+            thumb_name = f"{Path(item_photo).stem}_thumb.webp"
+            if thumb_names is not None:
+                if thumb_name in thumb_names:
+                    return f"/uploads/thumbnails/{thumb_name}"
+            else:
+                try:
+                    if (settings.THUMBNAILS_DIR / thumb_name).is_file():
+                        return f"/uploads/thumbnails/{thumb_name}"
+                except OSError:
+                    pass
         return item_photo
 
     @classmethod
@@ -56,6 +70,7 @@ class InventoryService:
         snapshot: LocationHierarchySnapshot,
         *,
         include_breadcrumbs: bool = True,
+        thumb_names: Optional[set[str]] = None,
     ) -> ItemRead:
         loc_id = item.location_id
         loc = snapshot.loc_by_id.get(loc_id) if loc_id is not None else None
@@ -78,7 +93,7 @@ class InventoryService:
             unit=item.unit,
             serial_or_part_number=item.serial_or_part_number,
             item_photo=item.item_photo,
-            item_thumbnail=cls._resolve_item_thumbnail(item.item_photo),
+            item_thumbnail=cls._resolve_item_thumbnail(item.item_photo, thumb_names=thumb_names),
             status=getattr(item, "status", "stored") or "stored",
             status_note=getattr(item, "status_note", None),
             location_id=item.location_id,
@@ -106,8 +121,15 @@ class InventoryService:
         snapshot = location_service.build_scoped_snapshot(
             db, loc_ids, include_counts=False, include_photos=False
         )
+        has_any_photo = any(it.item_photo and it.item_photo.startswith("/uploads/originals/") for it in items)
+        thumb_names = cls._existing_thumbnail_names() if has_any_photo else set()
         return [
-            cls._serialize_with_snapshot(it, snapshot, include_breadcrumbs=include_breadcrumbs)
+            cls._serialize_with_snapshot(
+                it,
+                snapshot,
+                include_breadcrumbs=include_breadcrumbs,
+                thumb_names=thumb_names,
+            )
             for it in items
         ]
 

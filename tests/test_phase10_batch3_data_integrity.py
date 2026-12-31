@@ -356,3 +356,61 @@ def test_di11_utc_datetime_normalizes_non_utc_offsets_and_sorts_canonically(tmp_
         assert got.last_seen_at.tzinfo == timezone.utc
         assert got.last_seen_at.hour == 10
     eng.dispose()
+
+
+def test_di07_acquire_write_lock_supports_connection_bind_and_translates_busy(tmp_path: Path):
+    import sqlite3
+    from sqlalchemy.exc import OperationalError as SAOperationalError
+
+    db_path = tmp_path / "di07_conn.db"
+    eng, _ = _make_file_session_factory(db_path)
+
+    # Session(bind=conn) must not crash on missing conn.url
+    with eng.connect() as conn:
+        with Session(bind=conn) as sess:
+            acquire_write_lock(sess, "wims_location_tree")
+            sess.rollback()
+
+    # Holding a write lock in another connection past busy_timeout raises SQLAlchemy OperationalError (HTTP 503 handler)
+    holder = sqlite3.connect(str(db_path), timeout=0.2)
+    holder.execute("BEGIN IMMEDIATE")
+    eng_fast = create_engine(f"sqlite:///{db_path.as_posix()}", connect_args={"check_same_thread": False, "timeout": 0.1})
+    # Override busy_timeout to fail fast in test
+    from sqlalchemy import event
+
+    @event.listens_for(eng_fast, "connect")
+    def _short_timeout(dbapi_conn, _rec):
+        dbapi_conn.execute("PRAGMA busy_timeout=50")
+
+    try:
+        with Session(eng_fast) as sess:
+            with pytest.raises(SAOperationalError):
+                acquire_write_lock(sess, "wims_location_tree")
+    finally:
+        holder.rollback()
+        holder.close()
+        eng_fast.dispose()
+        eng.dispose()
+
+
+def test_di11_v14_normalizes_negative_offsets_and_missing_microseconds(tmp_path: Path):
+    legacy_db = tmp_path / "di11_neg.db"
+    eng = create_engine(f"sqlite:///{legacy_db.as_posix()}", connect_args={"check_same_thread": False})
+    with eng.begin() as conn:
+        conn.execute(text("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name VARCHAR(120) NOT NULL, applied_at VARCHAR(64) NOT NULL)"))
+        for v in range(1, 14):
+            conn.execute(
+                text("INSERT INTO schema_migrations (version, name, applied_at) VALUES (:v, :n, :t)"),
+                {"v": v, "n": f"m{v}", "t": "2026-12-01T10:00:00+00:00"},
+            )
+        conn.execute(text("CREATE TABLE items (id INTEGER PRIMARY KEY, name VARCHAR(160) NOT NULL, last_seen_at DATETIME NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)"))
+        conn.execute(text("INSERT INTO items VALUES (1, 'NegOffset', '2026-12-01 10:00:00-08:00', '2026-12-01 10:00:00', '2026-12-01T10:00:00Z')"))
+
+    assert run_migrations(eng) == LATEST_SCHEMA_VERSION
+    with eng.connect() as conn:
+        ls, ca, ua = conn.execute(text("SELECT last_seen_at, created_at, updated_at FROM items WHERE id=1")).fetchone()
+        assert ls == "2026-12-01 18:00:00.000000"
+        assert ca == "2026-12-01 10:00:00.000000"
+        assert ua == "2026-12-01 10:00:00.000000"
+    eng.dispose()
+

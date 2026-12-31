@@ -205,17 +205,17 @@ class CaptureSessionService:
         photo_service.schedule_rollback_cleanup(db, result["original_path"], result.get("thumbnail_path"))
 
         try:
-            if sess.location_id is not None and location_repository.get_by_id(db, sess.location_id) is not None:
-                location_service.attach_photo(
-                    db=db,
-                    location_id=sess.location_id,
-                    photo_path=result["original_path"],
-                    thumbnail_path=result.get("thumbnail_path"),
-                    photo_type="container",
-                )
-            self.mark_uploaded(db, token, result)
+            with db.begin_nested():
+                if sess.location_id is not None and location_repository.get_by_id(db, sess.location_id) is not None:
+                    location_service.attach_photo(
+                        db=db,
+                        location_id=sess.location_id,
+                        photo_path=result["original_path"],
+                        thumbnail_path=result.get("thumbnail_path"),
+                        photo_type="container",
+                    )
+                self.mark_uploaded(db, token, result)
         except Exception:
-            db.rollback()
             photo_service.delete_upload_url(result["original_path"])
             photo_service.delete_upload_url(result.get("thumbnail_path"))
             raise

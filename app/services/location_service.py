@@ -13,6 +13,7 @@ from app.models.audit import AuditLog
 from app.models.item import Item
 from app.models.location import Location, LocationPhoto
 from app.repositories.location_repository import location_repository
+from app.schemas.common import _as_utc
 from app.schemas.item import LocationPhotos, VisionAnalysisResponse
 from app.schemas.location import (
     Breadcrumb,
@@ -279,7 +280,7 @@ class LocationService:
     def create(cls, db: Session, data: LocationCreate) -> Location:
         if data.parent_id is not None and (data.grid_row is not None or data.grid_col is not None):
             with _GRID_SLOT_LOCK:
-                acquire_write_lock(db, "grid_slot")
+                acquire_write_lock(db, "wims_location_tree")
                 db.expire_all()
                 loc = cls._create_unlocked(db, data)
                 db.flush()
@@ -376,14 +377,14 @@ class LocationService:
         if needs_reparent:
             # Serialize reparenting so concurrent moves can't each pass the cycle check and form a loop.
             with _REPARENT_LOCK, _GRID_SLOT_LOCK:
-                acquire_write_lock(db, "reparent_grid")
+                acquire_write_lock(db, "wims_location_tree")
                 db.expire_all()
                 loc = cls._update_unlocked(db, location_id, data)
                 db.flush()
                 db.refresh(loc)
                 return loc
         with _GRID_SLOT_LOCK:
-            acquire_write_lock(db, "grid_slot")
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             loc = cls._update_unlocked(db, location_id, data)
             db.flush()
@@ -508,7 +509,7 @@ class LocationService:
     @classmethod
     def delete(cls, db: Session, location_id: int) -> None:
         with _REPARENT_LOCK, _GRID_SLOT_LOCK:
-            acquire_write_lock(db, "reparent_grid")
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             cls._delete_unlocked(db, location_id)
             db.flush()
@@ -635,7 +636,7 @@ class LocationService:
                     thumbnail_path=p.thumbnail_path,
                     caption=p.caption,
                     photo_type=p.photo_type,
-                    created_at=p.created_at,
+                    created_at=_as_utc(p.created_at),
                 )
                 for p in snapshot.photos_by_location.get(loc.id, [])
             ]
@@ -662,8 +663,8 @@ class LocationService:
                 item_count=snapshot.direct_counts.get(loc.id, 0),
                 total_item_count=snapshot.total_items_for(loc.id),
                 child_count=len(children_rows),
-                created_at=loc.created_at,
-                updated_at=loc.updated_at,
+                created_at=_as_utc(loc.created_at),
+                updated_at=_as_utc(loc.updated_at),
                 children=[],
             )
 
@@ -712,7 +713,7 @@ class LocationService:
     ) -> Tuple[Location, bool]:
         # Serialize check-then-insert so concurrent requests for one cell can't create overlapping slots.
         with _GRID_SLOT_LOCK:
-            acquire_write_lock(db, "grid_slot")
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             slot, created = cls._ensure_grid_slot_locked(db, container_id, data)
             if created:
@@ -809,7 +810,7 @@ class LocationService:
     @classmethod
     def save_grid_layout(cls, db: Session, location_id: int, data: LocationGridSave) -> LocationTree:
         with _GRID_SLOT_LOCK:
-            acquire_write_lock(db, "grid_slot")
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             tree = cls._save_grid_layout_locked(db, location_id, data)
             db.flush()
@@ -1028,7 +1029,7 @@ class LocationService:
         data: GridSlotMoveRequest,
     ) -> LocationTree:
         with _GRID_SLOT_LOCK:
-            acquire_write_lock(db, "grid_slot")
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             tree = cls._move_grid_slot_locked(db, location_id, data)
             db.flush()

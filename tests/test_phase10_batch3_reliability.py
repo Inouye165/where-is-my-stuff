@@ -184,10 +184,12 @@ def test_test05_auto_backup_loop_invoked_on_lifespan(tmp_path: Path, monkeypatch
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
     monkeypatch.setattr(settings, "AUTO_BACKUP_ENABLED", True)
     monkeypatch.setattr(settings, "AUTO_BACKUP_INTERVAL_HOURS", 24)
-    called = []
+    import threading
+
+    called = threading.Event()
 
     def _fake_backup():
-        called.append(True)
+        called.set()
         return None
 
     monkeypatch.setattr(main_mod.backup_service, "maybe_create_scheduled_backup", _fake_backup)
@@ -195,8 +197,7 @@ def test_test05_auto_backup_loop_invoked_on_lifespan(tmp_path: Path, monkeypatch
 
     app_inst = create_app()
     with TestClient(app_inst):
-        pass
-    assert len(called) >= 1
+        assert called.wait(timeout=5.0), "Scheduled auto-backup loop did not invoke backup callback"
     eng.dispose()
 
 
@@ -337,7 +338,13 @@ def test_test08_wal_concurrent_session_revocation_and_item_updates(tmp_path: Pat
             f.result(timeout=15)
 
     with LocalSession() as s:
-        assert s.get(Item, item_id) is not None
+        reloaded = s.get(Item, item_id)
+        assert reloaded is not None
+        assert reloaded.status_note in {f"note-{i}" for i in range(6)}
+        from app.models.session import AuthSessionRecord
+        sessions = s.execute(select(AuthSessionRecord)).scalars().all()
+        assert len(sessions) == 6
+        assert all(rec.revoked_at is not None for rec in sessions)
     eng.dispose()
 
 

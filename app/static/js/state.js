@@ -100,7 +100,7 @@ export function indexLocations() {
       name: node.name,
       label: node.label || null,
       placement: node.placement || null,
-      location_type: node.location_type || null,
+      location_type: node.location_type || 'other',
     };
     const nextCrumbs = [...ancestorCrumbs, crumb];
     if (!Array.isArray(node.breadcrumbs) || node.breadcrumbs.length === 0) {
@@ -739,11 +739,30 @@ export async function loadAllData() {
 
     indexLocations();
     for (const it of state.items) {
-      if ((!Array.isArray(it.location_breadcrumbs) || it.location_breadcrumbs.length === 0) && it.location_id != null) {
+      if (it.location_id != null) {
         const locNode = state.locationMap.get(it.location_id);
         if (locNode) {
-          if (Array.isArray(locNode.breadcrumbs)) it.location_breadcrumbs = locNode.breadcrumbs;
+          if (!Array.isArray(it.location_breadcrumbs) || it.location_breadcrumbs.length === 0) {
+            if (Array.isArray(locNode.breadcrumbs)) it.location_breadcrumbs = locNode.breadcrumbs;
+          }
           if (!it.location_full_path && locNode.full_path) it.location_full_path = locNode.full_path;
+          if (!it.location_photos) {
+            let inheritedContainer = null;
+            let inheritedContext = null;
+            let cur = locNode;
+            const seen = new Set();
+            while (cur && !seen.has(cur.id)) {
+              seen.add(cur.id);
+              if (!inheritedContainer && cur.container_photo) inheritedContainer = cur.container_photo;
+              if (!inheritedContext && cur.context_photo) inheritedContext = cur.context_photo;
+              if (inheritedContainer && inheritedContext) break;
+              cur = cur.parent_id != null ? state.locationMap.get(cur.parent_id) : null;
+            }
+            it.location_photos = {
+              container_photo: inheritedContainer,
+              context_photo: inheritedContext,
+            };
+          }
         }
       }
     }

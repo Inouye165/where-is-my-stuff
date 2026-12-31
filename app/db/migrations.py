@@ -223,7 +223,11 @@ def _normalize_table_timestamps_sqlite(conn: Connection, table_name: str, column
         if col not in existing:
             continue
         rows = conn.execute(
-            text(f"SELECT rowid, {col} FROM {table_name} WHERE {col} LIKE '%T%' OR {col} LIKE '%+%' OR {col} LIKE '%Z'")  # noqa: S608
+            text(
+                f"SELECT rowid, {col} FROM {table_name} "  # noqa: S608
+                f"WHERE {col} IS NOT NULL AND {col} NOT GLOB "
+                "'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]'"
+            )
         ).fetchall()
         for rowid, raw_val in rows:
             if not raw_val or not isinstance(raw_val, str):
@@ -247,42 +251,55 @@ def _migration_014_session_fks_and_utc_timestamps(conn: Connection) -> None:
     # Clean up dangling session location references before enforcing foreign keys.
     if "locations" in table_names:
         if "capture_sessions" in table_names:
-            conn.execute(
+            res = conn.execute(
                 text(
                     "UPDATE capture_sessions SET location_id = NULL "
                     "WHERE location_id IS NOT NULL AND location_id NOT IN (SELECT id FROM locations)"
                 )
             )
+            if res.rowcount:
+                logger.warning("Migration v14 cleared %d dangling capture_sessions.location_id ref(s)", res.rowcount)
         if "unit_setup_sessions" in table_names:
-            conn.execute(
+            res_r = conn.execute(
                 text(
                     "UPDATE unit_setup_sessions SET room_id = NULL "
                     "WHERE room_id IS NOT NULL AND room_id NOT IN (SELECT id FROM locations)"
                 )
             )
-            conn.execute(
+            res_u = conn.execute(
                 text(
                     "UPDATE unit_setup_sessions SET unit_id = NULL "
                     "WHERE unit_id IS NOT NULL AND unit_id NOT IN (SELECT id FROM locations)"
                 )
             )
+            if res_r.rowcount or res_u.rowcount:
+                logger.warning(
+                    "Migration v14 cleared %d dangling unit_setup_sessions room_id and %d unit_id ref(s)",
+                    res_r.rowcount or 0,
+                    res_u.rowcount or 0,
+                )
         if "label_scan_sessions" in table_names:
-            conn.execute(
+            res_l = conn.execute(
                 text(
                     "DELETE FROM label_scan_sessions "
                     "WHERE container_id NOT IN (SELECT id FROM locations)"
                 )
             )
+            if res_l.rowcount:
+                logger.warning("Migration v14 deleted %d dangling label_scan_sessions row(s)", res_l.rowcount)
 
     if dialect_name == "sqlite":
         # Rebuild the 3 session tables only if any expected FK is missing.
-        def _has_fk(tbl: str, col: str, ref: str) -> bool:
+        def _has_fk(tbl: str, col: str, ref: str, on_delete: str) -> bool:
             return any(
-                r[2] == ref and r[3] == col
+                r[2] == ref
+                and r[3] == col
+                and r[4] == "id"
+                and str(r[6] or "").upper() == on_delete.upper()
                 for r in conn.execute(text(f"PRAGMA foreign_key_list({tbl})")).fetchall()
             )
 
-        if "capture_sessions" in table_names and not _has_fk("capture_sessions", "location_id", "locations"):
+        if "capture_sessions" in table_names and not _has_fk("capture_sessions", "location_id", "locations", "SET NULL"):
             conn.execute(
                 text(
                     "CREATE TABLE capture_sessions_new ("
@@ -307,8 +324,8 @@ def _migration_014_session_fks_and_utc_timestamps(conn: Connection) -> None:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_capture_sessions_location_id ON capture_sessions (location_id)"))
 
         if "unit_setup_sessions" in table_names and (
-            not _has_fk("unit_setup_sessions", "room_id", "locations")
-            or not _has_fk("unit_setup_sessions", "unit_id", "locations")
+            not _has_fk("unit_setup_sessions", "room_id", "locations", "SET NULL")
+            or not _has_fk("unit_setup_sessions", "unit_id", "locations", "SET NULL")
         ):
             conn.execute(
                 text(
@@ -339,7 +356,7 @@ def _migration_014_session_fks_and_utc_timestamps(conn: Connection) -> None:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_unit_setup_sessions_room_id ON unit_setup_sessions (room_id)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_unit_setup_sessions_unit_id ON unit_setup_sessions (unit_id)"))
 
-        if "label_scan_sessions" in table_names and not _has_fk("label_scan_sessions", "container_id", "locations"):
+        if "label_scan_sessions" in table_names and not _has_fk("label_scan_sessions", "container_id", "locations", "CASCADE"):
             conn.execute(
                 text(
                     "CREATE TABLE label_scan_sessions_new ("
@@ -383,18 +400,28 @@ def _migration_014_session_fks_and_utc_timestamps(conn: Connection) -> None:
         ):
             _normalize_table_timestamps_sqlite(conn, tbl, cols)
     elif dialect_name == "postgresql":
-        # Add foreign keys idempotently on PostgreSQL.
-        for stmt in (
-            "ALTER TABLE capture_sessions DROP CONSTRAINT IF EXISTS fk_capture_sessions_location_id",
-            "ALTER TABLE capture_sessions ADD CONSTRAINT fk_capture_sessions_location_id FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE SET NULL",
-            "ALTER TABLE unit_setup_sessions DROP CONSTRAINT IF EXISTS fk_unit_setup_sessions_room_id",
-            "ALTER TABLE unit_setup_sessions ADD CONSTRAINT fk_unit_setup_sessions_room_id FOREIGN KEY (room_id) REFERENCES locations(id) ON DELETE SET NULL",
-            "ALTER TABLE unit_setup_sessions DROP CONSTRAINT IF EXISTS fk_unit_setup_sessions_unit_id",
-            "ALTER TABLE unit_setup_sessions ADD CONSTRAINT fk_unit_setup_sessions_unit_id FOREIGN KEY (unit_id) REFERENCES locations(id) ON DELETE SET NULL",
-            "ALTER TABLE label_scan_sessions DROP CONSTRAINT IF EXISTS fk_label_scan_sessions_container_id",
-            "ALTER TABLE label_scan_sessions ADD CONSTRAINT fk_label_scan_sessions_container_id FOREIGN KEY (container_id) REFERENCES locations(id) ON DELETE CASCADE",
+        # Add foreign keys idempotently on PostgreSQL without duplicating ORM-created constraints.
+        pg_inspector = inspect(conn)
+        for tbl, col, cname, on_del in (
+            ("capture_sessions", "location_id", "fk_capture_sessions_location_id", "SET NULL"),
+            ("unit_setup_sessions", "room_id", "fk_unit_setup_sessions_room_id", "SET NULL"),
+            ("unit_setup_sessions", "unit_id", "fk_unit_setup_sessions_unit_id", "SET NULL"),
+            ("label_scan_sessions", "container_id", "fk_label_scan_sessions_container_id", "CASCADE"),
         ):
-            conn.execute(text(stmt))
+            if tbl not in table_names:
+                continue
+            existing_fks = pg_inspector.get_foreign_keys(tbl)
+            already = any(
+                fk.get("referred_table") == "locations" and col in (fk.get("constrained_columns") or [])
+                for fk in existing_fks
+            )
+            if not already:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE {tbl} ADD CONSTRAINT {cname} "
+                        f"FOREIGN KEY ({col}) REFERENCES locations(id) ON DELETE {on_del}"
+                    )
+                )
 
 
 MIGRATIONS: List[MigrationStep] = [

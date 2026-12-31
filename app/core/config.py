@@ -128,6 +128,8 @@ class Settings(BaseModel):
     RATE_LIMIT_AUTH_PER_MIN: int = Field(default_factory=lambda: _env_int("RATE_LIMIT_AUTH_PER_MIN", 10))
     RATE_LIMIT_AUTH_SESSION_PER_MIN: int = Field(default_factory=lambda: _env_int("RATE_LIMIT_AUTH_SESSION_PER_MIN", 30))
     RATE_LIMIT_BACKUP_DOWNLOAD_PER_MIN: int = Field(default_factory=lambda: _env_int("RATE_LIMIT_BACKUP_DOWNLOAD_PER_MIN", 20))
+    RATE_LIMIT_QR_PER_MIN: int = Field(default_factory=lambda: _env_int("RATE_LIMIT_QR_PER_MIN", 240))
+    RATE_LIMIT_PREVIEW_PER_MIN: int = Field(default_factory=lambda: _env_int("RATE_LIMIT_PREVIEW_PER_MIN", 120))
     RATE_LIMIT_VISION_PER_MIN: int = Field(default_factory=lambda: _env_int("RATE_LIMIT_VISION_PER_MIN", 60))
     RATE_LIMIT_SYSTEM_PER_MIN: int = Field(default_factory=lambda: _env_int("RATE_LIMIT_SYSTEM_PER_MIN", 10))
     RATE_LIMIT_UPLOAD_PER_MIN: int = Field(default_factory=lambda: _env_int("RATE_LIMIT_UPLOAD_PER_MIN", 180))

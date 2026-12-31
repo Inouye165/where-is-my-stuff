@@ -1457,7 +1457,7 @@ class LabelScanService:
         req: LabelScanApplyRequest,
     ) -> LabelScanApplyResponse:
         with _GRID_SLOT_LOCK:
-            acquire_write_lock(db, "grid_slot")
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             res = self._apply_labels_locked(db=db, token=token, req=req)
             db.flush()

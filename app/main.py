@@ -34,6 +34,7 @@ _SKIP_GZIP_EXTS = (
     ".gif",
     ".avif",
     ".zip",
+    ".db",
     ".pdf",
     ".gz",
     ".woff2",
@@ -42,16 +43,25 @@ _SKIP_GZIP_EXTS = (
 
 
 class SelectiveGZipMiddleware:
-    """Apply GZip compression to text/JSON/JS/CSS while skipping already-compressed media."""
+    """Apply GZip compression to text/JSON/JS/CSS while skipping already-compressed/binary media."""
 
-    def __init__(self, app: ASGIApp, minimum_size: int = 1000) -> None:
+    def __init__(self, app: ASGIApp, minimum_size: int = 1000, compresslevel: int = 6) -> None:
         self._app = app
-        self._gzip = GZipMiddleware(app, minimum_size=minimum_size)
+        self._gzip = GZipMiddleware(app, minimum_size=minimum_size, compresslevel=compresslevel)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             path = str(scope.get("path", "")).lower()
-            if path.startswith("/uploads/") or path.endswith(_SKIP_GZIP_EXTS):
+            if (
+                path.startswith("/uploads/")
+                or path.endswith(_SKIP_GZIP_EXTS)
+                or path.endswith(("/preview", "/preview-typeset", "/qr"))
+            ):
+                await self._app(scope, receive, send)
+                return
+            raw_headers = dict(scope.get("headers") or [])
+            accept_enc = raw_headers.get(b"accept-encoding", b"").decode("latin-1").lower()
+            if "gzip" not in accept_enc:
                 await self._app(scope, receive, send)
                 return
         await self._gzip(scope, receive, send)
@@ -122,11 +132,16 @@ def create_app() -> FastAPI:
         load_revocations_from_engine(engine)
         if is_auth_enabled() and (settings.WIMS_AUTH_MODE or "pin").strip().lower() != "accounts":
             pin_val = (settings.WIMS_ACCESS_PIN or "").strip()
-            if len(pin_val) < 6:
+            if len(pin_val) < 12:
                 logger.warning(
                     "WIMS_ACCESS_PIN is short (%d chars). Use a 16+ character passphrase for stronger protection.",
                     len(pin_val),
                 )
+        elif not is_auth_enabled() and (settings.HOST or "").strip().lower() not in ("127.0.0.1", "::1", "localhost"):
+            logger.warning(
+                "Authentication is disabled while HOST=%s (reachable beyond loopback).",
+                settings.HOST,
+            )
         logger.info(
             "WIMS startup complete (schema_version=%d, host=%s, port=%d)",
             version,

@@ -79,14 +79,17 @@ def acquire_write_lock(db: Session, lock_name: str = "wims_write") -> None:
         )
         if isinstance(raw_conn, sqlite3.Connection):
             # In-memory / single-connection StaticPool already serializes inside the process.
-            db_file = bind.url.database
+            db_file = bind.engine.url.database
             if db_file and db_file != ":memory:" and not raw_conn.in_transaction:
                 try:
                     raw_conn.execute("BEGIN IMMEDIATE")
-                except OperationalError:
-                    raise
+                except sqlite3.OperationalError as exc:
+                    raise OperationalError("BEGIN IMMEDIATE", {}, exc) from exc
     elif dialect_name == "postgresql":
-        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:lock_name))"), {"lock_name": lock_name})
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_name, 0))"),
+            {"lock_name": lock_name},
+        )
 
 
 engine = create_engine(

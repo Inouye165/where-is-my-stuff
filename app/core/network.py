@@ -59,8 +59,8 @@ def is_allowed_local_host(hostname: str) -> bool:
     except ValueError:
         pass
 
-    # When PUBLIC_BASE_URL explicitly pins a *.ts.net host, reject unrelated *.ts.net hosts.
-    if host.endswith(".ts.net") and pub_host.endswith(".ts.net"):
+    # When PUBLIC_BASE_URL is explicitly configured, reject unrelated *.ts.net hostnames.
+    if host.endswith(".ts.net") and pub_host:
         return False
     return any(host.endswith(sfx) for sfx in _LOCAL_HOST_SUFFIXES) or bool(_SINGLE_LABEL_HOST_RE.match(host))
 

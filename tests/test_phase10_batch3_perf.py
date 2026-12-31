@@ -44,7 +44,13 @@ def test_perf04_selective_gzip_cache_control_and_asset_version(client):
         mr = client.get(media_url, headers={"Accept-Encoding": "gzip"})
         assert mr.status_code == 200
         assert mr.headers.get("content-encoding") != "gzip", f"{media_url} should not be gzipped"
-        assert "max-age=" in (mr.headers.get("cache-control") or "")
+        cc = mr.headers.get("cache-control") or ""
+        assert "private" in cc and "max-age=" in cc, f"{media_url}: {cc}"
+
+    # Error responses on /uploads/ must NOT receive max-age caching
+    err_media = client.get("/uploads/originals/does_not_exist_999.jpg")
+    assert err_media.status_code == 404
+    assert "max-age=" not in (err_media.headers.get("cache-control") or "")
 
 
 def test_perf04_sw_and_app_update_banner_preserve_unsaved_input():
@@ -58,6 +64,8 @@ def test_perf04_sw_and_app_update_banner_preserve_unsaved_input():
     assert "updateViaCache: 'none'" in app_text
     assert "showSwUpdateBanner" in app_text
     assert "hasAnyUnsavedChanges" in app_text
+    assert "userApprovedSwReload" in app_text
+    assert "hadController" in app_text
 
 
 def test_perf02_and_perf06_locations_tree_and_items_page_compact_mode(client):
@@ -72,12 +80,14 @@ def test_perf02_and_perf06_locations_tree_and_items_page_compact_mode(client):
     ).json()
     client.post("/api/v1/items", json={"name": "PerfItem", "location_id": drawer["id"], "quantity": 4})
 
-    # Default (backward compatible) includes full breadcrumbs and location_photos
+    # Default (backward compatible) includes full breadcrumbs, UTC Z timestamps, and location_photos
     full_tree = client.get("/api/v1/locations/tree")
     assert full_tree.status_code == 200
     f_drawer = full_tree.json()[0]["children"][0]["children"][0]
     assert f_drawer["full_path"] == "PerfRoom > PerfRack > PerfDrawer"
     assert len(f_drawer["breadcrumbs"]) == 3
+    assert f_drawer["created_at"].endswith("Z") or "+00:00" in f_drawer["created_at"]
+    assert f_drawer["updated_at"].endswith("Z") or "+00:00" in f_drawer["updated_at"]
 
     full_page = client.get("/api/v1/items/page?limit=50")
     assert full_page.status_code == 200

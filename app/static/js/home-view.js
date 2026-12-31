@@ -913,10 +913,16 @@ export function renderNeedsHomeView() {
     const ltype = getLocType(c);
     const isLeafBox = ['box', 'kit', 'bin', 'drawer', 'cubby', 'compartment'].includes(ltype)
       && (!Array.isArray(c.children) || c.children.length === 0);
+    const photosArr = Array.isArray(c.photos) ? c.photos : [];
+    const matchingContainerPhoto = photosArr.find(
+      (p) => (c.container_photo && p.photo_path === c.container_photo) || p.photo_type === 'container'
+    );
     const photo = sanitizePhotoUrl(
-      (Array.isArray(c.photos) && c.photos[0]?.thumbnail_path)
+      matchingContainerPhoto?.thumbnail_path
       || c.container_photo
-      || (Array.isArray(c.photos) && c.photos[0]?.photo_path)
+      || matchingContainerPhoto?.photo_path
+      || photosArr[0]?.thumbnail_path
+      || photosArr[0]?.photo_path
       || c.context_photo
       || ''
     );

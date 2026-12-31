@@ -241,14 +241,16 @@ class RequestContextMiddleware:
                         "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
                     )
                 if effective_https:
-                    resp_headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+                    resp_headers["Strict-Transport-Security"] = "max-age=31536000"
                 if (
                     lower_path in ("/", "/sw.js")
-                    or lower_path.endswith((".html", ".js", ".css"))
+                    or lower_path.endswith((".html", ".js", ".css", ".webmanifest"))
                 ):
                     resp_headers["Cache-Control"] = "no-cache"
-                elif lower_path.startswith(("/icons/", "/uploads/")):
+                elif lower_path.startswith("/icons/") and status_code in (200, 206, 304):
                     resp_headers.setdefault("Cache-Control", "public, max-age=86400")
+                elif lower_path.startswith("/uploads/") and status_code in (200, 206, 304):
+                    resp_headers.setdefault("Cache-Control", "private, max-age=86400")
                 if lower_path.startswith("/uploads/attachments/") and lower_path.endswith(
                     _DOWNLOAD_ONLY_ATTACHMENT_EXTS
                 ):

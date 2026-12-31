@@ -101,9 +101,10 @@ class SlidingWindowRateLimiter:
         for k in stale_keys:
             del self._hits[k]
         if len(self._hits) >= self.MAX_KEYS:
-            # Drop oldest entries if still over capacity under heavy distinct-IP churn.
+            # Evict least-recently-active entries so actively blocked attackers stay limited.
             drop_count = len(self._hits) - (self.MAX_KEYS // 2)
-            for k in list(self._hits.keys())[:drop_count]:
+            oldest = sorted(self._hits.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0)[:drop_count]
+            for k, _ in oldest:
                 del self._hits[k]
 
     def reset(self) -> None:
@@ -123,9 +124,9 @@ def match_rate_limit_bucket(method: str, path: str) -> Optional[Tuple[str, int]]
         if path in ("/api/v1/auth/status", "/api/v1/auth/me", "/api/v1/auth/sessions"):
             return ("auth_session", settings.RATE_LIMIT_AUTH_SESSION_PER_MIN)
         if _QR_GET_RE.match(path):
-            return ("qr", settings.RATE_LIMIT_VISION_PER_MIN)
+            return ("qr", settings.RATE_LIMIT_QR_PER_MIN)
         if _ITEM_ATTACHMENT_PREVIEW_RE.match(path):
-            return ("preview", settings.RATE_LIMIT_VISION_PER_MIN)
+            return ("preview", settings.RATE_LIMIT_PREVIEW_PER_MIN)
         if path.startswith("/api/v1/"):
             return ("api_read", settings.RATE_LIMIT_API_READ_PER_MIN)
         return None

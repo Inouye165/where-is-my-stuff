@@ -97,7 +97,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname === '/' ||
     url.pathname.endsWith('.html') ||
     url.pathname.endsWith('.js') ||
-    url.pathname.endsWith('.css');
+    url.pathname.endsWith('.css') ||
+    url.pathname.endsWith('.webmanifest');
   const fetchReq = isShellAsset ? new Request(req, { cache: 'no-cache' }) : req;
 
   event.respondWith(

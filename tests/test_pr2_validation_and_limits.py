@@ -287,6 +287,8 @@ def test_pr2_11_rate_limits_on_qr_unit_setup_and_preview(client, monkeypatch):
     monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
     monkeypatch.setattr(settings, "RATE_LIMIT_VISION_PER_MIN", 2)
     monkeypatch.setattr(settings, "RATE_LIMIT_UPLOAD_PER_MIN", 2)
+    monkeypatch.setattr(settings, "RATE_LIMIT_QR_PER_MIN", 2)
+    monkeypatch.setattr(settings, "RATE_LIMIT_PREVIEW_PER_MIN", 2)
     rate_limiter.reset()
 
     loc = client.post("/api/v1/locations", json={"name": "RL Bin", "location_type": "drawer"}).json()
@@ -367,6 +369,7 @@ def test_pr2_11_first_admin_bootstrap_race_is_serialized(tmp_path):
                     caller_is_admin=False,
                     auth_enabled=True,
                 )
+                s.commit()
                 return ("ok", user.role)
             except AppError as exc:
                 return ("err", exc.status_code)

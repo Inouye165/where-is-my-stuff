@@ -468,7 +468,7 @@ function renderGroupBoxItemsChecklist(looseItems) {
     const safeId = Number(item.id);
     const checked = groupBoxModalState.selectedItemIds.has(safeId);
     const qty = item.quantity !== null && item.quantity !== undefined ? Number(item.quantity) : 1;
-    const thumb = sanitizePhotoUrl(item.item_photo || '');
+    const thumb = sanitizePhotoUrl(item.item_thumbnail || item.item_photo || '');
     return `
       <label class="group-box-item-row">
         <input

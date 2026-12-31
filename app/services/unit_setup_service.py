@@ -329,7 +329,7 @@ class UnitSetupService:
         data: UnitSetupCreateUnitRequest,
     ) -> UnitSetupSessionStatusResponse:
         with _UNIT_CREATE_LOCK:
-            acquire_write_lock(db, "unit_setup")
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             self.require_active_session(db, token)
             with db.begin_nested():
