@@ -123,20 +123,21 @@ def test_reviewer_e_isolation_guards_and_settings_data_dir_derivation(tmp_path: 
     from app.core.config import Settings
     from app.core.isolation import validate_isolated_paths
 
-    # \\?\UNC\localhost\D$\... must be rejected as targeting loopback admin share
-    with pytest.raises(RuntimeError):
-        validate_isolated_paths(
-            Path(r"D:\inventory"),
-            data_dir=Path(r"\\?\UNC\localhost\D$\inventory\data"),
-            log_dir=tmp_path / "l",
-            database_url="sqlite:///:memory:",
-            upload_dir=tmp_path / "u",
-            backup_dir=tmp_path / "b",
-            certs_dir=tmp_path / "c",
-        )
+    # \\?\UNC\localhost\D$\... must be rejected as targeting loopback admin share (Windows path semantics)
+    if os.name == "nt":
+        with pytest.raises(RuntimeError):
+            validate_isolated_paths(
+                Path(r"D:\inventory"),
+                data_dir=Path(r"\\?\UNC\localhost\D$\inventory\data"),
+                log_dir=tmp_path / "l",
+                database_url="sqlite:///:memory:",
+                upload_dir=tmp_path / "u",
+                backup_dir=tmp_path / "b",
+                certs_dir=tmp_path / "c",
+            )
 
-    # Subdir override pointing at production root must be rejected
-    prod_root = Path(r"D:\inventory")
+    # Subdir override pointing at production root must be rejected (cross-platform)
+    prod_root = tmp_path / "fake_prod_root"
     with pytest.raises(RuntimeError):
         validate_isolated_paths(
             prod_root,
