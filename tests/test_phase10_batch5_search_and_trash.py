@@ -1,0 +1,163 @@
+"""Phase 10 Batch 5: Catalog FTS5 integration, >2k search completeness, soft-delete/restore, DI-08 & DOC-06."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import text
+
+from app.models.item import Item
+from app.models.location import Location
+
+
+def test_batch5_catalog_page_uses_fts5_and_matches_substrings(client, monkeypatch):
+    from app.repositories.item_repository import ItemRepository
+
+    room = client.post("/api/v1/locations", json={"name": "Bench Room", "location_type": "room"}).json()
+    client.post(
+        "/api/v1/items",
+        json={"name": "ESP32-S3 DevKitC", "serial_or_part_number": "ESP32-S3", "location_id": room["id"]},
+    )
+    client.post(
+        "/api/v1/items",
+        json={"name": "TP4056 LiPo charger", "serial_or_part_number": "TP4056-C", "location_id": room["id"]},
+    )
+    client.post("/api/v1/items", json={"name": "Plain screwdriver", "location_id": room["id"]})
+
+    called = {"count": 0}
+    orig = ItemRepository._lookup_indexed_ids
+
+    def _spy(db, tokens, limit=2500):
+        called["count"] += 1
+        return orig(db, tokens, limit=limit)
+
+    monkeypatch.setattr(ItemRepository, "_lookup_indexed_ids", staticmethod(_spy))
+
+    # Exact/prefix FTS5 hit via /api/v1/items/page?q=
+    res = client.get("/api/v1/items/page", params={"q": "ESP32-S3", "limit": 50})
+    assert res.status_code == 200
+    assert called["count"] >= 1
+    body = res.json()
+    assert body["total"] == 1
+    assert body["items"][0]["name"] == "ESP32-S3 DevKitC"
+
+    # Internal substring fallback still works via /api/v1/items/page?q=
+    sub = client.get("/api/v1/items/page", params={"q": "4056", "limit": 50})
+    assert sub.status_code == 200
+    assert sub.json()["total"] == 1
+    assert sub.json()["items"][0]["name"] == "TP4056 LiPo charger"
+
+    # Location match via /api/v1/items/page?q=
+    loc_hit = client.get("/api/v1/items/page", params={"q": "Bench Room", "limit": 50})
+    assert loc_hit.status_code == 200
+    assert loc_hit.json()["total"] == 3
+
+
+def test_batch5_search_completeness_beyond_2000_candidates(client, db_session):
+    room = Location(name="Big Warehouse", location_type="room")
+    db_session.add(room)
+    db_session.flush()
+
+    old_ts = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    exact = Item(
+        name="Part Master Calibration Kit",
+        description="Precision reference standard",
+        category="Calibration",
+        location_id=room.id,
+        last_seen_at=old_ts,
+        created_at=old_ts,
+        updated_at=old_ts,
+    )
+    db_session.add(exact)
+    db_session.flush()
+
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    noise = [
+        Item(
+            name=f"Part Bin Noise {i}",
+            description=f"Generic noise item {i}",
+            category="Misc",
+            location_id=room.id,
+            last_seen_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        for i in range(2200)
+    ]
+    db_session.add_all(noise)
+    db_session.commit()
+
+    # Exact multi-term match MUST rank #1 and never be dropped despite 2,200 newer "Part" rows
+    resp = client.get("/api/v1/search", params={"q": "Part Master Calibration", "limit": 20})
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    assert len(items) > 0
+    assert items[0]["name"] == "Part Master Calibration Kit"
+
+
+def test_batch5_soft_delete_trash_restore_and_permanent_delete(client, db_session):
+    room = client.post("/api/v1/locations", json={"name": "Trash Room", "location_type": "room"}).json()
+    item = client.post(
+        "/api/v1/items",
+        json={"name": "Recoverable Multimeter", "location_id": room["id"], "category": "Tools", "quantity": 1},
+    ).json()
+    iid = item["id"]
+
+    # Confirm initial counts & search visibility
+    assert client.get("/api/v1/items/summary").json()["total_items"] == 1
+    assert any(it["id"] == iid for it in client.get("/api/v1/search?q=Recoverable").json()["items"])
+
+    # Default DELETE moves to Trash (soft-delete)
+    assert client.delete(f"/api/v1/items/{iid}").status_code == 204
+    assert client.get(f"/api/v1/items/{iid}").status_code == 404
+    assert client.get("/api/v1/items/summary").json()["total_items"] == 0
+    assert not any(it["id"] == iid for it in client.get("/api/v1/search?q=Recoverable").json()["items"])
+    assert client.get("/api/v1/items/page").json()["total"] == 0
+
+    # Trash endpoint lists the item with deleted_at
+    trash = client.get("/api/v1/items/trash").json()
+    assert trash["total"] == 1
+    assert trash["items"][0]["id"] == iid
+    assert trash["items"][0]["deleted_at"] is not None
+
+    # Location tree counts exclude trashed items
+    tree = client.get("/api/v1/locations/tree").json()
+    troom = next(n for n in tree if n["id"] == room["id"])
+    assert troom["item_count"] == 0
+    assert troom["total_item_count"] == 0
+
+    # FTS5 integrity check stays clean across soft-delete
+    db_session.execute(text("INSERT INTO items_fts(items_fts) VALUES('integrity-check')"))
+
+    # Restore item -> visible and searchable again!
+    rest = client.post(f"/api/v1/items/{iid}/restore")
+    assert rest.status_code == 200
+    assert rest.json()["id"] == iid
+    assert client.get(f"/api/v1/items/{iid}").status_code == 200
+    assert client.get("/api/v1/items/summary").json()["total_items"] == 1
+    assert any(it["id"] == iid for it in client.get("/api/v1/search?q=Recoverable").json()["items"])
+    assert client.get("/api/v1/items/trash").json()["total"] == 0
+
+    # Restore when parent location was deleted gracefully clears location_id
+    assert client.delete(f"/api/v1/items/{iid}").status_code == 204
+    assert client.delete(f"/api/v1/locations/{room['id']}").status_code == 204
+    rest2 = client.post(f"/api/v1/items/{iid}/restore")
+    assert rest2.status_code == 200
+    assert rest2.json()["location_id"] is None
+
+    # Permanent delete removes row completely
+    assert client.delete(f"/api/v1/items/{iid}?permanent=true").status_code == 204
+    assert client.get("/api/v1/items/trash").json()["total"] == 0
+    assert client.post(f"/api/v1/items/{iid}/restore").status_code == 404
+
+
+def test_batch5_health_di08_and_openapi_doc06(client):
+    health = client.get("/api/v1/health")
+    assert health.status_code == 200
+    assert health.json()["grid_unique_index_present"] is True
+
+    spec = client.get("/openapi.json").json()
+    assert "/api/v1/items/trash" in spec["paths"]
+    assert "/api/v1/items/{item_id}/restore" in spec["paths"]
+    del_op = spec["paths"]["/api/v1/items/{item_id}"]["delete"]
+    assert "404" in del_op["responses"]
+    assert "401" in del_op["responses"]

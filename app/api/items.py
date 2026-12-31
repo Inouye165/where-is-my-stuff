@@ -20,7 +20,9 @@ from app.schemas.item import (
     ItemPageResponse,
     ItemPhotoAttachmentCreate,
     ItemRead,
+    ItemTrashResponse,
     ItemUpdate,
+    TrashedItemRead,
 )
 from app.schemas.location import LocationRead
 from app.services.image_lookup_service import import_image_for_item
@@ -144,9 +146,49 @@ def list_items_page(
     )
 
 
-@router.get("/{item_id}", response_model=ItemDetailRead)
+@router.get(
+    "/trash",
+    response_model=ItemTrashResponse,
+    summary="List recoverable soft-deleted items",
+    responses={401: {"description": "Authentication required."}},
+)
+def list_trashed_items(
+    limit: int = Query(default=100, ge=1, le=200),
+    db: Session = Depends(get_db, scope="function"),
+) -> ItemTrashResponse:
+    rows = inventory_service.list_trash(db, limit=limit)
+    serialized: List[TrashedItemRead] = []
+    for row in rows:
+        base = inventory_service.to_read_schema(row, db=db).model_dump()
+        serialized.append(TrashedItemRead(**base, deleted_at=row.deleted_at))
+    return ItemTrashResponse(items=serialized, total=len(serialized))
+
+
+@router.get(
+    "/{item_id}",
+    response_model=ItemDetailRead,
+    summary="Get item details and audit history",
+    responses={
+        401: {"description": "Authentication required."},
+        404: {"description": "Item not found or in Trash."},
+    },
+)
 def get_item(item_id: int, db: Session = Depends(get_db, scope="function")) -> ItemDetailRead:
     return inventory_service.get_detail(db, item_id)
+
+
+@router.post(
+    "/{item_id}/restore",
+    response_model=ItemRead,
+    summary="Restore a soft-deleted item from Trash",
+    responses={
+        401: {"description": "Authentication required."},
+        404: {"description": "Item not found."},
+    },
+)
+def restore_item(item_id: int, db: Session = Depends(get_db, scope="function")) -> ItemRead:
+    item = inventory_service.restore_item(db, item_id)
+    return inventory_service.to_read_schema(item, db=db)
 
 
 @router.patch("/{item_id}", response_model=ItemRead)
@@ -223,7 +265,19 @@ async def find_and_import_item_image(item_id: int, db: Session = Depends(get_db,
     return await import_image_for_item(db.get_bind(), item_id)
 
 
-@router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_item(item_id: int, db: Session = Depends(get_db, scope="function")) -> None:
-    inventory_service.delete(db, item_id)
+@router.delete(
+    "/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete an item (soft-delete to Trash by default)",
+    responses={
+        401: {"description": "Authentication required."},
+        404: {"description": "Item not found."},
+    },
+)
+def delete_item(
+    item_id: int,
+    permanent: bool = Query(default=False, description="When true, permanently delete item and schedule file cleanup."),
+    db: Session = Depends(get_db, scope="function"),
+) -> None:
+    inventory_service.delete(db, item_id, permanent=permanent)
     return None

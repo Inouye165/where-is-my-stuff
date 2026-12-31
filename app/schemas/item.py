@@ -175,6 +175,15 @@ class InventorySummaryResponse(BaseModel):
     categories: List[CategoryCount] = Field(default_factory=list)
 
 
+class TrashedItemRead(ItemRead):
+    deleted_at: Optional[UTCDateTime] = None
+
+
+class ItemTrashResponse(BaseModel):
+    items: List[TrashedItemRead] = Field(default_factory=list)
+    total: int
+
+
 class ItemAttachmentRead(BaseModel):
     id: int
     item_id: int

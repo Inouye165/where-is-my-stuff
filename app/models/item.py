@@ -38,6 +38,7 @@ class Item(Base):
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTimeType(), default=utc_now, onupdate=utc_now, nullable=False, index=True
     )
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTimeType(), nullable=True, index=True)
 
     location: Mapped[Optional["Location"]] = relationship("Location", back_populates="items")
     audit_logs: Mapped[List["AuditLog"]] = relationship(

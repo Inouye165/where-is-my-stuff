@@ -169,11 +169,28 @@ def _build_like_search_clause(tokens: List[str], descendant_location_ids: Set[in
 
 class ItemRepository:
     @staticmethod
-    def get_by_id(db: Session, item_id: int, include_audits: bool = False) -> Optional[Item]:
+    def get_by_id(
+        db: Session,
+        item_id: int,
+        include_audits: bool = False,
+        include_deleted: bool = False,
+    ) -> Optional[Item]:
         stmt = select(Item).where(Item.id == item_id)
+        if not include_deleted:
+            stmt = stmt.where(Item.deleted_at.is_(None))
         if include_audits:
             stmt = stmt.options(selectinload(Item.audit_logs), selectinload(Item.attachments))
         return db.execute(stmt).scalar_one_or_none()
+
+    @staticmethod
+    def list_trash(db: Session, limit: int = 100) -> List[Item]:
+        stmt = (
+            select(Item)
+            .where(Item.deleted_at.is_not(None))
+            .order_by(Item.deleted_at.desc(), Item.id.desc())
+            .limit(limit)
+        )
+        return list(db.execute(stmt).scalars().all())
 
     @staticmethod
     def list_filtered(
@@ -185,17 +202,24 @@ class ItemRepository:
         limit: int = 100,
         offset: int = 0,
     ) -> List[Item]:
-        stmt = _apply_item_filters(select(Item), category=category, location_id=location_id, status=status)
+        stmt = _apply_item_filters(
+            select(Item).where(Item.deleted_at.is_(None)),
+            category=category,
+            location_id=location_id,
+            status=status,
+        )
         order_clauses = _SORT_MAP.get(sort, (Item.last_seen_at.desc(), Item.id.desc()))
         stmt = stmt.order_by(*order_clauses).offset(max(0, offset)).limit(limit)
         return list(db.execute(stmt).scalars().all())
 
     @staticmethod
     def summarize_inventory(db: Session) -> Tuple[int, List[Tuple[str, int]]]:
-        total = int(db.execute(select(func.count(Item.id))).scalar() or 0)
+        total = int(
+            db.execute(select(func.count(Item.id)).where(Item.deleted_at.is_(None))).scalar() or 0
+        )
         cat_rows = db.execute(
             select(Item.category, func.count(Item.id))
-            .where(Item.category.is_not(None), Item.category != "")
+            .where(Item.deleted_at.is_(None), Item.category.is_not(None), Item.category != "")
             .group_by(Item.category)
             .order_by(func.lower(Item.category).asc())
         ).all()
@@ -203,7 +227,65 @@ class ItemRepository:
         return total, categories
 
     @staticmethod
+    def _lookup_indexed_ids(db: Session, tokens: List[str], limit: int = 2500) -> Tuple[List[int], bool]:
+        """Query SQLite FTS5 or PostgreSQL GIN tsvector inside a savepoint.
+
+        Returns (matched_ids_in_rank_order, index_available).
+        """
+        dialect = db.get_bind().dialect.name
+        matched_ids: List[int] = []
+        seen_ids: Set[int] = set()
+        if dialect == "sqlite":
+            fts_q = build_sqlite_fts_query(tokens)
+            if not fts_q:
+                return [], True
+            try:
+                with db.begin_nested():
+                    fts_rows = db.execute(
+                        text(
+                            "SELECT rowid FROM items_fts WHERE items_fts MATCH :q "
+                            "ORDER BY bm25(items_fts, 10.0, 2.0, 4.0, 4.0, 8.0, 3.5) LIMIT :lim"
+                        ),
+                        {"q": fts_q, "lim": limit},
+                    ).scalars().all()
+                for rid in fts_rows:
+                    iid = int(rid)
+                    if iid not in seen_ids:
+                        seen_ids.add(iid)
+                        matched_ids.append(iid)
+                return matched_ids, True
+            except Exception as exc:
+                logger.warning("SQLite FTS5 search failed; falling back to ILIKE: %s", exc)
+                return [], False
+        if dialect == "postgresql":
+            pg_q = build_pg_tsquery(tokens)
+            if not pg_q:
+                return [], True
+            try:
+                with db.begin_nested():
+                    pg_rows = db.execute(
+                        text(
+                            f"SELECT items.id FROM items "  # noqa: S608
+                            f"WHERE items.deleted_at IS NULL AND {_PG_TSV_SQL} @@ to_tsquery('simple', :q) "
+                            f"ORDER BY ts_rank_cd({_PG_TSV_SQL}, to_tsquery('simple', :q)) DESC, "
+                            "items.last_seen_at DESC, items.id DESC LIMIT :lim"
+                        ),
+                        {"q": pg_q, "lim": limit},
+                    ).scalars().all()
+                for rid in pg_rows:
+                    iid = int(rid)
+                    if iid not in seen_ids:
+                        seen_ids.add(iid)
+                        matched_ids.append(iid)
+                return matched_ids, True
+            except Exception as exc:
+                logger.warning("PostgreSQL tsvector search failed; falling back to ILIKE: %s", exc)
+                return [], False
+        return [], False
+
+    @classmethod
     def list_page(
+        cls,
         db: Session,
         category: Optional[str] = None,
         location_id: Optional[int] = None,
@@ -216,16 +298,24 @@ class ItemRepository:
         search_descendant_ids: Optional[Set[int]] = None,
         include_total: bool = True,
     ) -> Tuple[List[Item], Optional[int], Optional[str], bool]:
-        search_clause = (
-            _build_like_search_clause(search_tokens, search_descendant_ids or set())
-            if search_tokens
-            else None
-        )
+        search_clause: Any = None
+        if search_tokens:
+            desc_ids = search_descendant_ids or set()
+            idx_ids, indexed_ok = cls._lookup_indexed_ids(db, search_tokens, limit=5000)
+            if indexed_ok and idx_ids:
+                # Indexed hits matched: avoid full-table ILIKE scan while still honoring location matches.
+                if desc_ids:
+                    search_clause = or_(Item.id.in_(idx_ids), Item.location_id.in_(desc_ids))
+                else:
+                    search_clause = Item.id.in_(idx_ids)
+            else:
+                # Fallback to ILIKE for mid-token substrings ("4056" -> "TP4056") or missing index.
+                search_clause = _build_like_search_clause(search_tokens, desc_ids)
 
         total: Optional[int] = None
         if include_total:
             count_stmt = _apply_item_filters(
-                select(func.count(Item.id)),
+                select(func.count(Item.id)).where(Item.deleted_at.is_(None)),
                 category=category,
                 location_id=location_id,
                 location_ids=location_ids,
@@ -236,7 +326,7 @@ class ItemRepository:
             total = int(db.execute(count_stmt).scalar() or 0)
 
         stmt = _apply_item_filters(
-            select(Item),
+            select(Item).where(Item.deleted_at.is_(None)),
             category=category,
             location_id=location_id,
             location_ids=location_ids,
@@ -274,16 +364,26 @@ class ItemRepository:
 
     @staticmethod
     def list_by_location(db: Session, location_id: int) -> List[Item]:
-        stmt = select(Item).where(Item.location_id == location_id).order_by(Item.last_seen_at.desc(), Item.id.desc())
+        stmt = (
+            select(Item)
+            .where(Item.location_id == location_id, Item.deleted_at.is_(None))
+            .order_by(Item.last_seen_at.desc(), Item.id.desc())
+        )
         return list(db.execute(stmt).scalars().all())
 
     @staticmethod
     def list_recent(db: Session, limit: int = 100) -> List[Item]:
-        stmt = select(Item).order_by(Item.updated_at.desc(), Item.id.desc()).limit(limit)
+        stmt = (
+            select(Item)
+            .where(Item.deleted_at.is_(None))
+            .order_by(Item.updated_at.desc(), Item.id.desc())
+            .limit(limit)
+        )
         return list(db.execute(stmt).scalars().all())
 
-    @staticmethod
+    @classmethod
     def search_items(
+        cls,
         db: Session,
         tokens: List[str],
         descendant_location_ids: Set[int],
@@ -291,60 +391,14 @@ class ItemRepository:
     ) -> List[Item]:
         if not tokens:
             return []
-        dialect = db.get_bind().dialect.name
-        matched_ids: List[int] = []
-        seen_ids: Set[int] = set()
-        indexed_ok = False
-
-        if dialect == "sqlite":
-            fts_q = build_sqlite_fts_query(tokens)
-            if fts_q:
-                try:
-                    with db.begin_nested():
-                        fts_rows = db.execute(
-                            text(
-                                "SELECT rowid FROM items_fts WHERE items_fts MATCH :q "
-                                "ORDER BY bm25(items_fts, 10.0, 2.0, 4.0, 4.0, 8.0, 3.5) LIMIT :lim"
-                            ),
-                            {"q": fts_q, "lim": limit},
-                        ).scalars().all()
-                    for rid in fts_rows:
-                        iid = int(rid)
-                        if iid not in seen_ids:
-                            seen_ids.add(iid)
-                            matched_ids.append(iid)
-                    indexed_ok = True
-                except Exception as exc:
-                    # Missing/corrupt FTS5 table or syntax quirk: fall back cleanly to ILIKE
-                    logger.warning("SQLite FTS5 search failed; falling back to ILIKE: %s", exc)
-                    indexed_ok = False
-        elif dialect == "postgresql":
-            pg_q = build_pg_tsquery(tokens)
-            if pg_q:
-                try:
-                    with db.begin_nested():
-                        pg_rows = db.execute(
-                            text(
-                                f"SELECT items.id FROM items WHERE {_PG_TSV_SQL} @@ to_tsquery('simple', :q) "  # noqa: S608
-                                "ORDER BY items.last_seen_at DESC, items.id DESC LIMIT :lim"
-                            ),
-                            {"q": pg_q, "lim": limit},
-                        ).scalars().all()
-                    for rid in pg_rows:
-                        iid = int(rid)
-                        if iid not in seen_ids:
-                            seen_ids.add(iid)
-                            matched_ids.append(iid)
-                    indexed_ok = True
-                except Exception as exc:
-                    logger.warning("PostgreSQL tsvector search failed; falling back to ILIKE: %s", exc)
-                    indexed_ok = False
+        matched_ids, indexed_ok = cls._lookup_indexed_ids(db, tokens, limit=limit)
+        seen_ids: Set[int] = set(matched_ids)
 
         if matched_ids:
-            id_stmt = select(Item).where(Item.id.in_(matched_ids))
+            id_stmt = select(Item).where(Item.id.in_(matched_ids), Item.deleted_at.is_(None))
             fetched = list(db.execute(id_stmt).scalars().all())
             by_id = {it.id: it for it in fetched}
-            # Preserve index rank order (e.g. SQLite FTS5 BM25 order).
+            # Preserve index rank order (SQLite FTS5 BM25 / PostgreSQL ts_rank_cd).
             results = [by_id[iid] for iid in matched_ids if iid in by_id]
         else:
             results = []
@@ -352,7 +406,7 @@ class ItemRepository:
         # Include location matches even when indexed hits saturated `limit`,
         # and run substring fallback when indexed hits have room (e.g. "4056" -> "TP4056").
         if not indexed_ok:
-            like_filter = _build_like_search_clause(tokens, descendant_location_ids)
+            like_filter = and_(Item.deleted_at.is_(None), _build_like_search_clause(tokens, descendant_location_ids))
             like_stmt = (
                 select(Item)
                 .where(like_filter)
@@ -362,7 +416,7 @@ class ItemRepository:
             results = list(db.execute(like_stmt).scalars().all())
         else:
             if descendant_location_ids:
-                loc_filter: Any = Item.location_id.in_(descendant_location_ids)
+                loc_filter: Any = and_(Item.deleted_at.is_(None), Item.location_id.in_(descendant_location_ids))
                 if seen_ids:
                     loc_filter = and_(loc_filter, Item.id.not_in(seen_ids))
                 loc_stmt = (
@@ -378,7 +432,7 @@ class ItemRepository:
 
             if len(results) < limit:
                 remaining = max(0, limit - len(results))
-                like_filter = _build_like_search_clause(tokens, set())
+                like_filter = and_(Item.deleted_at.is_(None), _build_like_search_clause(tokens, set()))
                 if seen_ids:
                     like_filter = and_(like_filter, Item.id.not_in(seen_ids))
                 like_stmt = (
