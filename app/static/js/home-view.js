@@ -15,12 +15,14 @@ import {
   formatHumanPath,
   getLocationHierarchy,
   getLocType,
+  getNeedsHomeCounts,
   getQuickMoveRoomChoices,
   getSubtreeItems,
   getUnassignedContainers,
   getUnassignedLooseItems,
   isUnknownPlaceholder,
   loadAllData,
+  loadRecentItems,
   saveJsonStorage,
   state,
   UNASSIGNED_ROOM_LABEL
@@ -48,15 +50,10 @@ export function renderHomePlacesView() {
   workspace.classList.remove('is-unit-view');
   workspace.classList.add('is-home-canvas');
 
-  const totalItemsCount = state.items.length;
+  const totalItemsCount = Number.isFinite(state.itemsTotal) ? state.itemsTotal : state.items.length;
   const totalContainersCount = state.containers.length;
   const totalRoomsCount = state.namedRooms.length;
-  const unassignedContainers = getUnassignedContainers();
-  const unassignedLoose = getUnassignedLooseItems();
-  let unassignedItemsCount = unassignedLoose.length;
-  for (const c of unassignedContainers) {
-    unassignedItemsCount += c.total_item_count || 0;
-  }
+  const { totalUnassignedCount: unassignedItemsCount } = getNeedsHomeCounts();
   const placedItemsCount = Math.max(0, totalItemsCount - unassignedItemsCount);
   const organizedPct = totalItemsCount > 0 ? Math.round((placedItemsCount / totalItemsCount) * 100) : 100;
 
@@ -296,22 +293,17 @@ export async function handleHomePhotoSearch(e) {
 }
 
 function buildHomeTiles() {
-  const unassignedContainers = getUnassignedContainers();
-  const unassignedItems = getUnassignedLooseItems();
-  const hasNeedsHome = unassignedContainers.length > 0 || unassignedItems.length > 0;
+  const { unassignedContainers, looseItemsCount, totalUnassignedCount } = getNeedsHomeCounts();
+  const hasNeedsHome = unassignedContainers.length > 0 || looseItemsCount > 0;
 
   let needsHomeBanner = null;
   if (hasNeedsHome) {
-    let totalItemsInUnassigned = unassignedItems.length;
-    for (const c of unassignedContainers) {
-      totalItemsInUnassigned += c.total_item_count || 0;
-    }
     const subtitle = unassignedContainers.length > 0
-      ? `${pluralize(totalItemsInUnassigned, 'item')} in ${pluralize(unassignedContainers.length, 'container')}`
-      : `${pluralize(unassignedItems.length, 'item')} to place`;
+      ? `${pluralize(totalUnassignedCount, 'item')} in ${pluralize(unassignedContainers.length, 'container')}`
+      : `${pluralize(looseItemsCount, 'item')} to place`;
 
     needsHomeBanner = {
-      count: unassignedContainers.length > 0 ? unassignedContainers.length : unassignedItems.length,
+      count: unassignedContainers.length > 0 ? unassignedContainers.length : looseItemsCount,
       subtitle
     };
   }
@@ -465,7 +457,8 @@ function renderHomeTileHtml(tile) {
   }
 
   if (tile.kind === 'add-item') {
-    const sub = state.items.length === 0 ? 'Snap a photo or type an item' : 'Add something new';
+    const totalCount = Number.isFinite(state.itemsTotal) ? state.itemsTotal : state.items.length;
+    const sub = totalCount === 0 ? 'Snap a photo or type an item' : 'Add something new';
     return `
       <div class="room-tile add-room-tile" data-action="chooseAddAction" ${dataArgsAttr(['item'])} role="button" tabindex="0">
         <div class="room-tile-visual is-empty-visual">
@@ -763,11 +756,31 @@ export function renderHomeSearchPanel() {
   `;
 }
 
+let _recentLoading = false;
+
 export function renderHomeRightColumn() {
   const rightCol = document.getElementById('home-right-col');
   if (!rightCol) return;
 
-  const recentItems = state.items
+  const totalCount = Number.isFinite(state.itemsTotal) ? state.itemsTotal : state.items.length;
+  if (totalCount > 0 && state.recentItems === null && !_recentLoading) {
+    _recentLoading = true;
+    void loadRecentItems(6)
+      .then(() => {
+        if (state.currentView === 'home' && document.getElementById('home-right-col')) {
+          renderHomeRightColumn();
+        }
+      })
+      .catch(() => {
+        state.recentItems = [];
+      })
+      .finally(() => {
+        _recentLoading = false;
+      });
+  }
+
+  const recentSource = Array.isArray(state.recentItems) ? state.recentItems : state.items;
+  const recentItems = recentSource
     .slice()
     .sort((a, b) => {
       const ta = a.created_at ? new Date(a.created_at).getTime() : 0;

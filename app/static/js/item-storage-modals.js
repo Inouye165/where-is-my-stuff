@@ -28,6 +28,9 @@ import {
   loadAllData,
   populateLocationDropdowns,
   populateStorageParentDropdown,
+  refreshLocationsTree,
+  refreshSummary,
+  upsertItemInState,
   saveJsonStorage,
   state
 } from './state.js';
@@ -317,19 +320,29 @@ export async function handleItemFormSubmit(e) {
       if (placement !== undefined) payload.placement = placement;
       if (uploadedPhotoPath) payload.item_photo = uploadedPhotoPath;
 
+      let savedItem = null;
+      let oldLocId = null;
+      let oldCat = null;
       if (editId) {
         const existingItem = (state.items || []).find((it) => Number(it.id) === Number(editId));
         if (existingItem?.updated_at) {
           payload.expected_updated_at = existingItem.updated_at;
         }
-        await apiPatch(`/api/v1/items/${editId}`, payload, 'Could not update item.');
+        oldLocId = existingItem?.location_id ?? null;
+        oldCat = existingItem?.category ?? null;
+        savedItem = await apiPatch(`/api/v1/items/${editId}`, payload, 'Could not update item.');
       } else {
-        await apiPost('/api/v1/items', payload, 'Could not save item.');
+        savedItem = await apiPost('/api/v1/items', payload, 'Could not save item.');
       }
 
       closeModal('add-item-modal', true);
       showToast(editId ? `Updated "${name}".` : `Saved "${name}".`);
-      await loadAllData();
+      if (savedItem && savedItem.id != null) {
+        upsertItemInState(savedItem, { oldLocationId: oldLocId, oldCategory: oldCat, isNew: !editId });
+        if (typeof state.onWorkspaceRefresh === 'function') state.onWorkspaceRefresh();
+      } else {
+        await loadAllData();
+      }
     } catch (err) {
       if (editId && err && err.status === 409) {
         const latest = await apiGet(`/api/v1/items/${editId}`, 'Could not refresh latest item.').catch(() => null);
@@ -754,7 +767,8 @@ export async function handleStorageFormSubmit(e) {
 
       closeModal('add-storage-modal', true);
       showToast(editId ? `Updated "${name}".` : `Added "${name}".`);
-      await loadAllData();
+      await refreshLocationsTree();
+      if (typeof state.onWorkspaceRefresh === 'function') state.onWorkspaceRefresh();
 
       if (openGridAfterSave && saved?.id) {
         navToStorageUnit(saved.id, true);
@@ -780,7 +794,8 @@ export async function handleStorageDelete() {
       await apiDelete(`/api/v1/locations/${editId}`, 'Could not delete space.');
       closeModal('add-storage-modal', true);
       showToast('Deleted.');
-      await loadAllData();
+      await Promise.all([refreshLocationsTree(), refreshSummary()]);
+      if (typeof state.onWorkspaceRefresh === 'function') state.onWorkspaceRefresh();
       const parentNode = parentId ? state.locationMap.get(parentId) : null;
       if (parentNode && !isUnknownPlaceholder(parentNode)) {
         const pType = getLocType(parentNode);

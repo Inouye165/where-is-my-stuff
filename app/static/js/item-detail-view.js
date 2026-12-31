@@ -24,7 +24,7 @@ import { openQuickPhotoModal } from './utility-modals.js';
 import { openItemPhoneCaptureModal } from './phone-capture.js';
 import { compressImageFile, uploadPhotoAndGetPath } from './photo-compress.js';
 import { handleGlobalBack, navToStorageUnit, renderCurrentWorkspace } from './router.js';
-import { getLocationHierarchy, getRoomEmoji, loadAllData, state } from './state.js';
+import { getLocationHierarchy, getRoomEmoji, loadAllData, removeItemFromState, state, upsertItemInState } from './state.js';
 import {
   buildLocationBreadcrumbs,
   formatBytes,
@@ -396,9 +396,14 @@ export async function setItemMainPhotoFromSaved(itemId, photoUrl, e = null) {
   const safeUrl = sanitizePhotoUrl(photoUrl || '');
   if (!safeId || !safeUrl) return;
   try {
-    await apiPatch(`/api/v1/items/${safeId}`, { item_photo: safeUrl }, 'Could not update item photo.');
+    const updated = await apiPatch(`/api/v1/items/${safeId}`, { item_photo: safeUrl }, 'Could not update item photo.');
     showToast('Updated item photo!');
-    await loadAllData();
+    if (updated && updated.id != null) {
+      upsertItemInState(updated, { isNew: false });
+      renderItemView(safeId, { skipFetch: true });
+    } else {
+      await loadAllData();
+    }
   } catch (err) {
     showToast(err.message || 'Could not update item photo.', 'error');
   }
@@ -1751,14 +1756,19 @@ export async function saveItemPartsList(itemId) {
 
   return withSubmitLock(`save-item-parts-btn-${safeId}`, 'Saving...', async () => {
     try {
-      await apiPatch(
+      const updated = await apiPatch(
         `/api/v1/items/${safeId}`,
         { description: newDescription, tags: mergedTags || null },
         'Could not save parts list.'
       );
       itemPartsEditorState = null;
       showToast('Parts list updated!');
-      await loadAllData();
+      if (updated && updated.id != null) {
+        upsertItemInState(updated, { isNew: false });
+        renderItemView(safeId, { skipFetch: true });
+      } else {
+        await loadAllData();
+      }
     } catch (err) {
       showToast(err.message || 'Could not save parts list.', 'error');
     }
@@ -1822,9 +1832,14 @@ export async function verifyItemFromView(itemId) {
   if (!item) return;
   return withSubmitLock('item-view-verify-btn', 'Saving...', async () => {
     try {
-      await apiPost(`/api/v1/items/${item.id}/verify`, undefined, 'Could not update last-seen time.');
+      const updated = await apiPost(`/api/v1/items/${item.id}/verify`, undefined, 'Could not update last-seen time.');
       showToast(`Marked "${item.name}" as seen today!`);
-      await loadAllData();
+      if (updated && updated.id != null) {
+        upsertItemInState(updated, { isNew: false });
+        renderItemView(item.id, { skipFetch: true });
+      } else {
+        await loadAllData();
+      }
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -1854,10 +1869,15 @@ export async function saveItemRename(itemId) {
     return;
   }
   try {
-    await apiPatch(`/api/v1/items/${Number(itemId)}`, { name }, 'Could not rename item.');
+    const updated = await apiPatch(`/api/v1/items/${Number(itemId)}`, { name }, 'Could not rename item.');
     itemRenameEditId = null;
     showToast('Item renamed.');
-    await loadAllData();
+    if (updated && updated.id != null) {
+      upsertItemInState(updated, { isNew: false });
+      renderItemView(Number(itemId), { skipFetch: true });
+    } else {
+      await loadAllData();
+    }
   } catch (err) {
     showToast(err.message || 'Could not rename item.', 'error');
   }
@@ -1876,9 +1896,10 @@ export async function deleteItemFromView(itemId) {
 
   try {
     await apiDelete(`/api/v1/items/${item.id}`, 'Could not delete item.');
+    removeItemFromState(item.id, { locationId: item.location_id, category: item.category });
     showToast(`Deleted "${item.name}".`);
     handleGlobalBack();
-    await loadAllData();
+    if (typeof state.onWorkspaceRefresh === 'function') state.onWorkspaceRefresh();
   } catch (err) {
     showToast(err.message, 'error');
   }

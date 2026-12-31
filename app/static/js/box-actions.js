@@ -4,7 +4,7 @@
 import { apiPatch, apiPost } from './api.js';
 import { closeModal, escapeHtml, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
 import { navToDrawer } from './router.js';
-import { formatHumanPath, getLocationHierarchy, isUnknownPlaceholder, loadAllData, state } from './state.js';
+import { formatHumanPath, getLocationHierarchy, isUnknownPlaceholder, loadAllData, refreshLocationsTree, state } from './state.js';
 import { markModalClean } from './unsaved-guard.js';
 
 /**
@@ -185,7 +185,8 @@ export async function submitMoveBox() {
       await apiPatch(`/api/v1/locations/${boxId}`, patchBody, 'Could not move box.');
       closeModal('move-box-modal', true);
       showToast(`Moved "${box?.name || 'Box'}" to ${destLoc ? destLoc.name : 'Needs a home'}.`);
-      await loadAllData();
+      await refreshLocationsTree();
+      if (typeof state.onWorkspaceRefresh === 'function') state.onWorkspaceRefresh();
     } catch (err) {
       showToast(err?.message || 'Could not move box.', 'error');
     }

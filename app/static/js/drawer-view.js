@@ -29,7 +29,7 @@ import { openRapidEntryModal, parseJsonInventoryInput } from './rapid-entry-moda
 import { openQuickPhotoModal } from './utility-modals.js';
 import { openLocationPhoneCaptureModal } from './phone-capture.js';
 import { navToDrawer, navToHome, navToStorageUnit, renderCurrentWorkspace } from './router.js';
-import { getLocationHierarchy, getLocType, getSubtreeItems, isUnknownPlaceholder, loadAllData, state } from './state.js';
+import { getLocationHierarchy, getLocType, getSubtreeItems, isUnknownPlaceholder, loadAllData, removeItemFromState, state, upsertItemInState } from './state.js';
 import {
   buildLocationBreadcrumbs,
   editExistingPhoto,
@@ -1193,19 +1193,27 @@ export async function adjustDrawerItemQty(itemId, delta) {
   entry.running = true;
 
   try {
+    let deleted = false;
+    let lastUpdated = null;
     while (true) {
       const desiredQty = entry.targetQty;
       if (desiredQty <= 0) {
         entry.deleting = true;
         await apiDelete(`/api/v1/items/${itemId}`, 'Could not remove item.');
+        deleted = true;
         showToast(`Removed ${item.name} from bin.`);
         break;
       }
-      await apiPatch(`/api/v1/items/${itemId}`, { quantity: desiredQty }, 'Could not update quantity.');
+      lastUpdated = await apiPatch(`/api/v1/items/${itemId}`, { quantity: desiredQty }, 'Could not update quantity.');
       if (entry.targetQty === desiredQty) break;
     }
     itemQtySyncState.delete(itemId);
-    await loadAllData();
+    if (deleted) {
+      removeItemFromState(itemId, { locationId: item.location_id, category: item.category });
+    } else if (lastUpdated && lastUpdated.id != null) {
+      upsertItemInState(lastUpdated, { isNew: false });
+    }
+    renderCurrentWorkspace();
   } catch (err) {
     itemQtySyncState.delete(itemId);
     showToast(err.message, 'error');
@@ -1219,8 +1227,9 @@ export async function removeDrawerItem(itemId) {
   if (!(await confirmAction(`Remove "${item.name}"?`, { title: 'Remove item?', confirmText: 'Remove' }))) return;
   try {
     await apiDelete(`/api/v1/items/${itemId}`, 'Could not remove item.');
+    removeItemFromState(itemId, { locationId: item.location_id, category: item.category });
     showToast(`Removed ${item.name}.`);
-    await loadAllData();
+    renderCurrentWorkspace();
   } catch (err) {
     showToast(err.message, 'error');
   }
