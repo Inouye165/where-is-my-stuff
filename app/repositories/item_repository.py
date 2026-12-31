@@ -362,7 +362,7 @@ class ItemRepository:
             results = list(db.execute(like_stmt).scalars().all())
         else:
             if descendant_location_ids:
-                loc_filter = Item.location_id.in_(descendant_location_ids)
+                loc_filter: Any = Item.location_id.in_(descendant_location_ids)
                 if seen_ids:
                     loc_filter = and_(loc_filter, Item.id.not_in(seen_ids))
                 loc_stmt = (
