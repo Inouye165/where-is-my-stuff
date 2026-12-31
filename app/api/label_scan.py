@@ -46,7 +46,10 @@ def get_label_scan_session(
     return label_scan_service.get_session_status(db=db, token=token)
 
 
-@router.get("/sessions/{token}/qr")
+@router.get(
+    "/sessions/{token}/qr",
+    responses={200: {"description": "PNG QR code image.", "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}}},
+)
 def get_label_scan_qr(
     token: str,
     request: Request,

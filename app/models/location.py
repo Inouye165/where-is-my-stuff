@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, List, Optional
-from sqlalchemy import ForeignKey, Integer, String, Text
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base, UTCDateTimeType, utc_now
 
@@ -10,6 +10,17 @@ if TYPE_CHECKING:
 
 class Location(Base):
     __tablename__ = "locations"
+    __table_args__ = (
+        CheckConstraint("length(trim(name)) > 0", name="ck_locations_name_nonblank"),
+        CheckConstraint("(grid_row IS NULL) = (grid_col IS NULL)", name="ck_locations_grid_pair"),
+        CheckConstraint("grid_rows IS NULL OR grid_rows >= 1", name="ck_locations_grid_rows_pos"),
+        CheckConstraint("grid_cols IS NULL OR grid_cols >= 1", name="ck_locations_grid_cols_pos"),
+        CheckConstraint("grid_row IS NULL OR grid_row >= 1", name="ck_locations_grid_row_pos"),
+        CheckConstraint("grid_col IS NULL OR grid_col >= 1", name="ck_locations_grid_col_pos"),
+        CheckConstraint("grid_row_span IS NULL OR grid_row_span >= 1", name="ck_locations_grid_row_span_pos"),
+        CheckConstraint("grid_col_span IS NULL OR grid_col_span >= 1", name="ck_locations_grid_col_span_pos"),
+        CheckConstraint("parent_id IS NULL OR parent_id != id", name="ck_locations_no_self_parent"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False, index=True)

@@ -1,15 +1,19 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import os
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional
 from fastapi import UploadFile
-from sqlalchemy import insert, select
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
+from app.core.database import acquire_write_lock
+from app.core.exceptions import AppError, BadRequestError, ConflictError, NotFoundError
 from app.models.audit import AuditLog
 from app.models.item import Item, ItemAttachment
 from app.models.location import Location, LocationPhoto
+from app.models.session import IdempotencyKey
 from app.repositories.item_repository import item_repository
 from app.repositories.location_repository import location_repository
 from app.schemas.audit import AuditLogRead
@@ -185,8 +189,10 @@ class InventoryService:
     @classmethod
     def get_summary(cls, db: Session) -> InventorySummaryResponse:
         total, cats = item_repository.summarize_inventory(db)
+        trashed = item_repository.count_trash(db)
         return InventorySummaryResponse(
             total_items=total,
+            trashed_items=trashed,
             categories=[CategoryCount(name=name, count=count) for name, count in cats],
         )
 
@@ -653,12 +659,39 @@ class InventoryService:
         box_read = location_service.get_read_by_id(db, box.id)
         return ItemGroupIntoBoxResponse(box=box_read, moved_count=len(items))
 
+    @staticmethod
+    def item_etag(item: Item) -> str:
+        ts = item.updated_at or item.created_at or datetime.now(timezone.utc)
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        else:
+            ts = ts.astimezone(timezone.utc)
+        ts_us = int(ts.timestamp() * 1_000_000)
+        return f'W/"item-{item.id}-{ts_us}"'
+
     @classmethod
-    def update(cls, db: Session, item_id: int, data: ItemUpdate) -> Item:
+    def _check_if_match(cls, item: Item, if_match: Optional[str]) -> None:
+        if not if_match:
+            return
+        candidates = [tok.strip() for tok in if_match.split(",") if tok.strip()]
+        if "*" in candidates:
+            return
+        current_etag = cls.item_etag(item)
+        if current_etag not in candidates and current_etag.removeprefix("W/") not in candidates:
+            raise AppError(
+                "Item was modified by another request. Refresh and try again.",
+                status_code=412,
+                error_code="precondition_failed",
+            )
+
+    @classmethod
+    def update(cls, db: Session, item_id: int, data: ItemUpdate, *, if_match: Optional[str] = None) -> Item:
+        acquire_write_lock(db, f"wims_item_{item_id}")
         item = item_repository.get_by_id(db, item_id)
         if not item:
             raise NotFoundError("Item not found.")
 
+        cls._check_if_match(item, if_match)
         old_photo = item.item_photo
         update_dict = data.model_dump(exclude_unset=True)
         expected_updated_at = update_dict.pop("expected_updated_at", None)
@@ -789,19 +822,144 @@ class InventoryService:
         return item
 
     @classmethod
+    def adjust_quantity(
+        cls,
+        db: Session,
+        item_id: int,
+        *,
+        delta: int,
+        note: Optional[str] = None,
+        expected_updated_at: Optional[datetime] = None,
+    ) -> Item:
+        acquire_write_lock(db, f"wims_item_{item_id}")
+        item = item_repository.get_by_id(db, item_id)
+        if not item:
+            raise NotFoundError("Item not found.")
+        if expected_updated_at is not None and item.updated_at is not None:
+            current_ts = (
+                item.updated_at.replace(tzinfo=timezone.utc)
+                if item.updated_at.tzinfo is None
+                else item.updated_at.astimezone(timezone.utc)
+            )
+            expected_ts = (
+                expected_updated_at.replace(tzinfo=timezone.utc)
+                if expected_updated_at.tzinfo is None
+                else expected_updated_at.astimezone(timezone.utc)
+            )
+            if current_ts != expected_ts:
+                raise ConflictError("Item was modified by another request. Refresh and try again.")
+        now = datetime.now(timezone.utc)
+        res = db.execute(
+            update(Item)
+            .where(
+                Item.id == item_id,
+                Item.deleted_at.is_(None),
+                (func.coalesce(Item.quantity, 0) + delta) >= 0,
+                (func.coalesce(Item.quantity, 0) + delta) <= 1_000_000,
+            )
+            .values(
+                quantity=func.coalesce(Item.quantity, 0) + delta,
+                updated_at=now,
+                last_seen_at=now,
+            )
+        )
+        if (res.rowcount or 0) == 0:  # type: ignore[attr-defined]
+            still_live = item_repository.get_by_id(db, item_id)
+            if not still_live:
+                raise NotFoundError("Item not found.")
+            if (int(still_live.quantity or 0) + delta) > 1_000_000:
+                raise BadRequestError("Quantity cannot exceed 1,000,000.")
+            raise BadRequestError("Quantity cannot become negative.")
+        db.add(
+            AuditLog(
+                item_id=item_id,
+                location_id=item.location_id,
+                action="quantity_adjusted",
+                notes=(f"Quantity adjusted by {delta:+d}. {note or ''}").strip(),
+                recorded_at=now,
+            )
+        )
+        db.flush()
+        db.expire(item)
+        refreshed = item_repository.get_by_id(db, item_id)
+        if not refreshed:
+            raise NotFoundError("Item not found.")
+        return refreshed
+
+    @classmethod
+    def check_or_replay_idempotency(
+        cls,
+        db: Session,
+        *,
+        endpoint: str,
+        key: str,
+        payload_obj: Any,
+    ) -> tuple[str, Optional[tuple[int, Any]]]:
+        """Return (request_hash, cached_response_or_none); raises 409 on payload mismatch."""
+        acquire_write_lock(db, "wims_idempotency")
+        now = datetime.now(timezone.utc)
+        now_db = now.replace(tzinfo=None) if db.get_bind().dialect.name == "sqlite" else now
+        db.execute(
+            IdempotencyKey.__table__.delete().where(IdempotencyKey.expires_at < now_db)
+        )
+        canonical = json.dumps(payload_obj, sort_keys=True, separators=(",", ":"), default=str)
+        req_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        existing = db.get(IdempotencyKey, (endpoint, key))
+        if existing is not None:
+            if existing.request_hash != req_hash:
+                raise ConflictError("Idempotency-Key was already used with a different request payload.")
+            return req_hash, (existing.status_code, json.loads(existing.response_json))
+        return req_hash, None
+
+    @classmethod
+    def store_idempotency_response(
+        cls,
+        db: Session,
+        *,
+        endpoint: str,
+        key: str,
+        request_hash: str,
+        status_code: int,
+        response_obj: Any,
+        ttl_hours: int = 24,
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        db.add(
+            IdempotencyKey(
+                endpoint=endpoint,
+                key=key,
+                request_hash=request_hash,
+                status_code=status_code,
+                response_json=json.dumps(response_obj, default=str),
+                created_at=now,
+                expires_at=now + timedelta(hours=ttl_hours),
+            )
+        )
+        db.flush()
+
+    @classmethod
     def delete(cls, db: Session, item_id: int, *, permanent: bool = False) -> None:
+        acquire_write_lock(db, f"wims_item_{item_id}")
         item = item_repository.get_by_id(db, item_id, include_deleted=permanent)
         if not item:
             raise NotFoundError("Item not found.")
         if not permanent:
             now = datetime.now(timezone.utc)
+            former_path: Optional[str] = None
+            if item.location_id is not None:
+                snap = location_service.build_scoped_snapshot(
+                    db, [item.location_id], include_counts=False, include_photos=False
+                )
+                raw_path = snap.full_path_for(item.location_id) or None
+                former_path = raw_path[:500] if raw_path else None
+            item.deleted_from_path = former_path
             item.deleted_at = now
             db.add(
                 AuditLog(
                     item_id=item.id,
                     location_id=item.location_id,
                     action="soft_deleted",
-                    notes=f"Moved '{item.name}' to Trash (recoverable).",
+                    notes=f"Moved '{item.name}' to Trash (former location: {former_path or 'Needs a home'}).",
                     recorded_at=now,
                 )
             )
@@ -828,28 +986,100 @@ class InventoryService:
         return item_repository.list_trash(db, limit=limit)
 
     @classmethod
-    def restore_item(cls, db: Session, item_id: int) -> Item:
+    def restore_item_with_meta(cls, db: Session, item_id: int) -> tuple[Item, bool]:
         item = item_repository.get_by_id(db, item_id, include_deleted=True)
         if not item:
             raise NotFoundError("Item not found.")
         if item.deleted_at is None:
-            return item
-        if item.location_id is not None and not location_repository.get_by_id(db, item.location_id):
-            item.location_id = None
+            return item, False
+        had_former_location = bool(item.deleted_from_path)
+        restored_to_unassigned = False
+        if item.location_id is not None:
+            if not location_repository.get_by_id(db, item.location_id):
+                item.location_id = None
+                restored_to_unassigned = True
+        elif had_former_location:
+            # ON DELETE SET NULL cleared location_id when the former location was deleted.
+            restored_to_unassigned = True
         now = datetime.now(timezone.utc)
+        former_note = f" (restored to Needs a home; former location '{item.deleted_from_path}' missing)" if restored_to_unassigned else ""
         item.deleted_at = None
+        item.deleted_from_path = None
         item.updated_at = now
+        item.last_seen_at = now
         db.add(
             AuditLog(
                 item_id=item.id,
                 location_id=item.location_id,
                 action="restored",
-                notes=f"Restored '{item.name}' from Trash.",
+                notes=f"Restored '{item.name}' from Trash{former_note}.",
                 recorded_at=now,
             )
         )
         db.flush()
+        return item, restored_to_unassigned
+
+    @classmethod
+    def restore_item(cls, db: Session, item_id: int) -> Item:
+        item, _ = cls.restore_item_with_meta(db, item_id)
         return item
+
+    @classmethod
+    def purge_expired_trash(
+        cls,
+        db: Session,
+        *,
+        retention_days: Optional[int] = None,
+        now: Optional[datetime] = None,
+        batch_limit: int = 200,
+    ) -> dict[str, Any]:
+        days = max(1, int(retention_days if retention_days is not None else settings.TRASH_RETENTION_DAYS))
+        current = now.astimezone(timezone.utc) if (now and now.tzinfo) else (
+            now.replace(tzinfo=timezone.utc) if now else datetime.now(timezone.utc)
+        )
+        cutoff = current - timedelta(days=days)
+        cutoff_db = cutoff.replace(tzinfo=None) if db.get_bind().dialect.name == "sqlite" else cutoff
+        expired_ids = list(
+            db.execute(
+                select(Item.id)
+                .where(Item.deleted_at.is_not(None), Item.deleted_at <= cutoff_db)
+                .order_by(Item.deleted_at.asc(), Item.id.asc())
+                .limit(max(1, min(1000, int(batch_limit))))
+            )
+            .scalars()
+            .all()
+        )
+        purged = 0
+        for item_id in expired_ids:
+            iid = int(item_id)
+            acquire_write_lock(db, f"wims_item_{iid}")
+            candidate = item_repository.get_by_id(db, iid, include_deleted=True)
+            if candidate is None or candidate.deleted_at is None:
+                continue
+            cand_del = (
+                candidate.deleted_at.replace(tzinfo=timezone.utc)
+                if candidate.deleted_at.tzinfo is None
+                else candidate.deleted_at.astimezone(timezone.utc)
+            )
+            if cand_del > cutoff:
+                continue
+            cls.delete(db, iid, permanent=True)
+            purged += 1
+        remaining = int(
+            db.execute(
+                select(func.count(Item.id)).where(
+                    Item.deleted_at.is_not(None),
+                    Item.deleted_at <= cutoff_db,
+                )
+            ).scalar()
+            or 0
+        )
+        return {
+            "purged_count": purged,
+            "remaining_expired": remaining,
+            "retention_days": days,
+            "cutoff_at": cutoff,
+        }
 
     @classmethod
     def list_attachments(cls, db: Session, item_id: int) -> List[ItemAttachment]:

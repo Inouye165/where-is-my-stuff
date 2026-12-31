@@ -1,7 +1,11 @@
-from typing import List, Optional
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from datetime import datetime, timezone
+from typing import List, Optional, Union
+from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.core.database import get_db
+from app.core.exceptions import BadRequestError
 from app.schemas.audit import AuditVerifyRequest
 from app.schemas.common import ItemSortOrder, ItemStatus
 from app.schemas.item import (
@@ -19,10 +23,12 @@ from app.schemas.item import (
     ItemImagesToPdfRequest,
     ItemPageResponse,
     ItemPhotoAttachmentCreate,
+    ItemQuantityDeltaRequest,
     ItemRead,
     ItemTrashResponse,
     ItemUpdate,
     TrashedItemRead,
+    TrashPurgeResponse,
 )
 from app.schemas.location import LocationRead
 from app.services.image_lookup_service import import_image_for_item
@@ -39,9 +45,37 @@ def create_item(data: ItemCreate, db: Session = Depends(get_db, scope="function"
 
 
 @router.post("/bulk", response_model=List[ItemRead], status_code=status.HTTP_201_CREATED)
-def create_items_bulk(data: ItemBulkCreate, db: Session = Depends(get_db, scope="function")) -> List[ItemRead]:
+def create_items_bulk(
+    data: ItemBulkCreate,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key", max_length=128),
+    db: Session = Depends(get_db, scope="function"),
+) -> Union[List[ItemRead], JSONResponse]:
+    clean_key = (idempotency_key or "").strip() or None
+    if clean_key is not None and any(ord(ch) < 33 or ord(ch) > 126 for ch in clean_key):
+        raise BadRequestError("Idempotency-Key header must contain printable ASCII characters only.")
+    req_hash = ""
+    if clean_key is not None:
+        req_hash, cached = inventory_service.check_or_replay_idempotency(
+            db,
+            endpoint="POST:/api/v1/items/bulk",
+            key=clean_key,
+            payload_obj=data.model_dump(mode="json"),
+        )
+        if cached is not None:
+            cached_status, cached_body = cached
+            return JSONResponse(status_code=cached_status, content=cached_body)
     items = inventory_service.bulk_create(db, data)
-    return inventory_service.serialize_many(db, items)
+    result = inventory_service.serialize_many(db, items)
+    if clean_key is not None:
+        inventory_service.store_idempotency_response(
+            db,
+            endpoint="POST:/api/v1/items/bulk",
+            key=clean_key,
+            request_hash=req_hash,
+            status_code=status.HTTP_201_CREATED,
+            response_obj=[r.model_dump(mode="json") for r in result],
+        )
+    return result
 
 
 @router.post("/analyze-bundle", response_model=ItemBundleAnalysisResponse)
@@ -157,15 +191,56 @@ def list_trashed_items(
     db: Session = Depends(get_db, scope="function"),
 ) -> ItemTrashResponse:
     from app.repositories.item_repository import item_repository
+    from app.repositories.location_repository import location_repository
 
     rows = inventory_service.list_trash(db, limit=limit)
     base_list = inventory_service.serialize_many(db, rows)
-    serialized = [
-        TrashedItemRead(**base.model_dump(), deleted_at=row.deleted_at)
-        for base, row in zip(base_list, rows, strict=False)
-    ]
+    loc_ids = {r.location_id for r in rows if r.location_id is not None}
+    existing_loc_ids = {loc.id for loc in location_repository.list_by_ids(db, loc_ids)} if loc_ids else set()
+    now_utc = datetime.now(timezone.utc)
+    retention_days = settings.TRASH_RETENTION_DAYS
+    serialized = []
+    for base, row in zip(base_list, rows, strict=False):
+        days_remaining: Optional[int] = None
+        if row.deleted_at is not None:
+            del_utc = row.deleted_at.replace(tzinfo=timezone.utc) if row.deleted_at.tzinfo is None else row.deleted_at.astimezone(timezone.utc)
+            elapsed_days = max(0, (now_utc - del_utc).days)
+            days_remaining = max(0, retention_days - elapsed_days)
+        loc_exists = bool(row.location_id is not None and row.location_id in existing_loc_ids)
+        serialized.append(
+            TrashedItemRead(
+                **base.model_dump(),
+                deleted_at=row.deleted_at,
+                deleted_from_path=row.deleted_from_path or base.location_full_path,
+                original_location_exists=loc_exists,
+                days_remaining=days_remaining,
+            )
+        )
     total_trash = item_repository.count_trash(db)
-    return ItemTrashResponse(items=serialized, total=total_trash)
+    return ItemTrashResponse(
+        items=serialized,
+        total=total_trash,
+        retention_days=retention_days,
+        auto_purge_enabled=settings.TRASH_AUTO_PURGE_ENABLED,
+    )
+
+
+@router.post(
+    "/trash/purge-expired",
+    response_model=TrashPurgeResponse,
+    summary="Permanently delete items past Trash retention window",
+    responses={401: {"description": "Authentication required."}},
+)
+def purge_expired_trash(
+    batch_limit: int = Query(default=200, ge=1, le=500),
+    db: Session = Depends(get_db, scope="function"),
+) -> TrashPurgeResponse:
+    res = inventory_service.purge_expired_trash(
+        db,
+        retention_days=settings.TRASH_RETENTION_DAYS,
+        batch_limit=batch_limit,
+    )
+    return TrashPurgeResponse(**res)
 
 
 @router.get(
@@ -177,8 +252,16 @@ def list_trashed_items(
         404: {"description": "Item not found or in Trash."},
     },
 )
-def get_item(item_id: int, db: Session = Depends(get_db, scope="function")) -> ItemDetailRead:
-    return inventory_service.get_detail(db, item_id)
+def get_item(item_id: int, response: Response, db: Session = Depends(get_db, scope="function")) -> ItemDetailRead:
+    from app.repositories.item_repository import item_repository
+
+    item = item_repository.get_by_id(db, item_id, include_audits=True)
+    if not item:
+        from app.core.exceptions import NotFoundError
+
+        raise NotFoundError("Item not found.")
+    response.headers["ETag"] = inventory_service.item_etag(item)
+    return inventory_service.to_detail_schema(item, db=db)
 
 
 @router.post(
@@ -190,15 +273,52 @@ def get_item(item_id: int, db: Session = Depends(get_db, scope="function")) -> I
         404: {"description": "Item not found."},
     },
 )
-def restore_item(item_id: int, db: Session = Depends(get_db, scope="function")) -> ItemRead:
-    item = inventory_service.restore_item(db, item_id)
+def restore_item(item_id: int, response: Response, db: Session = Depends(get_db, scope="function")) -> ItemRead:
+    item, restored_to_unassigned = inventory_service.restore_item_with_meta(db, item_id)
+    response.headers["ETag"] = inventory_service.item_etag(item)
+    base = inventory_service.to_read_schema(item, db=db)
+    return base.model_copy(update={"restored_to_unassigned": restored_to_unassigned})
+
+
+@router.post(
+    "/{item_id}/quantity",
+    response_model=ItemRead,
+    summary="Atomically adjust an item's quantity by delta",
+    responses={
+        400: {"description": "Resulting quantity would be negative."},
+        401: {"description": "Authentication required."},
+        404: {"description": "Item not found."},
+        409: {"description": "Item was modified by another request."},
+    },
+)
+def adjust_item_quantity(
+    item_id: int,
+    data: ItemQuantityDeltaRequest,
+    response: Response,
+    db: Session = Depends(get_db, scope="function"),
+) -> ItemRead:
+    item = inventory_service.adjust_quantity(
+        db,
+        item_id,
+        delta=data.delta,
+        note=data.note,
+        expected_updated_at=data.expected_updated_at,
+    )
+    response.headers["ETag"] = inventory_service.item_etag(item)
     return inventory_service.to_read_schema(item, db=db)
 
 
 @router.patch("/{item_id}", response_model=ItemRead)
 @router.put("/{item_id}", response_model=ItemRead)
-def update_item(item_id: int, data: ItemUpdate, db: Session = Depends(get_db, scope="function")) -> ItemRead:
-    item = inventory_service.update(db, item_id, data)
+def update_item(
+    item_id: int,
+    data: ItemUpdate,
+    response: Response,
+    if_match: Optional[str] = Header(default=None, alias="If-Match"),
+    db: Session = Depends(get_db, scope="function"),
+) -> ItemRead:
+    item = inventory_service.update(db, item_id, data, if_match=if_match)
+    response.headers["ETag"] = inventory_service.item_etag(item)
     return inventory_service.to_read_schema(item, db=db)
 
 

@@ -7,6 +7,7 @@ from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.orm import Session, selectinload
 from app.core.exceptions import BadRequestError
 from app.core.logging_config import logger
+from app.db.migrations import PG_TSV_SQL
 from app.models.item import Item, ItemAttachment
 from app.models.location import Location, LocationPhoto
 from app.models.session import CaptureSessionRecord, LabelScanSessionRecord
@@ -14,7 +15,7 @@ from app.schemas.common import ItemSortOrder
 
 
 _FTS_TOKEN_CLEAN_RE = re.compile(r"[^\w\-_.]+")
-_PG_TSQUERY_CLEAN_RE = re.compile(r"[^\w]+")
+_PG_TSQUERY_CLEAN_RE = re.compile(r"[\W_]+")
 
 
 def escape_like(term: str) -> str:
@@ -56,15 +57,21 @@ def build_pg_tsquery(tokens: List[str]) -> Optional[str]:
     return " | ".join(groups) if groups else None
 
 
-_PG_TSV_SQL = (
-    "to_tsvector('simple', "
-    "coalesce(items.name, '') || ' ' || "
-    "coalesce(items.serial_or_part_number, '') || ' ' || "
-    "coalesce(items.category, '') || ' ' || "
-    "coalesce(items.tags, '') || ' ' || "
-    "coalesce(items.placement, '') || ' ' || "
-    "coalesce(items.description, ''))"
-)
+def build_sqlite_trigram_query(tokens: List[str]) -> Optional[str]:
+    """Build a safe SQLite FTS5 trigram OR query for tokens with >= 3 characters."""
+    parts: List[str] = []
+    seen: Set[str] = set()
+    for raw in tokens:
+        cleaned = raw.replace("\x00", "").strip().lower()
+        if len(cleaned) < 3 or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        escaped = cleaned.replace('"', '""')
+        parts.append(f'"{escaped}"')
+    return " OR ".join(parts) if parts else None
+
+
+_PG_TSV_SQL = PG_TSV_SQL
 
 
 _SORT_MAP = {
@@ -289,6 +296,71 @@ class ItemRepository:
                 return [], False
         return [], False
 
+    @staticmethod
+    def _lookup_trigram_ids(db: Session, tokens: List[str], limit: int = 400) -> Tuple[List[int], bool]:
+        """Query SQLite items_fts_trigram per token so common tokens cannot starve rare mid-token hits."""
+        if db.get_bind().dialect.name != "sqlite":
+            return [], False
+        clean_tokens = [t.replace("\x00", "").strip() for t in tokens if len(t.replace("\x00", "").strip()) >= 3]
+        if not clean_tokens:
+            return [], True
+        # Deduplicate preserving order
+        unique_tokens = list(dict.fromkeys(clean_tokens))
+        per_tok = max(50, (limit + len(unique_tokens) - 1) // len(unique_tokens)) if len(unique_tokens) > 1 else limit
+        buckets: List[List[int]] = []
+        try:
+            with db.begin_nested():
+                for tok in unique_tokens:
+                    tri_q = build_sqlite_trigram_query([tok])
+                    if not tri_q:
+                        continue
+                    rows = db.execute(
+                        text(
+                            "SELECT rowid FROM items_fts_trigram "
+                            "WHERE items_fts_trigram MATCH :q "
+                            "ORDER BY rowid DESC LIMIT :lim"
+                        ),
+                        {"q": tri_q, "lim": per_tok},
+                    ).scalars().all()
+                    if rows:
+                        buckets.append([int(r) for r in rows])
+            if not buckets:
+                return [], True
+            if len(buckets) == 1:
+                return buckets[0][:limit], True
+            # Round-robin interleave so every token's matches survive the limit cap.
+            merged: List[int] = []
+            seen: Set[int] = set()
+            max_len = max(len(b) for b in buckets)
+            for idx in range(max_len):
+                for b in buckets:
+                    if idx < len(b):
+                        rid = b[idx]
+                        if rid not in seen:
+                            seen.add(rid)
+                            merged.append(rid)
+                            if len(merged) >= limit:
+                                return merged, True
+            return merged, True
+        except Exception as exc:
+            logger.debug("SQLite FTS5 trigram lookup unavailable: %s", exc)
+            return [], False
+
+    @staticmethod
+    def _find_unmatched_sqlite_fts_tokens(db: Session, tokens: List[str]) -> List[str]:
+        unmatched: List[str] = []
+        for tok in tokens:
+            tq = build_sqlite_fts_query([tok])
+            if not tq:
+                continue
+            hit = db.execute(
+                text("SELECT 1 FROM items_fts WHERE items_fts MATCH :q LIMIT 1"),
+                {"q": tq},
+            ).first()
+            if hit is None:
+                unmatched.append(tok)
+        return unmatched
+
     @classmethod
     def list_page(
         cls,
@@ -318,16 +390,6 @@ class ItemRepository:
                     try:
                         with db.begin_nested():
                             db.execute(text("SELECT 1 FROM items_fts WHERE items_fts MATCH :q LIMIT 1"), {"q": fts_q}).first()
-                            # Identify individual tokens with 0 FTS hits (e.g. mid-token "4056" in "charger 4056").
-                            for tok in search_tokens:
-                                tq = build_sqlite_fts_query([tok])
-                                if tq:
-                                    hit = db.execute(
-                                        text("SELECT 1 FROM items_fts WHERE items_fts MATCH :q LIMIT 1"),
-                                        {"q": tq},
-                                    ).first()
-                                    if hit is None:
-                                        unmatched_tokens.append(tok)
                         indexed_ok = True
                         clauses.append(
                             Item.id.in_(
@@ -336,6 +398,31 @@ class ItemRepository:
                                 )
                             )
                         )
+                        # Always supplement >=3-char tokens via items_fts_trigram so prefix hits
+                        # (e.g. "USB-C") never suppress mid-token matches (e.g. "TP4056-USB").
+                        long_tokens = [t for t in search_tokens if len(t.replace("\x00", "").strip()) >= 3]
+                        short_tokens = [t for t in search_tokens if 0 < len(t.replace("\x00", "").strip()) < 3]
+                        tri_q = build_sqlite_trigram_query(long_tokens) if long_tokens else None
+                        tri_ok = False
+                        if tri_q:
+                            try:
+                                with db.begin_nested():
+                                    db.execute(
+                                        text("SELECT 1 FROM items_fts_trigram WHERE items_fts_trigram MATCH :q LIMIT 1"),
+                                        {"q": tri_q},
+                                    ).first()
+                                tri_ok = True
+                                clauses.append(
+                                    Item.id.in_(
+                                        text(
+                                            "SELECT rowid FROM items_fts_trigram WHERE items_fts_trigram MATCH :wims_tri_q"
+                                        ).bindparams(wims_tri_q=tri_q)
+                                    )
+                                )
+                            except Exception as exc:
+                                logger.debug("SQLite trigram list_page unavailable: %s", exc)
+                                tri_ok = False
+                        unmatched_tokens = short_tokens if tri_ok else list(search_tokens)
                     except Exception as exc:
                         logger.warning("SQLite FTS5 list_page failed; falling back to ILIKE: %s", exc)
                         indexed_ok = False
@@ -348,21 +435,14 @@ class ItemRepository:
                                 text(f"SELECT 1 FROM items WHERE items.deleted_at IS NULL AND {_PG_TSV_SQL} @@ to_tsquery('simple', :q) LIMIT 1"),  # noqa: S608
                                 {"q": pg_q},
                             ).first()
-                            for tok in search_tokens:
-                                tq = build_pg_tsquery([tok])
-                                if tq:
-                                    hit = db.execute(
-                                        text(f"SELECT 1 FROM items WHERE items.deleted_at IS NULL AND {_PG_TSV_SQL} @@ to_tsquery('simple', :q) LIMIT 1"),  # noqa: S608
-                                        {"q": tq},
-                                    ).first()
-                                    if hit is None:
-                                        unmatched_tokens.append(tok)
                         indexed_ok = True
                         clauses.append(
                             text(f"{_PG_TSV_SQL} @@ to_tsquery('simple', :wims_pg_q)").bindparams(  # noqa: S608
                                 wims_pg_q=pg_q
                             )
                         )
+                        # Always supplement with substring match so prefix hits never hide mid-token hits.
+                        unmatched_tokens = list(search_tokens)
                     except Exception as exc:
                         logger.warning("PostgreSQL tsvector list_page failed; falling back to ILIKE: %s", exc)
                         indexed_ok = False
@@ -371,7 +451,20 @@ class ItemRepository:
                 search_clause = _build_like_search_clause(search_tokens, desc_ids)
             else:
                 if unmatched_tokens:
-                    clauses.append(_build_like_search_clause(unmatched_tokens, set()))
+                    if dialect == "sqlite":
+                        # Resolve short (<3-char) ILIKE tokens into IDs so FTS/trigram keeps MULTI-INDEX OR.
+                        short_ids = list(
+                            db.execute(
+                                select(Item.id).where(
+                                    Item.deleted_at.is_(None),
+                                    _build_like_search_clause(unmatched_tokens, set()),
+                                )
+                            ).scalars().all()
+                        )
+                        if short_ids:
+                            clauses.append(Item.id.in_(short_ids))
+                    else:
+                        clauses.append(_build_like_search_clause(unmatched_tokens, set()))
                 if desc_ids:
                     clauses.append(Item.location_id.in_(desc_ids))
                 search_clause = or_(*clauses) if len(clauses) > 1 else clauses[0]
@@ -479,33 +572,114 @@ class ItemRepository:
             )
             results = list(db.execute(like_stmt).scalars().all())
         else:
+            # Merge FTS5/BM25, trigram mid-token, short-token substring, and location hits
+            # with balanced reserved budgets so no single source can evict exact text matches.
+            dialect = db.get_bind().dialect.name
+            extra_tri: List[Item] = []
+            extra_like: List[Item] = []
+            extra_loc: List[Item] = []
+            sub_budget = max(50, limit // 4)
+
+            if dialect == "sqlite":
+                long_tokens = [t for t in tokens if len(t.replace("\x00", "").strip()) >= 3]
+                short_tokens = [t for t in tokens if 0 < len(t.replace("\x00", "").strip()) < 3]
+                tri_ok = True
+                if long_tokens:
+                    tri_ids, tri_ok = cls._lookup_trigram_ids(db, long_tokens, limit=limit)
+                    new_tri_ids = [tid for tid in tri_ids if tid not in seen_ids]
+                    if new_tri_ids:
+                        seen_ids.update(new_tri_ids)
+                        tri_rows = list(
+                            db.execute(
+                                select(Item).where(Item.id.in_(new_tri_ids), Item.deleted_at.is_(None))
+                            ).scalars().all()
+                        )
+                        by_id = {it.id: it for it in tri_rows}
+                        # Preserve interleaved per-token order so common tokens cannot evict rare hits.
+                        extra_tri = [by_id[tid] for tid in new_tri_ids if tid in by_id]
+                like_tokens = short_tokens if tri_ok else list(tokens)
+                if like_tokens:
+                    like_filter = and_(Item.deleted_at.is_(None), _build_like_search_clause(like_tokens, set()))
+                    if seen_ids:
+                        like_filter = and_(like_filter, Item.id.not_in(seen_ids))
+                    extra_like = list(
+                        db.execute(
+                            select(Item)
+                            .where(like_filter)
+                            .order_by(Item.last_seen_at.desc(), Item.id.desc())
+                            .limit(sub_budget)
+                        ).scalars().all()
+                    )
+                    seen_ids.update(it.id for it in extra_like)
+            else:
+                # PostgreSQL: always supplement with bounded substring lookup for mid-token hits,
+                # independent of whether tsquery saturated `limit`.
+                like_filter = and_(Item.deleted_at.is_(None), _build_like_search_clause(tokens, set()))
+                if seen_ids:
+                    like_filter = and_(like_filter, Item.id.not_in(seen_ids))
+                extra_like = list(
+                    db.execute(
+                        select(Item)
+                        .where(like_filter)
+                        .order_by(Item.last_seen_at.desc(), Item.id.desc())
+                        .limit(sub_budget)
+                    ).scalars().all()
+                )
+                seen_ids.update(it.id for it in extra_like)
+
             if descendant_location_ids:
                 loc_filter: Any = and_(Item.deleted_at.is_(None), Item.location_id.in_(descendant_location_ids))
                 if seen_ids:
                     loc_filter = and_(loc_filter, Item.id.not_in(seen_ids))
-                loc_stmt = (
-                    select(Item)
-                    .where(loc_filter)
-                    .order_by(Item.last_seen_at.desc(), Item.id.desc())
-                    .limit(limit)
-                )
-                for loc_item in db.execute(loc_stmt).scalars().all():
-                    if loc_item.id not in seen_ids:
-                        seen_ids.add(loc_item.id)
-                        results.append(loc_item)
+                if len(descendant_location_ids) > 1:
+                    per_loc = max(1, (sub_budget + len(descendant_location_ids) - 1) // len(descendant_location_ids))
+                    ranked = (
+                        select(
+                            Item.id.label("iid"),
+                            func.row_number()
+                            .over(partition_by=Item.location_id, order_by=(Item.last_seen_at.desc(), Item.id.desc()))
+                            .label("rn"),
+                        )
+                        .where(loc_filter)
+                        .subquery()
+                    )
+                    extra_loc = list(
+                        db.execute(
+                            select(Item)
+                            .join(ranked, Item.id == ranked.c.iid)
+                            .where(ranked.c.rn <= per_loc)
+                            .order_by(ranked.c.rn.asc(), Item.last_seen_at.desc(), Item.id.desc())
+                            .limit(sub_budget)
+                        ).scalars().all()
+                    )
+                else:
+                    extra_loc = list(
+                        db.execute(
+                            select(Item)
+                            .where(loc_filter)
+                            .order_by(Item.last_seen_at.desc(), Item.id.desc())
+                            .limit(sub_budget)
+                        ).scalars().all()
+                    )
 
-            if len(results) < limit:
-                remaining = max(0, limit - len(results))
-                like_filter = and_(Item.deleted_at.is_(None), _build_like_search_clause(tokens, set()))
-                if seen_ids:
-                    like_filter = and_(like_filter, Item.id.not_in(seen_ids))
-                like_stmt = (
-                    select(Item)
-                    .where(like_filter)
-                    .order_by(Item.last_seen_at.desc(), Item.id.desc())
-                    .limit(remaining)
-                )
-                results.extend(db.execute(like_stmt).scalars().all())
+            # Reserve guaranteed slots for supplemental hits, while preserving primary FTS5/BM25 hits.
+            reserved_tri = extra_tri[: min(len(extra_tri), sub_budget)]
+            reserved_like = extra_like[: min(len(extra_like), sub_budget)]
+            reserved_loc = extra_loc[: min(len(extra_loc), sub_budget)]
+            primary_budget = max(1, limit - len(reserved_tri) - len(reserved_like) - len(reserved_loc))
+            merged = list(results[:primary_budget]) + reserved_tri + reserved_like + reserved_loc
+            if len(merged) < limit:
+                merged_ids = {it.id for it in merged}
+                for pool in (results[primary_budget:], extra_tri[len(reserved_tri):], extra_like[len(reserved_like):], extra_loc[len(reserved_loc):]):
+                    for item in pool:
+                        if item.id not in merged_ids:
+                            merged.append(item)
+                            merged_ids.add(item.id)
+                            if len(merged) >= limit:
+                                break
+                    if len(merged) >= limit:
+                        break
+            return merged[:limit]
 
         return results[:limit]
 

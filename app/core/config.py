@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from typing import List, Optional
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from app.core.isolation import (
     is_isolated_mode_enabled,
     should_skip_dotenv,
@@ -88,9 +88,13 @@ class Settings(BaseModel):
     MAX_IMAGE_PIXELS: int = Field(default_factory=lambda: _env_int("MAX_IMAGE_PIXELS", 36000000))
 
     LOG_LEVEL: str = Field(default_factory=lambda: os.getenv("LOG_LEVEL", "INFO"))
+    _explicit_dirs: set[str] = PrivateAttr(default_factory=set)
+
     BACKUP_RETENTION_COUNT: int = Field(default_factory=lambda: _env_int("BACKUP_RETENTION_COUNT", 10))
     AUTO_BACKUP_ENABLED: bool = Field(default_factory=lambda: _env_bool("AUTO_BACKUP_ENABLED", True))
     AUTO_BACKUP_INTERVAL_HOURS: int = Field(default_factory=lambda: _env_int("AUTO_BACKUP_INTERVAL_HOURS", 24))
+    TRASH_RETENTION_DAYS: int = Field(default_factory=lambda: max(1, _env_int("TRASH_RETENTION_DAYS", 30)))
+    TRASH_AUTO_PURGE_ENABLED: bool = Field(default_factory=lambda: _env_bool("TRASH_AUTO_PURGE_ENABLED", False))
     CORS_ALLOWED_ORIGINS: List[str] = Field(
         default_factory=lambda: _parse_origins(os.getenv("CORS_ALLOWED_ORIGINS", ""))
     )
@@ -153,6 +157,59 @@ class Settings(BaseModel):
     OPENAI_API_KEY: Optional[str] = Field(default_factory=lambda: os.getenv("OPENAI_API_KEY") or None)
     OPENAI_VISION_MODEL: str = Field(default_factory=lambda: os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"))
 
+    @model_validator(mode="after")
+    def _sync_init_derived_dirs(self) -> "Settings":
+        derived_names = {
+            "UPLOAD_DIR",
+            "ORIGINALS_DIR",
+            "THUMBNAILS_DIR",
+            "ATTACHMENTS_DIR",
+            "BACKUP_DIR",
+            "CERTS_DIR",
+        }
+        for field_name in derived_names & self.model_fields_set:
+            self._explicit_dirs.add(field_name)
+        if "DATA_DIR" in self.model_fields_set:
+            defaults = {
+                "UPLOAD_DIR": self.DATA_DIR / "uploads",
+                "ORIGINALS_DIR": self.DATA_DIR / "uploads" / "originals",
+                "THUMBNAILS_DIR": self.DATA_DIR / "uploads" / "thumbnails",
+                "ATTACHMENTS_DIR": self.DATA_DIR / "uploads" / "attachments",
+                "BACKUP_DIR": self.DATA_DIR / "backups",
+                "CERTS_DIR": self.DATA_DIR / "certs",
+            }
+            for field_name, derived_path in defaults.items():
+                if field_name not in self._explicit_dirs:
+                    object.__setattr__(self, field_name, derived_path)
+        return self
+
+    def __setattr__(self, name: str, value: object) -> None:
+        super().__setattr__(name, value)
+        derived_names = {
+            "UPLOAD_DIR",
+            "ORIGINALS_DIR",
+            "THUMBNAILS_DIR",
+            "ATTACHMENTS_DIR",
+            "BACKUP_DIR",
+            "CERTS_DIR",
+        }
+        if name in derived_names:
+            self._explicit_dirs.add(name)
+        elif name == "DATA_DIR":
+            data_dir = object.__getattribute__(self, "DATA_DIR")
+            if isinstance(data_dir, Path):
+                defaults = {
+                    "UPLOAD_DIR": data_dir / "uploads",
+                    "ORIGINALS_DIR": data_dir / "uploads" / "originals",
+                    "THUMBNAILS_DIR": data_dir / "uploads" / "thumbnails",
+                    "ATTACHMENTS_DIR": data_dir / "uploads" / "attachments",
+                    "BACKUP_DIR": data_dir / "backups",
+                    "CERTS_DIR": data_dir / "certs",
+                }
+                for field_name, derived_path in defaults.items():
+                    if field_name not in self._explicit_dirs:
+                        super().__setattr__(field_name, derived_path)
+
     @property
     def sqlite_db_path(self) -> Optional[Path]:
         if not self.DATABASE_URL.startswith("sqlite:///"):
@@ -170,6 +227,9 @@ class Settings(BaseModel):
                 log_dir=self.LOG_DIR,
                 database_url=self.DATABASE_URL,
                 upload_dir=self.UPLOAD_DIR,
+                originals_dir=self.ORIGINALS_DIR,
+                thumbnails_dir=self.THUMBNAILS_DIR,
+                attachments_dir=self.ATTACHMENTS_DIR,
                 backup_dir=self.BACKUP_DIR,
                 certs_dir=self.CERTS_DIR,
             )
@@ -194,6 +254,9 @@ if is_isolated_mode_enabled():
         log_dir=os.getenv("LOG_DIR"),
         database_url=settings.DATABASE_URL,
         upload_dir=settings.UPLOAD_DIR,
+        originals_dir=settings.ORIGINALS_DIR,
+        thumbnails_dir=settings.THUMBNAILS_DIR,
+        attachments_dir=settings.ATTACHMENTS_DIR,
         backup_dir=settings.BACKUP_DIR,
         certs_dir=settings.CERTS_DIR,
     )

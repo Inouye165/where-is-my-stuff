@@ -64,7 +64,10 @@ def get_network_info(request: Request) -> NetworkInfoResponse:
     )
 
 
-@router.get("/{location_id}/qr")
+@router.get(
+    "/{location_id}/qr",
+    responses={200: {"description": "PNG QR code image.", "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}}},
+)
 def get_location_qr(
     location_id: int,
     request: Request,

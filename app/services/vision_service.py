@@ -14,63 +14,19 @@ from app.core.config import settings
 from app.core.exceptions import BadRequestError
 from app.core.logging_config import logger
 from app.schemas.item import DetectedItem, VisionAnalysisResponse
+from app.services.llm_client import (
+    extract_json_object as _extract_json_object,
+    extract_provider_text as _extract_provider_text,
+    invoke_provider_json,
+    resolve_provider,
+    validate_model_name as _validate_model_name,
+)
 from app.services.photo_service import photo_service
 
-_GEMINI_MODEL_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,127}$")
-_GENERIC_MODEL_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/\-]{0,127}$")
 _last_search_vision_error: ContextVar[Optional[str]] = ContextVar("last_search_vision_error", default=None)
 _TRUNCATION_NOTICE = (
     " (Note: AI response was truncated; review detected items carefully as some items may have been omitted.)"
 )
-
-
-def _extract_provider_text(resp_data: Any, provider: str) -> str:
-    if not isinstance(resp_data, dict):
-        raise ValueError("Malformed AI provider response.")
-    if provider == "gemini":
-        candidates = resp_data.get("candidates")
-        if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
-            raise ValueError("Malformed Gemini response: missing candidates.")
-        content = candidates[0].get("content")
-        parts = content.get("parts") if isinstance(content, dict) else None
-        if not isinstance(parts, list) or not parts or not isinstance(parts[0], dict):
-            raise ValueError("Malformed Gemini response: missing content parts.")
-        text = parts[0].get("text")
-        if not isinstance(text, str):
-            raise ValueError("Malformed Gemini response: missing text.")
-        return text
-    if provider == "openai":
-        choices = resp_data.get("choices")
-        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            raise ValueError("Malformed OpenAI response: missing choices.")
-        message = choices[0].get("message")
-        text = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(text, str):
-            raise ValueError("Malformed OpenAI response: missing content.")
-        return text
-    message = resp_data.get("message")
-    if message is not None and not isinstance(message, dict):
-        raise ValueError("Malformed Ollama response: message must be an object.")
-    raw = (message.get("content") if isinstance(message, dict) else None) or resp_data.get("response") or ""
-    if not isinstance(raw, str):
-        raise ValueError("Malformed Ollama response.")
-    return raw
-
-
-def _validate_model_name(model: str, provider: str) -> str:
-    cleaned = model.strip()
-    if (
-        not cleaned
-        or len(cleaned) > 128
-        or ".." in cleaned
-        or any(ch in cleaned for ch in ("?", "#", "%", "@", "\\"))
-        or any(ch.isspace() for ch in cleaned)
-    ):
-        raise BadRequestError("Invalid vision model identifier.")
-    pattern = _GEMINI_MODEL_RE if provider == "gemini" else _GENERIC_MODEL_RE
-    if not pattern.match(cleaned):
-        raise BadRequestError("Invalid vision model identifier.")
-    return cleaned
 
 _VISION_PROMPT = (
     "Analyze this photo of an open storage drawer, bin, tool tray, compartmented assortment container/kit (open or closed lid), or a printed inventory list / packing list / lid chart. "
@@ -151,75 +107,6 @@ def _build_vision_prompt(
             f"Inspect every row, column, and compartment carefully so all {expected_count} distinct items are listed."
         )
     return " ".join(parts)
-
-
-def _try_parse_json_dict(candidate: str) -> Optional[Dict[str, Any]]:
-    for attempt in (candidate, re.sub(r",\s*([}\]])", r"\1", candidate)):
-        try:
-            parsed = json.loads(attempt)
-            if isinstance(parsed, dict):
-                return parsed
-        except json.JSONDecodeError:
-            continue
-    return None
-
-
-def _recover_items_from_partial_json(text: str) -> List[Dict[str, Any]]:
-    """Recover complete item objects from truncated or partially malformed JSON."""
-    decoder = json.JSONDecoder()
-    recovered: List[Dict[str, Any]] = []
-    idx = 0
-    while idx < len(text):
-        brace_pos = text.find("{", idx)
-        if brace_pos == -1:
-            break
-        # Skip the outer {"items": ...} wrapper by advancing past it if raw_decode fails
-        try:
-            obj, end_pos = decoder.raw_decode(text, brace_pos)
-            if isinstance(obj, dict) and str(obj.get("name", "")).strip():
-                recovered.append(obj)
-                idx = end_pos
-                continue
-        except json.JSONDecodeError:
-            # Try cleaning trailing comma on just the local object slice up to the next '}'
-            close_pos = text.find("}", brace_pos)
-            if close_pos != -1:
-                snippet = re.sub(r",\s*}$", "}", text[brace_pos : close_pos + 1])
-                try:
-                    obj = json.loads(snippet)
-                    if isinstance(obj, dict) and str(obj.get("name", "")).strip():
-                        recovered.append(obj)
-                        idx = close_pos + 1
-                        continue
-                except json.JSONDecodeError:
-                    pass
-        idx = brace_pos + 1
-    return recovered
-
-
-def _extract_json_object(raw_text: str) -> Dict[str, Any]:
-    text = (raw_text or "").strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-
-    parsed = _try_parse_json_dict(text)
-    if parsed is not None:
-        return parsed
-
-    match = re.search(r"\{.*\}", text, flags=re.DOTALL)
-    if match:
-        parsed = _try_parse_json_dict(match.group(0))
-        if parsed is not None:
-            return parsed
-
-    recovered_items = _recover_items_from_partial_json(text)
-    if recovered_items:
-        logger.info("Recovered %d item(s) from malformed/truncated vision JSON.", len(recovered_items))
-        return {"items": recovered_items, "_recovered_partial": True}
-
-    logger.warning("Vision model returned unparseable JSON (snippet): %s", text[:500])
-    raise ValueError("Vision model did not return a valid JSON object.")
 
 
 def _parse_group_metadata(parsed: Dict[str, Any]) -> tuple[Optional[str], Optional[str]]:
@@ -1081,118 +968,52 @@ class VisionService:
         expected_count: Optional[int] = None,
         context_hint: Optional[str] = None,
     ) -> VisionAnalysisResponse:
-        selected = (provider or os.environ.get("VISION_PROVIDER") or settings.VISION_PROVIDER or "").strip().lower()
-        gemini_key = self._effective_gemini_key()
-        openai_key = self._effective_openai_key()
-        if not selected or selected == "auto":
-            selected = "gemini" if gemini_key else ("openai" if openai_key else "local")
-
+        selected, gemini_key, openai_key = resolve_provider(provider)
         prompt = self._build_pdf_prompt(
             extracted_text,
             filename=filename,
             expected_count=expected_count,
             context_hint=context_hint,
         )
-
+        if selected == "gemini" and not gemini_key:
+            return VisionAnalysisResponse(
+                status="fallback",
+                items=[],
+                has_vision_api=False,
+                provider_used="gemini",
+                message="GEMINI_API_KEY is not configured. Add it to .env or switch to Local Model (Ollama).",
+            )
+        if selected == "openai" and not openai_key:
+            return VisionAnalysisResponse(
+                status="fallback",
+                items=[],
+                has_vision_api=False,
+                provider_used="openai",
+                message="OPENAI_API_KEY is not configured. Add it to .env or switch to Local Model (Ollama).",
+            )
+        if selected == "local" and not settings.ALLOW_LOCAL_OLLAMA:
+            return VisionAnalysisResponse(
+                status="fallback",
+                items=[],
+                has_vision_api=False,
+                provider_used="local",
+                message="Local Ollama AI is disabled on this server.",
+            )
         try:
-            if selected == "gemini":
-                if not gemini_key:
-                    return VisionAnalysisResponse(
-                        status="fallback",
-                        items=[],
-                        has_vision_api=False,
-                        provider_used="gemini",
-                        message="GEMINI_API_KEY is not configured. Add it to .env or switch to Local Model (Ollama).",
-                    )
-                safe_model = _validate_model_name(model or settings.GEMINI_VISION_MODEL, "gemini")
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent"
-                payload = {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"response_mime_type": "application/json"},
-                }
-                resp = await self._post_vision_json(
-                    url,
-                    payload,
-                    headers={"x-goog-api-key": gemini_key},
-                    timeout=60.0,
-                )
-                if resp.status_code != 200:
-                    return VisionAnalysisResponse(
-                        status="fallback",
-                        items=[],
-                        has_vision_api=True,
-                        provider_used="gemini",
-                        model_used=safe_model,
-                        message=f"Gemini returned HTTP {resp.status_code} while reading PDF.",
-                    )
-                raw_content = _extract_provider_text(resp.json(), "gemini")
-            elif selected == "openai":
-                if not openai_key:
-                    return VisionAnalysisResponse(
-                        status="fallback",
-                        items=[],
-                        has_vision_api=False,
-                        provider_used="openai",
-                        message="OPENAI_API_KEY is not configured. Add it to .env or switch to Local Model (Ollama).",
-                    )
-                safe_model = _validate_model_name(model or settings.OPENAI_VISION_MODEL, "openai")
-                payload = {
-                    "model": safe_model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "response_format": {"type": "json_object"},
-                }
-                headers = {"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"}
-                resp = await self._post_vision_json(
-                    "https://api.openai.com/v1/chat/completions",
-                    payload,
-                    headers=headers,
-                    timeout=60.0,
-                )
-                if resp.status_code != 200:
-                    return VisionAnalysisResponse(
-                        status="fallback",
-                        items=[],
-                        has_vision_api=True,
-                        provider_used="openai",
-                        model_used=safe_model,
-                        message=f"OpenAI returned HTTP {resp.status_code} while reading PDF.",
-                    )
-                raw_content = _extract_provider_text(resp.json(), "openai")
-            else:
-                if not settings.ALLOW_LOCAL_OLLAMA:
-                    return VisionAnalysisResponse(
-                        status="fallback",
-                        items=[],
-                        has_vision_api=False,
-                        provider_used="local",
-                        message="Local Ollama AI is disabled on this server.",
-                    )
-                safe_model = _validate_model_name(self._effective_ollama_model(model), "local")
-                ollama_url = self._effective_ollama_url()
-                payload = self._build_ollama_chat_payload(
-                    model=safe_model,
-                    prompt=prompt,
-                    num_predict=4096,
-                    temperature=0.1,
-                )
-                resp = await self._post_vision_json(f"{ollama_url}/api/chat", payload, timeout=120.0)
-                if resp.status_code != 200:
-                    err_detail = self._extract_error_detail(resp)
-                    suffix = f" ({err_detail})" if err_detail else ""
-                    return VisionAnalysisResponse(
-                        status="fallback",
-                        items=[],
-                        has_vision_api=False,
-                        provider_used="local",
-                        model_used=safe_model,
-                        message=f"Local model ({safe_model}) returned HTTP {resp.status_code}{suffix}.",
-                    )
-                raw_content = _extract_provider_text(resp.json(), "local")
-
-            parsed = _extract_json_object(raw_content)
+            res = await invoke_provider_json(
+                prompt=prompt,
+                provider=selected,
+                model=model,
+                num_predict=4096,
+                temperature=0.1,
+                cloud_timeout=60.0,
+                ollama_timeout=120.0,
+                post_fn=self._post_vision_json,
+            )
+            parsed = res.parsed
             detected = _parse_detected_items(parsed)
             group_name, group_cat = _parse_group_metadata(parsed)
-            msg = f"Extracted {len(detected)} item(s) from PDF ({safe_model})."
+            msg = f"Extracted {len(detected)} item(s) from PDF ({res.model})."
             if parsed.get("_recovered_partial"):
                 msg += _TRUNCATION_NOTICE
             return VisionAnalysisResponse(
@@ -1201,12 +1022,26 @@ class VisionService:
                 suggested_group_name=group_name,
                 suggested_category=group_cat,
                 has_vision_api=True,
-                provider_used=selected,
-                model_used=safe_model,
+                provider_used=res.provider,
+                model_used=res.model,
                 message=msg,
             )
         except BadRequestError:
             raise
+        except RuntimeError as exc:
+            fallback_model = model or (
+                settings.GEMINI_VISION_MODEL
+                if selected == "gemini"
+                else (settings.OPENAI_VISION_MODEL if selected == "openai" else self._effective_ollama_model(model))
+            )
+            return VisionAnalysisResponse(
+                status="fallback",
+                items=[],
+                has_vision_api=selected in ("gemini", "openai"),
+                provider_used=selected,
+                model_used=fallback_model,
+                message=str(exc),
+            )
         except (httpx.RequestError, httpx.TimeoutException, ConnectionError, OSError) as exc:
             logger.warning("PDF AI analysis (%s) connection failed: %s", selected, exc)
             return VisionAnalysisResponse(

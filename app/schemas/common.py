@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from enum import Enum
 import re
 from typing import Annotated, Optional
-from pydantic import AfterValidator
+from pydantic import AfterValidator, BaseModel
 
 SAFE_UPLOAD_URL_RE = re.compile(r"^/uploads/[a-zA-Z0-9._/\-]+$")
 
@@ -12,6 +12,17 @@ def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+    request_id: Optional[str] = None
+
+
+class ErrorResponse(BaseModel):
+    detail: str
+    error: ErrorDetail
 
 
 UTCDateTime = Annotated[datetime, AfterValidator(_as_utc)]

@@ -9,7 +9,7 @@ from fastapi import status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
-from app.core.database import acquire_write_lock
+from app.core.database import acquire_write_lock, db_timestamp, normalize_utc
 from app.core.exceptions import AppError, BadRequestError, NotFoundError
 from app.core.network import (
     build_qr_png,
@@ -31,15 +31,8 @@ from app.services.auth_session_service import get_auth_engine
 from app.services.location_service import location_service
 
 
-def _as_utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-
-
-def _db_ts(db: Session, dt: datetime) -> datetime:
-    utc_dt = _as_utc(dt)
-    if db.get_bind().dialect.name == "sqlite":
-        return utc_dt.replace(tzinfo=None)
-    return utc_dt
+_as_utc = normalize_utc
+_db_ts = db_timestamp
 
 
 _UNIT_CREATE_LOCK = threading.Lock()

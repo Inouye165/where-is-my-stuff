@@ -79,6 +79,18 @@ def main() -> int:
             print("Aborted.", file=sys.stderr)
             return 1
 
+    if not args.verify_only:
+        from app.core.isolation import is_isolated_mode_enabled, validate_isolated_paths
+
+        if is_isolated_mode_enabled():
+            target_db_check = (args.db_path or (args.data_dir / "inventory.db")).resolve()
+            validate_isolated_paths(
+                settings.BASE_DIR,
+                data_dir=args.data_dir,
+                log_dir=settings.LOG_DIR,
+                database_url=f"sqlite:///{target_db_check.as_posix()}",
+            )
+
     result = backup_service.restore_backup(
         archive_path=archive_path,
         target_data_dir=args.data_dir,

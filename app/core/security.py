@@ -4,13 +4,32 @@ import hmac
 import re
 import secrets
 import time
-from typing import Any, MutableMapping, Optional
+from typing import Any, Callable, MutableMapping, Optional
 from urllib.parse import urlsplit
 from starlette.datastructures import Headers
 from starlette.responses import Response
 from app.core.config import settings
 from app.core.network import _parse_host_header, is_allowed_local_host
-from app.services.auth_session_service import get_active_user_role, is_token_revoked
+
+# Auth/session callbacks registered by app.main (breaks core -> services inversion; ARCH-01).
+_is_token_revoked_hook: Optional[Callable[[Optional[str]], bool]] = None
+_get_active_user_role_hook: Optional[Callable[[int], Optional[str]]] = None
+_unit_setup_authorize_hook: Optional[Callable[..., bool]] = None
+
+
+def register_auth_hooks(
+    *,
+    is_token_revoked_fn: Optional[Callable[[Optional[str]], bool]] = None,
+    get_active_user_role_fn: Optional[Callable[[int], Optional[str]]] = None,
+    unit_setup_authorize_fn: Optional[Callable[..., bool]] = None,
+) -> None:
+    global _is_token_revoked_hook, _get_active_user_role_hook, _unit_setup_authorize_hook
+    if is_token_revoked_fn is not None:
+        _is_token_revoked_hook = is_token_revoked_fn
+    if get_active_user_role_fn is not None:
+        _get_active_user_role_hook = get_active_user_role_fn
+    if unit_setup_authorize_fn is not None:
+        _unit_setup_authorize_hook = unit_setup_authorize_fn
 
 SESSION_COOKIE_NAME = "wims_session"
 SESSION_SCOPE_FULL = "full"
@@ -162,11 +181,13 @@ def get_session_identity(token: Optional[str]) -> Optional[SessionIdentity]:
     parsed = _verify_token_signature_and_expiry(token)
     if parsed is None:
         return None
-    if is_token_revoked(token):
+    if _is_token_revoked_hook is None or _is_token_revoked_hook(token):
         return None
     scope, user_id, role, setup_token, _exp_val = parsed
     if user_id is not None:
-        live_role = get_active_user_role(user_id)
+        if _get_active_user_role_hook is None:
+            return None
+        live_role = _get_active_user_role_hook(user_id)
         if live_role is None:
             return None
         role = live_role
@@ -176,10 +197,6 @@ def get_session_identity(token: Optional[str]) -> Optional[SessionIdentity]:
 def get_session_token_scope(token: Optional[str]) -> Optional[str]:
     ident = get_session_identity(token)
     return ident.scope if ident is not None else None
-
-
-def verify_session_token(token: Optional[str]) -> bool:
-    return get_session_token_scope(token) == SESSION_SCOPE_FULL
 
 
 def is_localhost_client(client_host: Optional[str]) -> bool:
@@ -352,9 +369,9 @@ def is_request_authorized(
     if ident.scope == SESSION_SCOPE_UNIT_SETUP:
         if not ident.setup_token or not is_allowed_for_unit_setup_scope(method, path):
             return False
-        from app.services.unit_setup_service import unit_setup_service
-
-        return unit_setup_service.is_setup_token_authorized_for_request(
+        if _unit_setup_authorize_hook is None:
+            return False
+        return _unit_setup_authorize_hook(
             setup_token=ident.setup_token,
             method=method,
             path=path,

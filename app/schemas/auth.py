@@ -42,3 +42,11 @@ class AuthSessionSummary(BaseModel):
 
 class AuthSessionListResponse(BaseModel):
     sessions: List[AuthSessionSummary]
+
+
+class SessionRevokeResponse(BaseModel):
+    status: str = "revoked"
+
+
+class SessionRevokeAllResponse(BaseModel):
+    revoked_count: int

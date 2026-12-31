@@ -4,6 +4,7 @@ from app.models.audit import AuditLog
 from app.models.session import (
     AuthSessionRecord,
     CaptureSessionRecord,
+    IdempotencyKey,
     LabelScanSessionRecord,
     UnitSetupSessionRecord,
     UserRecord,
@@ -17,6 +18,7 @@ __all__ = [
     "AuditLog",
     "AuthSessionRecord",
     "CaptureSessionRecord",
+    "IdempotencyKey",
     "LabelScanSessionRecord",
     "UnitSetupSessionRecord",
     "UserRecord",

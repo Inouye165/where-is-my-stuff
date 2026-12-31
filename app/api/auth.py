@@ -28,6 +28,8 @@ from app.schemas.auth import (
     AuthSessionSummary,
     AuthStatusResponse,
     AuthUserResponse,
+    SessionRevokeAllResponse,
+    SessionRevokeResponse,
 )
 from app.services.auth_session_service import auth_session_service
 
@@ -212,7 +214,7 @@ def list_active_auth_sessions(request: Request, db: Session = Depends(get_db, sc
     return AuthSessionListResponse(sessions=[AuthSessionSummary(**r) for r in rows])
 
 
-@router.delete("/sessions/{session_id}")
+@router.delete("/sessions/{session_id}", response_model=SessionRevokeResponse)
 def revoke_auth_session(
     session_id: int,
     request: Request,
@@ -235,15 +237,15 @@ def revoke_auth_session(
         actor_user_id=ident.user_id,
         client_ip=resolve_client_ip(client_host, headers),
     )
-    return {"status": "revoked"}
+    return SessionRevokeResponse(status="revoked")
 
 
-@router.post("/sessions/revoke-all")
+@router.post("/sessions/revoke-all", response_model=SessionRevokeAllResponse)
 def revoke_all_auth_sessions(
     request: Request,
     response: Response,
     db: Session = Depends(get_db, scope="function"),
-) -> dict[str, int]:
+) -> SessionRevokeAllResponse:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
     ident = resolve_request_identity(request.scope, headers, client_host)
@@ -258,7 +260,7 @@ def revoke_all_auth_sessions(
         actor_user_id=ident.user_id,
         client_ip=resolve_client_ip(client_host, headers),
     )
-    return {"revoked_count": count}
+    return SessionRevokeAllResponse(revoked_count=count)
 
 
 @router.post("/logout", response_model=AuthStatusResponse)

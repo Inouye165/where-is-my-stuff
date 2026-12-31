@@ -1,4 +1,5 @@
 import io
+import math
 from pathlib import Path
 import re
 from typing import List, Optional, Set
@@ -15,10 +16,7 @@ from app.repositories.location_repository import location_repository
 from app.schemas.item import ItemRead
 from app.services.inventory_service import inventory_service
 from app.services.photo_service import ALLOWED_PIL_FORMATS
-from app.services.search_tokens import (
-    extract_meaningful_tokens as _extract_meaningful_tokens,  # noqa: F401
-    split_query_tokens as _split_query_tokens,
-)
+from app.services.search_tokens import split_query_tokens as _split_query_tokens
 from app.services.vision_service import vision_service
 
 
@@ -41,6 +39,7 @@ def _relevance(
     primary: List[str],
     synonym_patterns: List[re.Pattern[str]],
     matched_location_ids: Set[int],
+    token_idf: Optional[dict[str, float]] = None,
 ) -> float:
     fields = [((getattr(item, attr) or "").lower(), weight) for attr, weight in _FIELD_WEIGHTS]
     score = 0.0
@@ -48,10 +47,11 @@ def _relevance(
     # Typed terms match anywhere ("4056" -> "TP4056"); short synonyms only at a word start
     # so "led" doesn't score on "soldered".
     for tok in primary:
+        idf = token_idf.get(tok, 1.0) if token_idf else 1.0
         tok_score = sum(weight for text, weight in fields if tok in text)
         if tok_score:
             primary_hits += 1
-        score += tok_score
+            score += tok_score * idf
     for word_start in synonym_patterns:
         score += _SYNONYM_FACTOR * sum(weight for text, weight in fields if word_start.search(text))
     if primary and primary_hits == len(primary):
@@ -83,15 +83,27 @@ class SearchService:
         tokens = primary + synonyms
         if not tokens:
             return []
-        descendant_loc_ids = location_repository.search_matching_and_descendant_ids(db, tokens)
+        descendant_loc_ids = location_repository.search_matching_and_descendant_ids(db, primary or tokens)
         candidates = item_repository.search_items(
             db, tokens=tokens, descendant_location_ids=descendant_loc_ids, limit=max(limit * 4, _CANDIDATE_POOL)
         )
         synonym_patterns = [re.compile(rf"(?<![a-z0-9]){re.escape(tok)}") for tok in synonyms]
+        # Compute lightweight inverse-document-frequency boost over the candidate pool so
+        # rare distinguishing tokens (e.g. "4056" in "Widget 4056") outrank saturated noise.
+        token_idf: dict[str, float] = {}
+        n_cand = len(candidates)
+        if n_cand > 1 and len(primary) > 1:
+            for tok in primary:
+                df = 0
+                for cand in candidates:
+                    blob = " ".join((getattr(cand, attr) or "") for attr, _ in _FIELD_WEIGHTS).lower()
+                    if tok in blob:
+                        df += 1
+                token_idf[tok] = 1.0 + math.log((n_cand + 1.0) / (df + 1.0))
         # Candidates arrive newest-first; sorted() is stable, so ties keep that order.
         ranked = sorted(
             candidates,
-            key=lambda it: _relevance(it, primary, synonym_patterns, descendant_loc_ids),
+            key=lambda it: _relevance(it, primary, synonym_patterns, descendant_loc_ids, token_idf),
             reverse=True,
         )
         return inventory_service.serialize_many(db, ranked[:limit])
