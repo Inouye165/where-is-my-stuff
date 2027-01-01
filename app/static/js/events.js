@@ -16,10 +16,6 @@ export function registerActions(actions) {
   }
 }
 
-export function unregisterAction(name) {
-  actionRegistry.delete(name);
-}
-
 export function getRegisteredAction(name) {
   return actionRegistry.get(name);
 }

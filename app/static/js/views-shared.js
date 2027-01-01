@@ -4,9 +4,17 @@
 import { apiPatch, apiPost } from './api.js';
 import { dataArgsAttr, escapeHtml, sanitizePhotoUrl, showToast } from './dom.js';
 import { getRegisteredAction } from './events.js';
-import { renderContainerGridHtml } from './grid-designer.js';
 import { lucideIcon } from './icons.js';
 import { openPhotoEditorModal } from './photo-editor.js';
+import { formatBytes } from './shared-utils.js';
+
+let _containerGridRenderer = null;
+export function registerContainerGridRenderer(fn) {
+  _containerGridRenderer = fn;
+}
+function renderContainerGridHtml(unit, options = {}) {
+  return typeof _containerGridRenderer === 'function' ? _containerGridRenderer(unit, options) : '';
+}
 import { loadAllData, saveJsonStorage, state, UNASSIGNED_ROOM_LABEL } from './state.js';
 import { getLocType } from './state.js';
 
@@ -274,13 +282,7 @@ export function buildLocationBreadcrumbs(hier, currentLocId = null) {
 }
 
 
-export function formatBytes(bytes) {
-  const n = Number(bytes || 0);
-  if (!n) return '';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
+export { formatBytes };
 
 
 export function parsePartBulletLine(rawLine) {

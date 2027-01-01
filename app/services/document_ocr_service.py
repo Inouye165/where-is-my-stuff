@@ -39,7 +39,6 @@ class OcrLineGroup:
     y_top: float = 0.0
     y_bottom: float = 0.0
     x_left: float = 0.0
-    x_right: float = 0.0
     avg_height: float = 12.0
 
 
@@ -303,7 +302,6 @@ class DocumentOcrService:
                     y_top=y_top,
                     y_bottom=y_bot,
                     x_left=grp[0].x1,
-                    x_right=grp[-1].x2,
                     avg_height=avg_h,
                 )
             )
@@ -338,7 +336,6 @@ class DocumentOcrService:
         for ln in line_groups:
             if ln.spans:
                 ln.x_left = ln.spans[0].x1
-                ln.x_right = ln.spans[-1].x2
         return line_groups
 
 

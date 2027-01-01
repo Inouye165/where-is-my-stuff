@@ -1201,7 +1201,7 @@ export async function adjustDrawerItemQty(itemId, delta) {
         entry.deleting = true;
         await apiDelete(`/api/v1/items/${itemId}`, 'Could not remove item.');
         deleted = true;
-        showToast(`Removed ${item.name} from bin.`);
+        showToast(`Moved "${item.name}" to Trash.`);
         break;
       }
       lastUpdated = await apiPatch(`/api/v1/items/${itemId}`, { quantity: desiredQty }, 'Could not update quantity.');
@@ -1228,7 +1228,7 @@ export async function removeDrawerItem(itemId) {
   try {
     await apiDelete(`/api/v1/items/${itemId}`, 'Could not remove item.');
     removeItemFromState(itemId, { locationId: item.location_id, category: item.category });
-    showToast(`Removed ${item.name}.`);
+    showToast(`Moved "${item.name}" to Trash.`);
     renderCurrentWorkspace();
   } catch (err) {
     showToast(err.message, 'error');

@@ -502,6 +502,11 @@ def _benchmark_scale(
             search_component = _measure(_get_json("/api/v1/search?q=ESP32-S3"), n=samples, w=warmup)
             search_partial = _measure(_get_json("/api/v1/search?q=4056"), n=samples, w=warmup)
             search_barcode = _measure(_get_json("/api/v1/search?q=PN-000005"), n=samples, w=warmup)
+            catalog_search_common = _measure(_get_json("/api/v1/items/page?limit=50&sort=name_asc&include_breadcrumbs=false&q=Part"), n=samples, w=warmup)
+            catalog_search_rare = _measure(_get_json("/api/v1/items/page?limit=50&sort=name_asc&include_breadcrumbs=false&q=UNIQUE_RARE_WIDGET"), n=samples, w=warmup)
+            catalog_search_miss = _measure(_get_json("/api/v1/items/page?limit=50&sort=name_asc&include_breadcrumbs=false&q=ZZZ_NO_MATCH_999"), n=samples, w=warmup)
+            catalog_search_partial = _measure(_get_json("/api/v1/items/page?limit=50&sort=name_asc&include_breadcrumbs=false&q=4056"), n=samples, w=warmup)
+            catalog_search_mixed = _measure(_get_json("/api/v1/items/page?limit=50&sort=name_asc&include_breadcrumbs=false&q=Part%204056"), n=samples, w=warmup)
             orig_photo = _measure(_get_json(seed_info["orig_url"]), n=samples, w=warmup)
             thumb_photo = _measure(_get_json(seed_info["thumb_url"]), n=samples, w=warmup)
 
@@ -603,6 +608,11 @@ def _benchmark_scale(
             "search_component": search_component,
             "search_partial": search_partial,
             "search_barcode": search_barcode,
+            "catalog_search_common": catalog_search_common,
+            "catalog_search_rare": catalog_search_rare,
+            "catalog_search_miss": catalog_search_miss,
+            "catalog_search_partial": catalog_search_partial,
+            "catalog_search_mixed": catalog_search_mixed,
             "item_create": _summarize(
                 create_times,
                 raw_bytes=create_raw,

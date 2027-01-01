@@ -311,8 +311,6 @@ export async function openMoreModal(onThemeSync) {
   updateNavStateAndCounts();
   if (typeof onThemeSync === 'function') {
     onThemeSync();
-  } else if (typeof window.syncThemeButtons === 'function') {
-    window.syncThemeButtons();
   }
   document.getElementById('more-modal')?.classList.add('open');
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {

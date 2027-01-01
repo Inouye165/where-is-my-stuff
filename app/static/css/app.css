@@ -6823,6 +6823,7 @@ button.detail-photo-thumb {
 
 .drawer-photos-strip-row {
   width: 100%;
+  min-height: 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -8311,8 +8312,11 @@ button.detail-photo-thumb {
 .m-brand-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 0.5rem;
-  flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .m-install-btn {
@@ -8336,6 +8340,10 @@ button.detail-photo-thumb {
 }
 
 .m-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
   min-height: 44px;
   padding: 0 0.95rem;
   border-radius: var(--radius-md);
@@ -14298,4 +14306,215 @@ label:has(> input[type="file"].sr-only):focus-within,
 .doc-quad-a11y-hint {
   color: var(--text-muted);
   font-size: 0.75rem;
+}
+
+/* ============================================================================
+   Recently Deleted / Trash Modal (SAF-02)
+   ============================================================================ */
+.rail-trash-badge {
+  margin-left: auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #b91c1c;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.rail-trash-badge[hidden] {
+  display: none;
+}
+
+.more-trash-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--danger-bg);
+  color: var(--danger-500);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.more-trash-badge.is-empty {
+  background: var(--bg-surface);
+  color: var(--text-muted);
+}
+
+.trash-modal-card {
+  max-width: 680px;
+  width: min(96vw, 680px);
+}
+
+.trash-modal-count {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-left: 0.4rem;
+}
+
+.trash-retention-banner {
+  margin: 0 1.25rem 0.5rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.trash-modal-body {
+  min-height: 180px;
+  padding-top: 0.5rem;
+}
+
+.trash-state-box,
+.trash-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.5rem;
+  padding: 2.25rem 1rem;
+  color: var(--text-secondary);
+}
+
+.trash-empty-icon {
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+
+.trash-empty-title {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.trash-empty-sub {
+  margin: 0;
+  max-width: 360px;
+  font-size: 0.88rem;
+}
+
+.trash-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.trash-item-card {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.trash-item-thumb {
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-elevated, var(--surface-subtle));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.trash-item-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.trash-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.trash-item-name {
+  font-weight: 600;
+  font-size: 0.94rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.trash-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.trash-loc-missing-note {
+  color: var(--amber-text);
+  font-weight: 500;
+}
+
+@media (min-width: 768px) and (max-width: 1060px) {
+  .desktop-nav-rail .rail-link {
+    position: relative;
+  }
+
+  .rail-trash-badge {
+    position: absolute;
+    top: 4px;
+    right: 10px;
+    margin-left: 0;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    font-size: 0.66rem;
+  }
+}
+
+.trash-item-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.trash-action-btn {
+  min-height: 36px;
+}
+
+@media (max-width: 600px) {
+  .trash-retention-banner {
+    margin: 0 0.9rem 0.4rem;
+  }
+
+  .trash-item-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .trash-item-card > .trash-item-thumb {
+    width: 48px;
+    height: 48px;
+  }
+
+  .trash-item-actions {
+    width: 100%;
+  }
+
+  .trash-action-btn {
+    flex: 1;
+    min-height: 46px;
+    min-width: 112px;
+  }
 }

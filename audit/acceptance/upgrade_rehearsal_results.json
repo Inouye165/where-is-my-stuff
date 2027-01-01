@@ -1,0 +1,118 @@
+{
+  "started_at": "2026-12-31T20:54:32.888452+00:00",
+  "finished_at": "2026-12-31T20:54:34.622029+00:00",
+  "pr_stack_and_worktree": {
+    "main_sha": "942481fcf11077a1aa46a869b7802bb56c811a45",
+    "batch5_sha": "7e640440c35082b22c2f1e884ccb9e435d67290f",
+    "head_branch": "fix/phase10-batch6-completion-acceptance",
+    "head_sha": "64e73ca4a2af0a57aa01e042fd78656e6d99d1c9",
+    "main_is_ancestor_of_batch5": true,
+    "batch5_is_ancestor_of_head": true,
+    "temp_worktree_compile_ok": true,
+    "temp_worktree_error": "",
+    "passed": true
+  },
+  "legacy_upgrades": [
+    {
+      "from_version": 12,
+      "to_version": 17,
+      "item_and_photo_preserved": true,
+      "trigram_created": true,
+      "pre_migration_backup_created": true,
+      "pre_migration_backup_valid": true,
+      "rollback_verified": null,
+      "integrity": {
+        "integrity_ok": true,
+        "integrity_raw": [
+          "ok"
+        ],
+        "foreign_key_violations": 0,
+        "live_items": 1,
+        "trashed_items": 0,
+        "locations": 1
+      },
+      "passed": true
+    },
+    {
+      "from_version": 13,
+      "to_version": 17,
+      "item_and_photo_preserved": true,
+      "trigram_created": true,
+      "pre_migration_backup_created": true,
+      "pre_migration_backup_valid": true,
+      "rollback_verified": null,
+      "integrity": {
+        "integrity_ok": true,
+        "integrity_raw": [
+          "ok"
+        ],
+        "foreign_key_violations": 0,
+        "live_items": 1,
+        "trashed_items": 0,
+        "locations": 1
+      },
+      "passed": true
+    },
+    {
+      "from_version": 14,
+      "to_version": 17,
+      "item_and_photo_preserved": true,
+      "trigram_created": true,
+      "pre_migration_backup_created": true,
+      "pre_migration_backup_valid": true,
+      "rollback_verified": null,
+      "integrity": {
+        "integrity_ok": true,
+        "integrity_raw": [
+          "ok"
+        ],
+        "foreign_key_violations": 0,
+        "live_items": 1,
+        "trashed_items": 0,
+        "locations": 1
+      },
+      "passed": true
+    },
+    {
+      "from_version": 15,
+      "to_version": 17,
+      "item_and_photo_preserved": true,
+      "trigram_created": true,
+      "pre_migration_backup_created": true,
+      "pre_migration_backup_valid": true,
+      "rollback_verified": null,
+      "integrity": {
+        "integrity_ok": true,
+        "integrity_raw": [
+          "ok"
+        ],
+        "foreign_key_violations": 0,
+        "live_items": 1,
+        "trashed_items": 0,
+        "locations": 1
+      },
+      "passed": true
+    },
+    {
+      "from_version": 16,
+      "to_version": 17,
+      "item_and_photo_preserved": true,
+      "trigram_created": true,
+      "pre_migration_backup_created": true,
+      "pre_migration_backup_valid": true,
+      "rollback_verified": true,
+      "integrity": {
+        "integrity_ok": true,
+        "integrity_raw": [
+          "ok"
+        ],
+        "foreign_key_violations": 0,
+        "live_items": 1,
+        "trashed_items": 0,
+        "locations": 1
+      },
+      "passed": true
+    }
+  ],
+  "all_passed": true
+}

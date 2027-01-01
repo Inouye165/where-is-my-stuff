@@ -77,7 +77,10 @@ def get_unit_setup_session(
     )
 
 
-@router.get("/sessions/{token}/qr")
+@router.get(
+    "/sessions/{token}/qr",
+    responses={200: {"description": "PNG QR code image.", "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}}},
+)
 def get_unit_setup_qr(
     token: str,
     request: Request,

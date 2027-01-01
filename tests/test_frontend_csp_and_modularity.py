@@ -55,14 +55,7 @@ def test_new_frontend_modules_cached_in_sw_and_valid_syntax():
         asset = f"/js/{js_name}"
         assert asset in sw_src, f"{asset} missing from sw.js APP_SHELL_URLS"
         assert (JS_DIR / js_name).exists(), f"Missing file {asset}"
-
-    node_exe = shutil.which("node")
-    if not node_exe:
-        pytest.skip("Node.js not installed")
-
-    for js_file in sorted(JS_DIR.glob("*.js")):
-        proc = subprocess.run([node_exe, "--check", str(js_file)], capture_output=True, text=True)
-        assert proc.returncode == 0, f"Syntax error in {js_file.name}:\n{proc.stderr}"
+    # JS syntax checking is consolidated in test_phase10_batch3_reliability.py (TEST-08).
 
 
 def test_zero_inline_html_event_handlers_and_all_actions_registered():

@@ -1,7 +1,5 @@
-import base64
 import html
 import ipaddress
-import os
 from pathlib import Path
 import re
 import shutil
@@ -12,7 +10,6 @@ import anyio
 from fastapi import UploadFile
 import httpx
 from sqlalchemy.orm import Session
-from app.core.config import settings
 from app.core.exceptions import BadRequestError
 from app.core.logging_config import logger
 from app.models.item import ItemAttachment
@@ -27,8 +24,9 @@ from app.schemas.item import (
 )
 from app.services.image_lookup_service import _is_global_ip, new_public_http_transport, verify_response_peer_is_public
 from app.services.inventory_service import inventory_service
+from app.services.llm_client import encode_images_for_bundle, invoke_provider_json, resolve_provider
 from app.services.photo_service import ALLOWED_EXTENSIONS, photo_service
-from app.services.vision_service import _extract_json_object, _validate_model_name, vision_service
+from app.services.vision_service import vision_service
 
 _TEXT_DOC_EXTS = {".txt", ".md", ".csv", ".json"}
 _MAX_URL_BYTES = 1_000_000
@@ -217,134 +215,23 @@ class ItemBundleService:
         provider: Optional[str] = None,
         model: Optional[str] = None,
     ) -> Tuple[Dict[str, Any], str, str]:
-        selected = (provider or os.environ.get("VISION_PROVIDER") or settings.VISION_PROVIDER or "").strip().lower()
-        gemini_key = vision_service._effective_gemini_key()
-        openai_key = vision_service._effective_openai_key()
-        if not selected or selected == "auto":
-            selected = "gemini" if gemini_key else ("openai" if openai_key else "local")
-
-        def _encode_images() -> List[Tuple[str, str]]:
-            import io
-            from PIL import Image, ImageOps
-
-            Image.MAX_IMAGE_PIXELS = settings.MAX_IMAGE_PIXELS
-            encoded: List[Tuple[str, str]] = []
-            max_imgs = 4 if selected == "local" else 6
-            selected_paths = image_paths[:max_imgs]
-            max_dim = (
-                min(1280, vision_service._effective_ollama_image_max_dim(len(selected_paths)))
-                if selected == "local"
-                else 1280
-            )
-            for p in selected_paths:
-                if not p or not p.exists():
-                    continue
-                try:
-                    with Image.open(p) as opened_im:
-                        if opened_im.width * opened_im.height > settings.MAX_IMAGE_PIXELS:
-                            logger.warning("Skipping oversized image %s for bundle AI.", p.name)
-                            continue
-                        im: Image.Image = ImageOps.exif_transpose(opened_im)
-                        if im.mode not in ("RGB", "L"):
-                            im = im.convert("RGB")
-                        if im.width > max_dim or im.height > max_dim:
-                            im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
-                        buf = io.BytesIO()
-                        im.save(buf, format="JPEG", quality=82, optimize=True)
-                        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
-                        encoded.append((b64, "image/jpeg"))
-                except Exception as exc:
-                    logger.warning("Skipping unreadable image %s for bundle AI: %s", p.name, exc)
-            return encoded
-
-        encoded_imgs = await anyio.to_thread.run_sync(_encode_images)
-
-        if selected == "gemini":
-            if not gemini_key:
-                raise ValueError("GEMINI_API_KEY is not configured.")
-            safe_model = _validate_model_name(model or settings.GEMINI_VISION_MODEL, "gemini")
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent"
-            parts: List[Dict[str, Any]] = [{"text": prompt}]
-            for b64, mt in encoded_imgs:
-                parts.append({"inline_data": {"mime_type": mt, "data": b64}})
-            payload = {"contents": [{"parts": parts}], "generationConfig": {"response_mime_type": "application/json"}}
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                resp = await client.post(url, json=payload, headers={"x-goog-api-key": gemini_key})
-            if resp.status_code != 200:
-                raise RuntimeError(f"Gemini returned HTTP {resp.status_code}.")
-            raw_content = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-            return _extract_json_object(raw_content), "gemini", safe_model
-
-        if selected == "openai":
-            if not openai_key:
-                raise ValueError("OPENAI_API_KEY is not configured.")
-            safe_model = _validate_model_name(model or settings.OPENAI_VISION_MODEL, "openai")
-            content: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
-            for b64, mt in encoded_imgs:
-                content.append({"type": "image_url", "image_url": {"url": f"data:{mt};base64,{b64}"}})
-            payload = {
-                "model": safe_model,
-                "messages": [{"role": "user", "content": content}],
-                "response_format": {"type": "json_object"},
-            }
-            headers = {"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"}
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                resp = await client.post("https://api.openai.com/v1/chat/completions", json=payload, headers=headers)
-            if resp.status_code != 200:
-                raise RuntimeError(f"OpenAI returned HTTP {resp.status_code}.")
-            raw_content = resp.json()["choices"][0]["message"]["content"]
-            return _extract_json_object(raw_content), "openai", safe_model
-
-        if not settings.ALLOW_LOCAL_OLLAMA:
-            raise BadRequestError("Local Ollama AI is disabled on this server.")
-        safe_model = _validate_model_name(vision_service._effective_ollama_model(model), "local")
-        ollama_url = vision_service._effective_ollama_url()
-        payload = vision_service._build_ollama_chat_payload(
-            model=safe_model,
+        selected, _gemini_key, _openai_key = resolve_provider(provider)
+        encoded_imgs = await anyio.to_thread.run_sync(
+            lambda: encode_images_for_bundle(image_paths, selected_provider=selected)
+        )
+        res = await invoke_provider_json(
             prompt=prompt,
-            images=[b64 for b64, _ in encoded_imgs] if encoded_imgs else None,
+            provider=selected,
+            model=model,
+            images=encoded_imgs,
             num_predict=4096,
             temperature=0.1,
+            cloud_timeout=60.0,
+            ollama_timeout=120.0,
+            allow_ollama_retry_single=True,
+            allow_ollama_retry_text_only=("SOURCES:\n\n" in prompt),
         )
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            resp = await client.post(f"{ollama_url}/api/chat", json=payload)
-            if resp.status_code == 400 and len(encoded_imgs) > 1:
-                # Some Ollama builds/models reject multi-image payloads; retry with the primary image first
-                logger.warning(
-                    "Local model (%s) returned HTTP 400 with %d image(s); retrying with primary image only.",
-                    safe_model,
-                    len(encoded_imgs),
-                )
-                single_img_payload = vision_service._build_ollama_chat_payload(
-                    model=safe_model,
-                    prompt=prompt,
-                    images=[encoded_imgs[0][0]],
-                    num_predict=4096,
-                    temperature=0.1,
-                )
-                resp = await client.post(f"{ollama_url}/api/chat", json=single_img_payload)
-            if resp.status_code == 400 and encoded_imgs and ("SOURCES:\n\n" in prompt):
-                # Only fall back to text-only when there is actual text/PDF/URL context to analyze
-                logger.warning("Local model (%s) returned HTTP 400 with image(s); retrying text-only.", safe_model)
-                retry_payload = vision_service._build_ollama_chat_payload(
-                    model=safe_model,
-                    prompt=prompt,
-                    images=None,
-                    num_predict=4096,
-                    temperature=0.1,
-                )
-                resp = await client.post(f"{ollama_url}/api/chat", json=retry_payload)
-        if resp.status_code != 200:
-            err_detail = ""
-            try:
-                err_detail = resp.json().get("error", "") or ""
-            except Exception:
-                err_detail = (resp.text or "")[:200]
-            suffix = f": {err_detail}" if err_detail else ""
-            raise RuntimeError(f"Local model ({safe_model}) returned HTTP {resp.status_code}{suffix}")
-        resp_data = resp.json()
-        raw_content = (resp_data.get("message") or {}).get("content") or resp_data.get("response") or ""
-        return _extract_json_object(raw_content), "local", safe_model
+        return res.parsed, res.provider, res.model
 
     async def analyze_bundle(
         self,

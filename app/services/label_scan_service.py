@@ -39,25 +39,19 @@ from app.schemas.label_scan import (
     LabelScanSummary,
 )
 from app.schemas.location import GridSlotEnsureRequest
+from app.core.database import db_timestamp, normalize_utc
 from app.services.document_ocr_service import _OCR_LOCK, get_shared_rapidocr
+from app.services.llm_client import invoke_provider_json, resolve_provider
 from app.services.location_service import _GRID_SLOT_LOCK, location_service
 from app.services.photo_service import photo_service
-from app.services.vision_service import _extract_json_object, _validate_model_name, vision_service
 
 _GENERIC_NAME_RE = re.compile(r"^(drawer|bin|shelf|compartment|cubby|slot)\s+\d+$", re.IGNORECASE)
 _COORD_NAME_RE = re.compile(r"^[A-Z]{1,2}\d+(?:[\u2013\u2014\-][A-Z]{1,2}\d+)?$", re.IGNORECASE)
 _DIGIT_TOKEN_RE = re.compile(r"[a-zA-Z]*\d+[a-zA-Z0-9.\-]*")
 
 
-def _as_utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-
-
-def _db_ts(db: Session, dt: datetime) -> datetime:
-    utc_dt = _as_utc(dt)
-    if db.get_bind().dialect.name == "sqlite":
-        return utc_dt.replace(tzinfo=None)
-    return utc_dt
+_as_utc = normalize_utc
+_db_ts = db_timestamp
 
 
 def _col_to_letter(col: int) -> str:
@@ -430,61 +424,27 @@ async def _call_vision_label_batch(
     sheet_bytes = await anyio.to_thread.run_sync(_build_contact_sheet, cells, 2)
     b64_data = base64.b64encode(sheet_bytes).decode("utf-8")
 
-    selected = (provider or settings.VISION_PROVIDER or "").strip().lower()
-    gemini_key = vision_service._effective_gemini_key()
-    openai_key = vision_service._effective_openai_key()
-    if not selected or selected == "auto":
-        selected = "gemini" if gemini_key else ("openai" if openai_key else "local")
+    selected, gemini_key, openai_key = resolve_provider(provider)
+    if selected == "gemini" and not gemini_key:
+        return {}, "unavailable"
+    if selected == "openai" and not openai_key:
+        return {}, "unavailable"
+    if selected == "local" and not settings.ALLOW_LOCAL_OLLAMA:
+        return {}, "unavailable"
 
-    parsed: Dict[str, Any] = {}
-    engine_label = selected
     try:
-        if selected == "gemini":
-            if not gemini_key:
-                return {}, "unavailable"
-            safe_model = _validate_model_name(model or settings.GEMINI_VISION_MODEL, "gemini")
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent"
-            payload = vision_service._build_gemini_payload(_LABEL_BATCH_PROMPT, b64_data, "image/jpeg")
-            async with httpx.AsyncClient(timeout=45.0) as client:
-                resp = await client.post(url, json=payload, headers={"x-goog-api-key": gemini_key})
-            if resp.status_code != 200:
-                return {}, "fallback"
-            raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = _extract_json_object(raw_text)
-            engine_label = f"gemini:{safe_model}"
-        elif selected == "openai":
-            if not openai_key:
-                return {}, "unavailable"
-            safe_model = _validate_model_name(model or settings.OPENAI_VISION_MODEL, "openai")
-            payload = vision_service._build_openai_payload(_LABEL_BATCH_PROMPT, safe_model, b64_data, "image/jpeg")
-            headers = {"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"}
-            async with httpx.AsyncClient(timeout=45.0) as client:
-                resp = await client.post("https://api.openai.com/v1/chat/completions", json=payload, headers=headers)
-            if resp.status_code != 200:
-                return {}, "fallback"
-            raw_text = resp.json()["choices"][0]["message"]["content"]
-            parsed = _extract_json_object(raw_text)
-            engine_label = f"openai:{safe_model}"
-        else:
-            if not settings.ALLOW_LOCAL_OLLAMA:
-                return {}, "unavailable"
-            safe_model = _validate_model_name(vision_service._effective_ollama_model(model), "local")
-            ollama_url = vision_service._effective_ollama_url()
-            payload = vision_service._build_ollama_chat_payload(
-                model=safe_model,
-                prompt=_LABEL_BATCH_PROMPT,
-                images=[b64_data],
-                num_predict=2048,
-                temperature=0.1,
-            )
-            async with httpx.AsyncClient(timeout=90.0) as client:
-                resp = await client.post(f"{ollama_url}/api/chat", json=payload)
-            if resp.status_code != 200:
-                return {}, "fallback"
-            resp_data = resp.json()
-            raw_text = (resp_data.get("message") or {}).get("content") or resp_data.get("response") or ""
-            parsed = _extract_json_object(raw_text)
-            engine_label = f"ollama:{safe_model}"
+        res = await invoke_provider_json(
+            prompt=_LABEL_BATCH_PROMPT,
+            provider=selected,
+            model=model,
+            images=[(b64_data, "image/jpeg")],
+            num_predict=2048,
+            temperature=0.1,
+            cloud_timeout=45.0,
+            ollama_timeout=90.0,
+        )
+        parsed = res.parsed
+        engine_label = f"{'ollama' if res.provider == 'local' else res.provider}:{res.model}"
     except BadRequestError:
         raise
     except (httpx.RequestError, httpx.TimeoutException, ConnectionError, OSError) as exc:

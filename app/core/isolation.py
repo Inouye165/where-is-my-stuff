@@ -32,7 +32,10 @@ _SAFE_UNSET_ENV_KEYS = (
 _WINDOWS_UNC_PREFIX = "\\\\?\\"
 _SQLITE_SCHEME_RE = re.compile(r"^sqlite(?:\+[a-z0-9_]+)?://(.*)$", re.IGNORECASE)
 _WINDOWS_DRIVE_SLASH_RE = re.compile(r"^/([A-Za-z]:[/\\].*)$")
-_LOOPBACK_ADMIN_SHARE_RE = re.compile(r"^\\\\(?:localhost|127\.0\.0\.1)\\([A-Za-z])\$([\\/].*)?$", re.IGNORECASE)
+_LOOPBACK_ADMIN_SHARE_RE = re.compile(
+    r"^(?:\\\\\?\\unc\\|\\\\)(?:localhost|127\.0\.0\.1)\\([A-Za-z])\$([\\/].*)?$",
+    re.IGNORECASE,
+)
 _FILE_URI_PREFIX_RE = re.compile(r"^file://(?:localhost)?(/.*)$", re.IGNORECASE)
 _FILE_PLAIN_PREFIX_RE = re.compile(r"^file:(.*)$", re.IGNORECASE)
 
@@ -163,6 +166,9 @@ def validate_isolated_paths(
     log_dir: Optional[str | Path],
     database_url: Optional[str] = None,
     upload_dir: Optional[str | Path] = None,
+    originals_dir: Optional[str | Path] = None,
+    thumbnails_dir: Optional[str | Path] = None,
+    attachments_dir: Optional[str | Path] = None,
     backup_dir: Optional[str | Path] = None,
     certs_dir: Optional[str | Path] = None,
     env_file: Optional[str | Path] = None,
@@ -182,6 +188,12 @@ def validate_isolated_paths(
     _assert_not_forbidden("LOG_DIR", log_dir, roots)
     if upload_dir is not None:
         _assert_not_forbidden("UPLOAD_DIR", upload_dir, roots)
+    if originals_dir is not None:
+        _assert_not_forbidden("ORIGINALS_DIR", originals_dir, roots)
+    if thumbnails_dir is not None:
+        _assert_not_forbidden("THUMBNAILS_DIR", thumbnails_dir, roots)
+    if attachments_dir is not None:
+        _assert_not_forbidden("ATTACHMENTS_DIR", attachments_dir, roots)
     if backup_dir is not None:
         _assert_not_forbidden("BACKUP_DIR", backup_dir, roots)
     if certs_dir is not None:

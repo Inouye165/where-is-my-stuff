@@ -14,15 +14,21 @@ from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Receive, Scope, Send
 from app.api import auth, documents, items, label_scan, locations, photos, search, system, unit_setup
 from app.core.config import settings
-from app.core.database import engine, get_db
+from app.core.database import engine, get_db, session_scope
 from app.core.exceptions import BadRequestError, NotFoundError, register_exception_handlers
 from app.core.logging_config import configure_logging, install_global_exception_logging, logger
 from app.core.middleware import RequestContextMiddleware, SecurityAndRateLimitMiddleware
 from app.core.network import get_lan_ip, validate_http_url
-from app.core.security import is_auth_enabled
+from app.core.security import is_auth_enabled, register_auth_hooks
 from app.db.backup import backup_service
 from app.db.migrations import run_migrations
-from app.services.auth_session_service import load_revocations_from_engine
+from app.services.auth_session_service import (
+    bind_auth_engine,
+    get_active_user_role,
+    is_token_revoked,
+    load_revocations_from_engine,
+)
+from app.services.inventory_service import inventory_service
 from app.services.unit_setup_service import unit_setup_service
 
 
@@ -105,13 +111,22 @@ class FrontendStaticFiles(StaticFiles):
 
 
 def create_app() -> FastAPI:
+    from PIL import Image
+
     mimetypes.add_type("image/webp", ".webp")
     mimetypes.add_type("application/manifest+json", ".webmanifest")
+    Image.MAX_IMAGE_PIXELS = settings.MAX_IMAGE_PIXELS
     settings.init_directories()
+    bind_auth_engine(engine)
+    register_auth_hooks(
+        is_token_revoked_fn=is_token_revoked,
+        get_active_user_role_fn=get_active_user_role,
+        unit_setup_authorize_fn=unit_setup_service.is_setup_token_authorized_for_request,
+    )
     uploads_mount = SafeUploadsStaticFiles(directory=str(settings.UPLOAD_DIR))
 
     @asynccontextmanager
-    async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(_app_instance: FastAPI) -> AsyncIterator[None]:
         configure_logging()
         install_global_exception_logging()
         loop = asyncio.get_running_loop()
@@ -133,6 +148,7 @@ def create_app() -> FastAPI:
         uploads_mount.directory = str(settings.UPLOAD_DIR)
         uploads_mount.all_directories = [str(settings.UPLOAD_DIR)]
         version = run_migrations(engine)
+        bind_auth_engine(engine)
         load_revocations_from_engine(engine)
         if is_auth_enabled() and (settings.WIMS_AUTH_MODE or "pin").strip().lower() != "accounts":
             pin_val = (settings.WIMS_ACCESS_PIN or "").strip()
@@ -185,6 +201,35 @@ def create_app() -> FastAPI:
 
             backup_task = asyncio.create_task(_auto_backup_loop())
 
+        trash_purge_task: Optional[asyncio.Task[None]] = None
+        if settings.TRASH_AUTO_PURGE_ENABLED:
+            async def _auto_trash_purge_loop() -> None:
+                while True:
+                    try:
+                        def _purge_batch() -> dict:
+                            with session_scope(engine) as purge_db:
+                                return inventory_service.purge_expired_trash(
+                                    purge_db,
+                                    retention_days=settings.TRASH_RETENTION_DAYS,
+                                    batch_limit=200,
+                                )
+
+                        result = await anyio.to_thread.run_sync(_purge_batch)
+                        if result.get("purged_count"):
+                            logger.info(
+                                "Auto-purged %d expired item(s) from Trash (retention=%d days, remaining=%d).",
+                                result["purged_count"],
+                                result["retention_days"],
+                                result["remaining_expired"],
+                            )
+                        sleep_s = 60.0 if result.get("remaining_expired", 0) > 0 else 86400.0
+                    except Exception as exc:
+                        logger.warning("Scheduled Trash expiration sweep failed: %s", exc)
+                        sleep_s = 3600.0
+                    await asyncio.sleep(sleep_s)
+
+            trash_purge_task = asyncio.create_task(_auto_trash_purge_loop())
+
         clean_exit = True
         try:
             yield
@@ -193,6 +238,10 @@ def create_app() -> FastAPI:
             logger.exception("WIMS server encountered an unhandled error")
             raise
         finally:
+            if trash_purge_task is not None:
+                trash_purge_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await trash_purge_task
             if backup_task is not None:
                 backup_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -271,6 +320,46 @@ def create_app() -> FastAPI:
             return application.openapi_schema
         schema = default_openapi()
         comps = schema.setdefault("components", {})
+        schemas = comps.setdefault("schemas", {})
+        schemas.setdefault(
+            "ErrorDetail",
+            {
+                "title": "ErrorDetail",
+                "type": "object",
+                "required": ["code", "message"],
+                "properties": {
+                    "code": {"type": "string"},
+                    "message": {"type": "string"},
+                    "request_id": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                },
+            },
+        )
+        schemas.setdefault(
+            "ErrorResponse",
+            {
+                "title": "ErrorResponse",
+                "type": "object",
+                "required": ["detail", "error"],
+                "properties": {
+                    "detail": {"type": "string"},
+                    "error": {"$ref": "#/components/schemas/ErrorDetail"},
+                },
+            },
+        )
+        schemas.setdefault(
+            "ValidationErrorResponse",
+            {
+                "title": "ValidationErrorResponse",
+                "type": "object",
+                "required": ["detail", "error"],
+                "properties": {
+                    "detail": {"type": "array", "items": {"type": "object"}},
+                    "error": {"$ref": "#/components/schemas/ErrorDetail"},
+                },
+            },
+        )
+        err_ref = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        val_err_ref = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/ValidationErrorResponse"}}}}
         sec_schemes = comps.setdefault("securitySchemes", {})
         sec_schemes.setdefault(
             "BearerAuth",
@@ -301,20 +390,38 @@ def create_app() -> FastAPI:
                 ),
             },
         )
-        public_paths = {"/api/v1/health", "/api/v1/auth/status", "/api/v1/auth/login", "/api/v1/auth/register"}
+        from app.core.security import _PUBLIC_API_PATHS
+
         for path_key, path_item in (schema.get("paths") or {}).items():
             if not isinstance(path_item, dict):
                 continue
             for method_key, op in path_item.items():
                 if method_key.lower() not in {"get", "post", "put", "patch", "delete"} or not isinstance(op, dict):
                     continue
-                if path_key in public_paths:
+                if not op.get("summary"):
+                    op_id = str(op.get("operationId") or f"{method_key} {path_key}")
+                    op["summary"] = op_id.replace("_", " ").capitalize()
+                responses = op.setdefault("responses", {})
+                # Strip empty placeholder application/json on binary responses
+                resp_200 = responses.get("200")
+                if isinstance(resp_200, dict) and isinstance(resp_200.get("content"), dict):
+                    c200 = resp_200["content"]
+                    if len(c200) > 1 and c200.get("application/json", {}).get("schema") == {}:
+                        c200.pop("application/json", None)
+                if path_key in _PUBLIC_API_PATHS:
                     op.setdefault("security", [])
                 else:
                     op.setdefault(
                         "security",
                         [{"SessionCookie": []}, {"BearerAuth": []}, {"WimsTokenHeader": []}],
                     )
+                    responses.setdefault("401", {"description": "Authentication required.", **err_ref})
+                if "{" in path_key:
+                    responses.setdefault("404", {"description": "Resource not found.", **err_ref})
+                for code in ("400", "401", "403", "404", "409", "412"):
+                    if isinstance(responses.get(code), dict) and "content" not in responses[code]:
+                        responses[code].update(err_ref)
+                responses["422"] = {"description": "Validation error.", **val_err_ref}
         application.openapi_schema = schema
         return schema
 

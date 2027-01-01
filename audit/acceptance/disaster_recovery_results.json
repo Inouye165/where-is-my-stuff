@@ -1,0 +1,92 @@
+{
+  "started_at": "2026-12-31T20:59:44.177213+00:00",
+  "finished_at": "2026-12-31T20:59:55.163977+00:00",
+  "backup_filename": "inventory_full_backup_20261231T205947Z_0ea38f.zip",
+  "backup_size_bytes": 152538,
+  "verify_only_ok": true,
+  "restore_ok": true,
+  "db_row_parity": true,
+  "upload_files_checked": 24,
+  "uploads_sha256_parity": true,
+  "rebuild_search_index": {
+    "engine": "sqlite_fts5",
+    "rebuilt": true,
+    "indexed_items": 294
+  },
+  "search_esp32_ok": true,
+  "summary_before_post_dr": {
+    "total_items": 294,
+    "trashed_items": 6,
+    "categories": [
+      {
+        "name": "Cables",
+        "count": 29
+      },
+      {
+        "name": "Capacitors",
+        "count": 29
+      },
+      {
+        "name": "Diodes",
+        "count": 29
+      },
+      {
+        "name": "Fasteners",
+        "count": 29
+      },
+      {
+        "name": "Hardware",
+        "count": 33
+      },
+      {
+        "name": "Microcontrollers",
+        "count": 29
+      },
+      {
+        "name": "Power",
+        "count": 29
+      },
+      {
+        "name": "Resistors",
+        "count": 30
+      },
+      {
+        "name": "SBC",
+        "count": 1
+      },
+      {
+        "name": "Sensors",
+        "count": 29
+      },
+      {
+        "name": "Tools",
+        "count": 27
+      }
+    ]
+  },
+  "trash_total_before_restore": 6,
+  "post_recovery_create_and_edit_ok": true,
+  "browser_trash_modal_ok": true,
+  "browser_console_errors": [],
+  "integrity_after_restore": {
+    "integrity_ok": true,
+    "integrity_raw": [
+      "ok"
+    ],
+    "foreign_key_violations": 0,
+    "live_items": 294,
+    "trashed_items": 6,
+    "locations": 74
+  },
+  "integrity_after_post_writes": {
+    "integrity_ok": true,
+    "integrity_raw": [
+      "ok"
+    ],
+    "foreign_key_violations": 0,
+    "live_items": 296,
+    "trashed_items": 5,
+    "locations": 74
+  },
+  "all_passed": true
+}

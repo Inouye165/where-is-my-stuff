@@ -322,6 +322,4 @@ export function initDialogA11y(doc = typeof document !== 'undefined' ? document 
   }
 }
 
-export function _resetDialogStackForTests() {
-  openDialogStack.length = 0;
-}
+

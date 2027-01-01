@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wims-shell-v78';
+const CACHE_NAME = 'wims-shell-v81';
 const NEVER_CACHE_PATHS = new Set(['/docs', '/redoc', '/openapi.json', '/docs/oauth2-redirect']);
 const APP_SHELL_URLS = [
   '/',
@@ -37,8 +37,10 @@ const APP_SHELL_URLS = [
   '/js/photo-editor.js',
   '/js/rapid-entry-modal.js',
   '/js/router.js',
+  '/js/shared-utils.js',
   '/js/state.js',
   '/js/theme-init.js',
+  '/js/trash-modal.js',
   '/js/unit-setup-wizard.js',
   '/js/unit-view.js',
   '/js/unsaved-guard.js',

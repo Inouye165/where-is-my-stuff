@@ -1,0 +1,102 @@
+{
+  "started_at": "2026-12-31T20:52:08.103152+00:00",
+  "finished_at": "2026-12-31T20:52:20.157391+00:00",
+  "isolated_root": "C:\\Users\\Ron\\AppData\\Local\\Temp\\wims_s6b_conc_e0h6i1ei",
+  "tiers": [
+    {
+      "user_count": 1,
+      "elapsed_s": 0.5,
+      "stats": {
+        "requests": 12,
+        "ok": 12,
+        "conflicts_412": 0,
+        "not_found_404": 0,
+        "unexpected": 0
+      },
+      "created_ids_count": 1,
+      "unique_created_ids_count": 1,
+      "sample_errors": [],
+      "passed": true
+    },
+    {
+      "user_count": 2,
+      "elapsed_s": 0.406,
+      "stats": {
+        "requests": 24,
+        "ok": 24,
+        "conflicts_412": 0,
+        "not_found_404": 0,
+        "unexpected": 0
+      },
+      "created_ids_count": 2,
+      "unique_created_ids_count": 2,
+      "sample_errors": [],
+      "passed": true
+    },
+    {
+      "user_count": 5,
+      "elapsed_s": 0.781,
+      "stats": {
+        "requests": 60,
+        "ok": 60,
+        "conflicts_412": 0,
+        "not_found_404": 0,
+        "unexpected": 0
+      },
+      "created_ids_count": 5,
+      "unique_created_ids_count": 5,
+      "sample_errors": [],
+      "passed": true
+    },
+    {
+      "user_count": 10,
+      "elapsed_s": 1.438,
+      "stats": {
+        "requests": 120,
+        "ok": 120,
+        "conflicts_412": 0,
+        "not_found_404": 0,
+        "unexpected": 0
+      },
+      "created_ids_count": 10,
+      "unique_created_ids_count": 10,
+      "sample_errors": [],
+      "passed": true
+    }
+  ],
+  "shared_atomic_counter": {
+    "expected": 18,
+    "actual": 18,
+    "passed": true
+  },
+  "inventory_count_parity": {
+    "expected_live": 525,
+    "actual_summary_live": 525,
+    "actual_sqlite_live": 525,
+    "passed": true
+  },
+  "conflict_and_race_checks": {
+    "etag_conflict_412": true,
+    "delete_during_edit_404": true,
+    "restore_during_nav": true,
+    "session_isolation_and_logout": true,
+    "live_backup_during_active_usage": true,
+    "passed": true
+  },
+  "multitab_playwright": {
+    "multitab_item_visible": true,
+    "console_errors": [],
+    "passed": true
+  },
+  "sqlite_integrity": {
+    "integrity_ok": true,
+    "integrity_raw": [
+      "ok"
+    ],
+    "foreign_key_violations": 0,
+    "live_items": 525,
+    "trashed_items": 3,
+    "locations": 74
+  },
+  "all_passed": true
+}

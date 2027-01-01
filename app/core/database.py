@@ -20,6 +20,13 @@ def normalize_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def db_timestamp(db: Session, value: datetime) -> datetime:
+    utc_dt = normalize_utc(value)
+    if db.get_bind().dialect.name == "sqlite":
+        return utc_dt.replace(tzinfo=None)
+    return utc_dt
+
+
 def format_sqlite_utc(value: datetime) -> str:
     return normalize_utc(value).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S.%f")
 

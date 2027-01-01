@@ -1,0 +1,81 @@
+{
+  "executed_at_utc": "2026-12-31T23:42:44.755821+00:00",
+  "origin_main_sha": "ada16e1ade60efc5ef55a9d6800aaf0dfe878cfe",
+  "rc_sha": "c4f7a48c3c2b7ad411c8a20c761a18b9b72f7cd4",
+  "v12_seed": {
+    "schema_version": 12,
+    "wal_size_bytes": 770472,
+    "photo_sha256": "352cdcb2b47a8f934f8202249d13c982df9ea731771dca713f34375a2de6e9d4",
+    "pdf_sha256": "42371341b41ec9623cc7b262a2d4acb07d04e45e99658d5289d8de65911149be",
+    "env_sha256": "08ba292de46f99aa7ae87bf424ee81ffa0183a515b4a40f2f4af35e872d33400"
+  },
+  "external_backup_zip": "inventory_full_backup_20261231T234238Z_0ae1d9.zip",
+  "external_backup_verify": {
+    "archive": "inventory_full_backup_20261231T234238Z_0ae1d9.zip",
+    "format": "zip",
+    "verified": true,
+    "restored": false,
+    "files_verified": 4,
+    "uploads_restored": false,
+    "has_uploads": true
+  },
+  "upgrade_v12_to_v17": {
+    "upgraded_version": 17,
+    "items_preserved": [
+      "10k Precision Resistor Pack",
+      "ESP32-S3 Dev Board",
+      "WAL Pending Item"
+    ],
+    "locations": 3,
+    "attachments": 1,
+    "location_photos": 1,
+    "fts5_working": true,
+    "trigram_created": true,
+    "integrity_ok": true,
+    "fk_violations": 0,
+    "pre_migration_backup_created": true,
+    "pre_migration_backup_name": "pre_migration_v12_to_v17_20261231T234239Z.db",
+    "pre_migration_backup_valid_v12": true,
+    "pre_migration_backup_scope": "sqlite_database_only_excludes_uploads_env_certs",
+    "rc_boot_check": {
+      "health_status": 200,
+      "schema_version": 17,
+      "search_total": 1,
+      "trash_status": 200
+    }
+  },
+  "rollback_to_v12": {
+    "restore_cli_output": {
+      "archive": "inventory_full_backup_20261231T234238Z_0ae1d9.zip",
+      "format": "zip",
+      "verified": true,
+      "restored": true,
+      "files_verified": 4,
+      "uploads_restored": true,
+      "has_uploads": true,
+      "db_path": "C:\\Users\\Ron\\AppData\\Local\\Temp\\wims_v12_reh_hsint7es\\data\\inventory.db",
+      "uploads_path": "C:\\Users\\Ron\\AppData\\Local\\Temp\\wims_v12_reh_hsint7es\\data\\uploads"
+    },
+    "rolled_back_schema_version": 12,
+    "photo_sha256_match": true,
+    "pdf_sha256_match": true,
+    "env_sha256_match": true,
+    "origin_main_boot_check": {
+      "health_status": 200,
+      "health_body": {
+        "status": "healthy",
+        "database": "ok",
+        "uploads_writable": true,
+        "schema_version": 12,
+        "app_version": "1.1.0"
+      },
+      "items_status": 200,
+      "item_names": [
+        "10k Precision Resistor Pack",
+        "ESP32-S3 Dev Board",
+        "WAL Pending Item"
+      ]
+    }
+  },
+  "passed": true
+}

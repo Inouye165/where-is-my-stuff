@@ -142,9 +142,16 @@ class BackupService:
                 raise
 
             size_bytes = final_path.stat().st_size
-            self._prune_old_backups(target_dir, keep, pattern="inventory_backup_*.db")
             created_at = datetime.now(timezone.utc).isoformat()
             self._record_backup_success(created_at)
+            try:
+                self._prune_old_backups(target_dir, keep, pattern="inventory_backup_*.db", protected=final_path)
+                if keep > 0:
+                    self._prune_old_backups(
+                        target_dir, max(5, keep), pattern="pre_migration_*.db", protected=final_path
+                    )
+            except OSError as exc:
+                logger.warning("Backup %s succeeded but pruning failed: %s", final_path.name, exc)
 
             logger.info("Created SQLite hot backup %s (%d bytes)", final_path.name, size_bytes)
             return {
@@ -253,9 +260,16 @@ class BackupService:
             db_stage_path.unlink(missing_ok=True)
 
         size_bytes = zip_final_path.stat().st_size
-        self._prune_old_backups(target_dir, keep, pattern="inventory_full_backup_*.zip")
         created_at = datetime.now(timezone.utc).isoformat()
         self._record_backup_success(created_at)
+        try:
+            self._prune_old_backups(target_dir, keep, pattern="inventory_full_backup_*.zip", protected=zip_final_path)
+            if keep > 0:
+                self._prune_old_backups(
+                    target_dir, max(5, keep), pattern="pre_migration_*.db", protected=zip_final_path
+                )
+        except OSError as exc:
+            logger.warning("Full backup %s succeeded but pruning failed: %s", zip_final_path.name, exc)
         logger.info("Created full backup archive %s (%d bytes, %d files)", zip_final_path.name, size_bytes, len(manifest_files))
         return {
             "filename": zip_filename,
@@ -422,18 +436,41 @@ class BackupService:
                     "uploads_restored": False,
                 }
             db_target.parent.mkdir(parents=True, exist_ok=True)
-            tmp_db = db_target.parent / f".restore_{uuid.uuid4().hex[:8]}.db.tmp"
+            swap_id = uuid.uuid4().hex[:8]
+            tmp_db = db_target.parent / f".restore_{swap_id}.db.tmp"
+            db_prev = db_target.parent / f".inventory_prev_{swap_id}.db"
+            sidecar_backups: list[tuple[Path, Path]] = []
+            db_swapped = False
+            had_prev_db = False
             try:
                 shutil.copy2(src, tmp_db)
                 if not self._verify_sqlite_file(tmp_db):
                     raise BadRequestError("Staged SQLite database failed integrity check.")
+                if db_target.exists():
+                    shutil.copy2(db_target, db_prev)
+                    had_prev_db = True
                 for sidecar in (Path(f"{db_target}-wal"), Path(f"{db_target}-shm"), Path(f"{db_target}-journal")):
-                    sidecar.unlink(missing_ok=True)
+                    if sidecar.exists():
+                        sc_prev = db_target.parent / f".prev_{swap_id}_{sidecar.name}"
+                        os.replace(sidecar, sc_prev)
+                        sidecar_backups.append((sidecar, sc_prev))
                 os.replace(tmp_db, db_target)
-            finally:
+                db_swapped = True
+                if not self._verify_sqlite_file(db_target):
+                    raise BadRequestError("Restored SQLite database failed integrity check.")
+            except Exception:
                 tmp_db.unlink(missing_ok=True)
-            if not self._verify_sqlite_file(db_target):
-                raise BadRequestError("Restored SQLite database failed integrity check.")
+                if db_swapped and had_prev_db and db_prev.exists():
+                    os.replace(db_prev, db_target)
+                for orig_sc, sc_prev in sidecar_backups:
+                    if sc_prev.exists():
+                        os.replace(sc_prev, orig_sc)
+                db_prev.unlink(missing_ok=True)
+                raise
+            else:
+                db_prev.unlink(missing_ok=True)
+                for _, sc_prev in sidecar_backups:
+                    sc_prev.unlink(missing_ok=True)
             return {
                 "archive": src.name,
                 "format": "db",
@@ -521,6 +558,7 @@ class BackupService:
             db_swapped = False
             uploads_swapped = False
             had_prev_db = False
+            sidecar_backups = []
 
             try:
                 shutil.copy2(staged_db, tmp_db)
@@ -534,12 +572,15 @@ class BackupService:
                 for sub in ("originals", "thumbnails", "attachments"):
                     (uploads_stage_new / sub).mkdir(parents=True, exist_ok=True)
 
-                for sidecar in (Path(f"{db_target}-wal"), Path(f"{db_target}-shm"), Path(f"{db_target}-journal")):
-                    sidecar.unlink(missing_ok=True)
-
                 if db_target.exists():
                     shutil.copy2(db_target, db_prev)
                     had_prev_db = True
+
+                for sidecar in (Path(f"{db_target}-wal"), Path(f"{db_target}-shm"), Path(f"{db_target}-journal")):
+                    if sidecar.exists():
+                        sc_prev = db_target.parent / f".prev_{swap_id}_{sidecar.name}"
+                        os.replace(sidecar, sc_prev)
+                        sidecar_backups.append((sidecar, sc_prev))
 
                 os.replace(tmp_db, db_target)
                 db_swapped = True
@@ -549,9 +590,8 @@ class BackupService:
                 os.replace(uploads_stage_new, uploads_target)
                 uploads_swapped = True
 
-                if uploads_prev.exists():
-                    shutil.rmtree(uploads_prev, ignore_errors=True)
-                db_prev.unlink(missing_ok=True)
+                if not self._verify_sqlite_file(db_target):
+                    raise BadRequestError("Restored SQLite database failed integrity or foreign-key check.")
             except Exception:
                 tmp_db.unlink(missing_ok=True)
                 if uploads_stage_new.exists():
@@ -562,12 +602,17 @@ class BackupService:
                     os.replace(uploads_prev, uploads_target)
                 if db_swapped and had_prev_db and db_prev.exists():
                     os.replace(db_prev, db_target)
-                else:
-                    db_prev.unlink(missing_ok=True)
+                for orig_sc, sc_prev in sidecar_backups:
+                    if sc_prev.exists():
+                        os.replace(sc_prev, orig_sc)
+                db_prev.unlink(missing_ok=True)
                 raise
-
-            if not self._verify_sqlite_file(db_target):
-                raise BadRequestError("Restored SQLite database failed integrity or foreign-key check.")
+            else:
+                if uploads_prev.exists():
+                    shutil.rmtree(uploads_prev, ignore_errors=True)
+                db_prev.unlink(missing_ok=True)
+                for _, sc_prev in sidecar_backups:
+                    sc_prev.unlink(missing_ok=True)
 
             return {
                 "archive": src.name,
@@ -582,23 +627,54 @@ class BackupService:
             }
 
     @staticmethod
-    def _prune_old_backups(backup_dir: Path, max_keep: int, pattern: str = "inventory_backup_*.db") -> None:
+    def _prune_old_backups(
+        backup_dir: Path,
+        max_keep: int,
+        pattern: str = "inventory_backup_*.db",
+        *,
+        protected: Optional[Path] = None,
+    ) -> None:
         if max_keep <= 0:
             return
 
-        def _mtime(p: Path) -> float:
+        pre_mig_re = re.compile(r"^pre_migration_v(\d+)_to_v(\d+)_([0-9TZ]+)\.db$")
+        protected_resolved: Optional[Path] = None
+        if protected is not None:
             try:
-                return p.stat().st_mtime
-            except FileNotFoundError:
-                return 0.0
+                protected_resolved = protected.resolve()
+            except OSError:
+                protected_resolved = protected
+
+        def _sort_key(p: Path) -> tuple[int, int, int, str]:
+            try:
+                mtime_ns = p.stat().st_mtime_ns
+            except OSError:
+                mtime_ns = 0
+            m = pre_mig_re.match(p.name)
+            if m:
+                return (mtime_ns, int(m.group(2)), int(m.group(1)), m.group(3))
+            return (mtime_ns, 0, 0, p.name)
 
         backups = sorted(
-            backup_dir.glob(pattern),
-            key=_mtime,
+            (p for p in backup_dir.glob(pattern) if p.is_file()),
+            key=_sort_key,
             reverse=True,
         )
-        for stale in backups[max_keep:]:
-            stale.unlink(missing_ok=True)
+        kept = 0
+        for candidate in backups:
+            is_protected = False
+            if protected_resolved is not None:
+                try:
+                    is_protected = candidate.resolve() == protected_resolved
+                except OSError:
+                    is_protected = candidate.name == protected_resolved.name
+            if is_protected or kept < max_keep:
+                kept += 1
+                continue
+            try:
+                candidate.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("Failed to prune stale backup %s: %s", candidate.name, exc)
 
 
 backup_service = BackupService()

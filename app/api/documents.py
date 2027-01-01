@@ -89,7 +89,10 @@ async def enhance_document_page(
     return DocumentEnhanceResponse(**data)
 
 
-@router.post("/documents/preview-typeset")
+@router.post(
+    "/documents/preview-typeset",
+    responses={200: {"description": "Typeset PDF preview stream.", "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}}},
+)
 async def preview_typeset_pdf(payload: DocumentTypesetPreviewRequest) -> Response:
     disk_path = photo_service.resolve_safe_upload_path(payload.photo_path)
     if not disk_path.exists() or not disk_path.is_file():
@@ -156,7 +159,10 @@ def create_typeset_from_attachment(
     )
 
 
-@router.get("/items/{item_id}/attachments/{attachment_id}/preview")
+@router.get(
+    "/items/{item_id}/attachments/{attachment_id}/preview",
+    responses={200: {"description": "Rotated PDF preview stream.", "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}}},
+)
 def preview_rotated_item_attachment(
     item_id: int,
     attachment_id: int,

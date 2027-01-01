@@ -8,6 +8,7 @@ import { renderSlotCarouselHtml, scrollSlotCarousel, syncAllSlotCarousels, syncS
 import { getGridInlineEditState } from './compartment-actions.js';
 import { confirmAction, dataArgsAttr, escapeHtml, pluralize, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
 import { lucideIcon } from './icons.js';
+import { renderCurrentWorkspace } from './router.js';
 import { getSubtreeItems, isUnknownPlaceholder, loadAllData, state } from './state.js';
 import { guardNavigation, registerGridUnsavedHooks } from './unsaved-guard.js';
 
@@ -824,14 +825,14 @@ export function isInlineGridEditing(unitId) {
 export function cancelInlineGridDesigner() {
   guardNavigation(() => {
     discardGridDesigner();
-    window.renderCurrentWorkspace?.();
+    renderCurrentWorkspace();
   });
 }
 
 export function openInlineGridDesigner(unitId, initialRows = null, initialCols = null) {
   initDesignerState(unitId, initialRows, initialCols);
   designer.isInline = true;
-  window.renderCurrentWorkspace?.();
+  renderCurrentWorkspace();
 }
 
 export function renderInlineGridDesignerHtml() {

@@ -51,8 +51,6 @@ class PhotoService:
         self._inflight_refs: dict[str, int] = {}
         self._uploads_bytes_lock = threading.Lock()
         self._uploads_bytes_cache: Optional[tuple[Path, tuple[int, int, int, int], int, float]] = None
-        Image.MAX_IMAGE_PIXELS = settings.MAX_IMAGE_PIXELS
-        settings.init_directories()
 
     def register_pending_reference(self, db: Session, photo_url: Optional[str]) -> None:
         """Mark a photo as referenced by an uncommitted transaction so concurrent cleanup keeps the file."""
@@ -856,17 +854,6 @@ class PhotoService:
                 effective_min_age_hours,
             )
         return summary
-
-    def delete_attachment_files(self, db: Session, file_path: Optional[str], thumbnail_path: Optional[str] = None) -> None:
-        if not file_path or not file_path.startswith("/uploads/"):
-            return
-        self.cleanup_unreferenced_photo(db, file_path)
-        if (
-            thumbnail_path
-            and thumbnail_path.startswith("/uploads/")
-            and not file_path.startswith("/uploads/originals/")
-        ):
-            self.cleanup_unreferenced_photo(db, thumbnail_path)
 
 
 photo_service = PhotoService()

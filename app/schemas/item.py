@@ -153,8 +153,15 @@ class ItemRead(BaseModel):
     location_full_path: Optional[str] = None
     location_breadcrumbs: List[Breadcrumb] = Field(default_factory=list)
     location_photos: Optional[LocationPhotos] = Field(default_factory=LocationPhotos)
+    restored_to_unassigned: bool = False
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ItemQuantityDeltaRequest(BaseModel):
+    delta: int = Field(..., ge=-1_000_000, le=1_000_000)
+    note: Optional[str] = Field(default=None, max_length=250)
+    expected_updated_at: Optional[UTCDateTime] = None
 
 
 class ItemPageResponse(BaseModel):
@@ -172,16 +179,29 @@ class CategoryCount(BaseModel):
 
 class InventorySummaryResponse(BaseModel):
     total_items: int
+    trashed_items: int = 0
     categories: List[CategoryCount] = Field(default_factory=list)
 
 
 class TrashedItemRead(ItemRead):
     deleted_at: Optional[UTCDateTime] = None
+    deleted_from_path: Optional[str] = None
+    original_location_exists: bool = False
+    days_remaining: Optional[int] = None
 
 
 class ItemTrashResponse(BaseModel):
     items: List[TrashedItemRead] = Field(default_factory=list)
     total: int
+    retention_days: int = 30
+    auto_purge_enabled: bool = False
+
+
+class TrashPurgeResponse(BaseModel):
+    purged_count: int
+    remaining_expired: int
+    retention_days: int
+    cutoff_at: UTCDateTime
 
 
 class ItemAttachmentRead(BaseModel):

@@ -219,9 +219,4 @@ def test_document_studio_js_registered_and_valid_syntax():
     static_dir = Path(__file__).resolve().parent.parent / "app" / "static"
     sw_src = (static_dir / "sw.js").read_text(encoding="utf-8")
     assert "/js/document-studio.js" in sw_src
-
-    node_exe = shutil.which("node")
-    if node_exe:
-        for js_rel in ("document-studio.js", "views.js", "app.js", "capture-page.js"):
-            proc = subprocess.run([node_exe, "--check", str(static_dir / "js" / js_rel)], capture_output=True, text=True)
-            assert proc.returncode == 0, f"Syntax error in {js_rel}:\n{proc.stderr}"
+    # JS syntax checking is consolidated in test_phase10_batch3_reliability.py (TEST-08).

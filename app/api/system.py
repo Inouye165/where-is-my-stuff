@@ -137,7 +137,18 @@ def list_system_backups() -> BackupStatusResponse:
     )
 
 
-@router.get("/system/backups/{filename}")
+@router.get(
+    "/system/backups/{filename}",
+    responses={
+        200: {
+            "description": "Downloadable backup archive (.zip or .db).",
+            "content": {
+                "application/zip": {"schema": {"type": "string", "format": "binary"}},
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}},
+            },
+        }
+    },
+)
 def download_system_backup(filename: str) -> FileResponse:
     file_path = backup_service.resolve_backup_file(filename)
     log_security_event("backup_downloaded", filename=file_path.name)

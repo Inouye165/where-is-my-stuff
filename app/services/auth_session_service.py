@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import secrets
-import sys
 import threading
 import time
 from typing import Optional
@@ -10,7 +9,7 @@ from sqlalchemy import delete, func, inspect, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.core.database import acquire_write_lock
+from app.core.database import acquire_write_lock, db_timestamp, normalize_utc
 from app.core.exceptions import AppError, BadRequestError, ConflictError, NotFoundError
 from app.models.session import AuthSessionRecord, UserRecord
 
@@ -22,23 +21,17 @@ _BOUND_ENGINE: Optional[Engine] = None
 _MAX_REVOKED_CACHE = 20_000
 
 
+def bind_auth_engine(engine: Optional[Engine]) -> None:
+    global _BOUND_ENGINE
+    _BOUND_ENGINE = engine
+
+
 def get_auth_engine() -> Optional[Engine]:
-    main_mod = sys.modules.get("app.main")
-    eng = getattr(main_mod, "engine", None) if main_mod is not None else None
-    if isinstance(eng, Engine):
-        return eng
     return _BOUND_ENGINE
 
 
-def _as_utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-
-
-def _db_ts(db: Session, dt: datetime) -> datetime:
-    utc_dt = _as_utc(dt)
-    if db.get_bind().dialect.name == "sqlite":
-        return utc_dt.replace(tzinfo=None)
-    return utc_dt
+_as_utc = normalize_utc
+_db_ts = db_timestamp
 
 
 def token_hash(token: str) -> str:

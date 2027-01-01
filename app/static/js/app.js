@@ -35,7 +35,13 @@ import {
 } from './dom.js';
 import { allowUnloadOnce, closeScanAbortOnScrim, hasAnyUnsavedChanges, initUnsavedGuard, resolveScanAbortPrompt, resolveUnsavedPrompt } from './unsaved-guard.js';
 import { closeUnitSetupWizard, launchMobileUnitSetup, openExistingUnitCaptureWizard, openUnitSetupWizard } from './unit-setup-wizard.js';
-import { closeLabelScanModal, openLabelScanModal } from './label-scan.js';
+import { openLabelScanModal, closeLabelScanModal } from './label-scan.js';
+import {
+  loadTrashItems,
+  openTrashModal,
+  permanentlyDeleteTrashedItem,
+  restoreTrashedItem,
+} from './trash-modal.js';
 import { openConvertItemToBoxModal, openMoveBoxModal, submitConvertItemToBox, submitMoveBox } from './box-actions.js';
 import {
   closeDocumentStudioModal,
@@ -159,6 +165,7 @@ import {
   handleGridSlotDropOnEmpty,
   handleGridSlotDropOnSlot,
   openInlineGridDesigner,
+  renderContainerGridHtml,
   removeSelectedDesignerSlot,
   nudgeSelectedDesignerSlot,
   resizeSelectedDesignerSlot,
@@ -206,6 +213,7 @@ import {
   navToNeedsHome,
   navToRoom,
   navToStorageUnit,
+  registerRouteViews,
   renderCurrentWorkspace,
   restoreLastScroll,
   saveLastScroll,
@@ -224,6 +232,8 @@ import {
   isMobileOrTabletViewport,
   isPhoneViewport,
   navToTouchCapture,
+  renderTouchCaptureView,
+  resetMobileFindState,
   openMobileNotesModal,
   removePendingTouchPhoto,
   saveLimitedItemRename,
@@ -246,6 +256,14 @@ import {
   clearAllCatalogFilters,
   retryCatalogLoad,
   clearHomeSearch,
+  renderCatalogView,
+  renderDrawerView,
+  renderHomePlacesView,
+  renderNeedsHomeView,
+  renderItemView,
+  renderRoomView,
+  renderStorageUnitView,
+  registerContainerGridRenderer,
   clearUnitQuickSearch,
   closeUnitMoreMenu,
   deleteContainerFromMenu,
@@ -1093,6 +1111,20 @@ async function triggerBackupNow() {
 
 function bootstrapApp() {
   initTheme();
+  registerContainerGridRenderer(renderContainerGridHtml);
+  registerRouteViews({
+    renderCatalogView,
+    renderDrawerView,
+    renderHomePlacesView,
+    renderNeedsHomeView,
+    renderItemView,
+    renderRoomView,
+    renderStorageUnitView,
+    isPhoneViewport,
+    navToTouchCapture,
+    renderTouchCaptureView,
+    resetMobileFindState,
+  });
   registerActions(APP_ACTIONS);
   initDelegatedEvents();
   initKeyboardAndRouter();
@@ -1145,7 +1177,7 @@ export const APP_ACTIONS = {
   chooseAddAction: chooseAddAction,
   applyPlacementChip: applyPlacementChip,
   switchAppTab: switchAppTab,
-  openMoreModal: openMoreModal,
+  openMoreModal: () => openMoreModal(initTheme),
   navToItem: navToItem,
   editItemFromView: editItemFromView,
   deleteItemFromView: deleteItemFromView,
@@ -1490,12 +1522,15 @@ export const APP_ACTIONS = {
   setMobileUnitViewMode: setMobileUnitViewMode,
   handleMobileUnitFilterInput: handleMobileUnitFilterInput,
   clearMobileUnitFilter: clearMobileUnitFilter,
+  openTrashModal: openTrashModal,
+  loadTrashItems: loadTrashItems,
+  restoreTrashedItem: restoreTrashedItem,
+  permanentlyDeleteTrashedItem: permanentlyDeleteTrashedItem,
 };
 
-// Explicit window bindings for console inspection and backwards compatibility
+// Explicit minimal window binding kept only for router post-navigation view sync
 if (typeof window !== 'undefined') {
-  window.syncThemeButtons = initTheme;
-  Object.assign(window, { state }, APP_ACTIONS);
+  window.applyGlobalViewOptions = applyGlobalViewOptions;
 }
 
 if (typeof document !== 'undefined') {

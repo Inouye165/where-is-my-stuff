@@ -15,6 +15,7 @@ import { registerActions } from './events.js';
 import { colToLetter, parseGridConfig } from './grid-designer.js';
 import { lucideIcon } from './icons.js';
 import { compressImageFile } from './photo-compress.js';
+import { renderCurrentWorkspace } from './router.js';
 import { loadAllData, state } from './state.js';
 import { registerModalDirtyCheck } from './unsaved-guard.js';
 
@@ -853,7 +854,7 @@ async function applyReviewedLabels() {
     scanState.busyMessage = '';
     await loadAllData();
     closeLabelScanModal(true);
-    window.renderCurrentWorkspace?.();
+    renderCurrentWorkspace();
     const parts = [`Updated ${pluralize(res.updated_count, 'compartment')}`];
     if (res.created_items_count > 0) parts.push(`${pluralize(res.created_items_count, 'starter item')} added`);
     if (res.skipped_existing_count > 0) parts.push(`${pluralize(res.skipped_existing_count, 'custom name')} kept`);

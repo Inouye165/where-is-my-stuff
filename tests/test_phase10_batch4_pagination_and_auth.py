@@ -10,7 +10,7 @@ from app.core.rate_limit import rate_limiter
 def test_perf05_summary_endpoint_and_paginated_filters(client):
     # Empty inventory
     empty_sum = client.get("/api/v1/items/summary").json()
-    assert empty_sum == {"total_items": 0, "categories": []}
+    assert empty_sum == {"total_items": 0, "trashed_items": 0, "categories": []}
     empty_pg = client.get("/api/v1/items/page?limit=5").json()
     assert empty_pg["items"] == [] and empty_pg["total"] == 0 and empty_pg["has_more"] is False
 

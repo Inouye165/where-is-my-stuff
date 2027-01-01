@@ -69,7 +69,10 @@ def get_capture_session(token: str, db: Session = Depends(get_db, scope="functio
     )
 
 
-@router.get("/capture-sessions/{token}/qr")
+@router.get(
+    "/capture-sessions/{token}/qr",
+    responses={200: {"description": "PNG QR code image.", "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}}},
+)
 def get_capture_session_qr(
     token: str,
     request: Request,

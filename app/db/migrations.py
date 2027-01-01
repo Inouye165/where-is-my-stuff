@@ -556,29 +556,241 @@ def _ensure_sqlite_fts5(conn: Connection, *, recreate_triggers: bool = False) ->
     return True
 
 
-def _ensure_pg_search_gin(conn: Connection) -> bool:
+PG_TSV_SQL = (
+    "("
+    "setweight(to_tsvector('simple', coalesce(items.name, '')), 'A') || "
+    "setweight(to_tsvector('simple', coalesce(items.serial_or_part_number, '')), 'A') || "
+    "setweight(to_tsvector('simple', coalesce(items.category, '')), 'B') || "
+    "setweight(to_tsvector('simple', coalesce(items.tags, '')), 'B') || "
+    "setweight(to_tsvector('simple', coalesce(items.placement, '')), 'C') || "
+    "setweight(to_tsvector('simple', coalesce(items.description, '')), 'D')"
+    ")"
+)
+
+_PG_TSV_INDEX_EXPR = PG_TSV_SQL.replace("items.", "")
+
+
+def _ensure_pg_search_gin(conn: Connection, *, recreate: bool = False) -> bool:
     inspector = inspect(conn)
     if "items" not in inspector.get_table_names():
         return False
+    if recreate:
+        conn.execute(text("DROP INDEX IF EXISTS ix_items_search_tsv_gin"))
+    conn.execute(
+        text(
+            f"CREATE INDEX IF NOT EXISTS ix_items_search_tsv_gin ON items "  # noqa: S608
+            f"USING gin ({_PG_TSV_INDEX_EXPR})"
+        )
+    )
+    return True
+
+
+def sqlite_has_fts5_trigram(conn: Connection) -> bool:
+    if conn.dialect.name != "sqlite" or not sqlite_has_fts5(conn):
+        return False
+    try:
+        with conn.begin_nested():
+            conn.execute(text('CREATE VIRTUAL TABLE IF NOT EXISTS _wims_trigram_probe USING fts5(x, tokenize="trigram")'))
+            conn.execute(text("DROP TABLE IF EXISTS _wims_trigram_probe"))
+        return True
+    except Exception:
+        return False
+
+
+def _ensure_sqlite_fts5_trigram(conn: Connection, *, recreate_triggers: bool = False) -> bool:
+    if not sqlite_has_fts5_trigram(conn):
+        logger.warning("SQLite FTS5 trigram tokenizer unavailable; mid-token search will use ILIKE fallback.")
+        return False
+    inspector = inspect(conn)
+    if "items" not in inspector.get_table_names():
+        return False
+    cols = {c["name"] for c in inspector.get_columns("items")}
+    has_deleted_at = "deleted_at" in cols
     conn.execute(
         text(
             """
-            CREATE INDEX IF NOT EXISTS ix_items_search_tsv_gin ON items
-            USING gin (
-                to_tsvector(
-                    'simple',
-                    coalesce(name, '') || ' ' ||
-                    coalesce(serial_or_part_number, '') || ' ' ||
-                    coalesce(category, '') || ' ' ||
-                    coalesce(tags, '') || ' ' ||
-                    coalesce(placement, '') || ' ' ||
-                    coalesce(description, '')
-                )
+            CREATE VIRTUAL TABLE IF NOT EXISTS items_fts_trigram USING fts5(
+                name,
+                description,
+                category,
+                tags,
+                serial_or_part_number,
+                placement,
+                content='items',
+                content_rowid='id',
+                tokenize="trigram"
             )
             """
         )
     )
+    if recreate_triggers:
+        conn.execute(text("DROP TRIGGER IF EXISTS items_trigram_ai"))
+        conn.execute(text("DROP TRIGGER IF EXISTS items_trigram_ad"))
+        conn.execute(text("DROP TRIGGER IF EXISTS items_trigram_au"))
+    if has_deleted_at:
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS items_trigram_ai AFTER INSERT ON items WHEN new.deleted_at IS NULL BEGIN
+                    INSERT INTO items_fts_trigram(rowid, name, description, category, tags, serial_or_part_number, placement)
+                    VALUES (new.id, new.name, new.description, new.category, new.tags, new.serial_or_part_number, new.placement);
+                END
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS items_trigram_ad AFTER DELETE ON items WHEN old.deleted_at IS NULL BEGIN
+                    INSERT INTO items_fts_trigram(items_fts_trigram, rowid, name, description, category, tags, serial_or_part_number, placement)
+                    VALUES ('delete', old.id, old.name, old.description, old.category, old.tags, old.serial_or_part_number, old.placement);
+                END
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS items_trigram_au AFTER UPDATE OF name, description, category, tags, serial_or_part_number, placement, deleted_at ON items BEGIN
+                    INSERT INTO items_fts_trigram(items_fts_trigram, rowid, name, description, category, tags, serial_or_part_number, placement)
+                    SELECT 'delete', old.id, old.name, old.description, old.category, old.tags, old.serial_or_part_number, old.placement
+                    WHERE old.deleted_at IS NULL;
+                    INSERT INTO items_fts_trigram(rowid, name, description, category, tags, serial_or_part_number, placement)
+                    SELECT new.id, new.name, new.description, new.category, new.tags, new.serial_or_part_number, new.placement
+                    WHERE new.deleted_at IS NULL;
+                END
+                """
+            )
+        )
+        conn.execute(text("INSERT INTO items_fts_trigram(items_fts_trigram) VALUES('delete-all')"))
+        conn.execute(
+            text(
+                """
+                INSERT INTO items_fts_trigram(rowid, name, description, category, tags, serial_or_part_number, placement)
+                SELECT id, name, description, category, tags, serial_or_part_number, placement
+                FROM items
+                WHERE deleted_at IS NULL
+                """
+            )
+        )
+    else:
+        conn.execute(text("INSERT INTO items_fts_trigram(items_fts_trigram) VALUES('rebuild')"))
     return True
+
+
+def _ensure_sqlite_integrity_triggers(conn: Connection) -> None:
+    insp = inspect(conn)
+    tables = set(insp.get_table_names())
+    if "items" in tables:
+        item_cols = {c["name"] for c in insp.get_columns("items")}
+        if {"name", "quantity", "status"}.issubset(item_cols):
+            for op in ("INSERT", "UPDATE"):
+                tname = f"trg_items_ck_{op.lower()}"
+                conn.execute(text(f"DROP TRIGGER IF EXISTS {tname}"))
+                conn.execute(
+                    text(
+                        f"""
+                        CREATE TRIGGER {tname} BEFORE {op} ON items
+                        BEGIN
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_items_name_nonblank')
+                            WHERE NEW.name IS NULL OR length(trim(NEW.name)) = 0;
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_items_quantity_nonneg')
+                            WHERE NEW.quantity IS NOT NULL AND NEW.quantity < 0;
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_items_status_valid')
+                            WHERE NEW.status NOT IN ('stored', 'in_use');
+                        END
+                        """
+                    )
+                )
+    if "locations" in tables:
+        loc_cols = {c["name"] for c in insp.get_columns("locations")}
+        if {"name", "grid_row", "grid_col", "grid_rows", "grid_cols", "grid_row_span", "grid_col_span", "parent_id"}.issubset(loc_cols):
+            for op in ("INSERT", "UPDATE"):
+                tname = f"trg_locations_ck_{op.lower()}"
+                conn.execute(text(f"DROP TRIGGER IF EXISTS {tname}"))
+                conn.execute(
+                    text(
+                        f"""
+                        CREATE TRIGGER {tname} BEFORE {op} ON locations
+                        BEGIN
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_locations_name_nonblank')
+                            WHERE NEW.name IS NULL OR length(trim(NEW.name)) = 0;
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_locations_grid_pair')
+                            WHERE (NEW.grid_row IS NULL) != (NEW.grid_col IS NULL);
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_locations_grid_rows_pos')
+                            WHERE NEW.grid_rows IS NOT NULL AND NEW.grid_rows < 1;
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_locations_grid_cols_pos')
+                            WHERE NEW.grid_cols IS NOT NULL AND NEW.grid_cols < 1;
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_locations_grid_row_pos')
+                            WHERE NEW.grid_row IS NOT NULL AND NEW.grid_row < 1;
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_locations_grid_col_pos')
+                            WHERE NEW.grid_col IS NOT NULL AND NEW.grid_col < 1;
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_locations_grid_row_span_pos')
+                            WHERE NEW.grid_row_span IS NOT NULL AND NEW.grid_row_span < 1;
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_locations_grid_col_span_pos')
+                            WHERE NEW.grid_col_span IS NOT NULL AND NEW.grid_col_span < 1;
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_locations_no_self_parent')
+                            WHERE NEW.parent_id IS NOT NULL AND NEW.id IS NOT NULL AND NEW.parent_id = NEW.id;
+                        END
+                        """
+                    )
+                )
+    if "item_attachments" in tables:
+        att_cols = {c["name"] for c in insp.get_columns("item_attachments")}
+        if "size_bytes" in att_cols:
+            for op in ("INSERT", "UPDATE"):
+                tname = f"trg_item_attachments_ck_{op.lower()}"
+                conn.execute(text(f"DROP TRIGGER IF EXISTS {tname}"))
+                conn.execute(
+                    text(
+                        f"""
+                        CREATE TRIGGER {tname} BEFORE {op} ON item_attachments
+                        BEGIN
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: ck_item_attachments_size_nonneg')
+                            WHERE NEW.size_bytes IS NOT NULL AND NEW.size_bytes < 0;
+                        END
+                        """
+                    )
+                )
+
+
+def _ensure_pg_check_constraints(conn: Connection) -> None:
+    insp = inspect(conn)
+    tables = set(insp.get_table_names())
+    specs: List[Tuple[str, str, str]] = []
+    if "items" in tables:
+        specs.extend(
+            [
+                ("items", "ck_items_quantity_nonneg", "quantity IS NULL OR quantity >= 0"),
+                ("items", "ck_items_status_valid", "status IN ('stored', 'in_use')"),
+                ("items", "ck_items_name_nonblank", "length(trim(name)) > 0"),
+            ]
+        )
+    if "locations" in tables:
+        specs.extend(
+            [
+                ("locations", "ck_locations_name_nonblank", "length(trim(name)) > 0"),
+                ("locations", "ck_locations_grid_pair", "(grid_row IS NULL) = (grid_col IS NULL)"),
+                ("locations", "ck_locations_grid_rows_pos", "grid_rows IS NULL OR grid_rows >= 1"),
+                ("locations", "ck_locations_grid_cols_pos", "grid_cols IS NULL OR grid_cols >= 1"),
+                ("locations", "ck_locations_grid_row_pos", "grid_row IS NULL OR grid_row >= 1"),
+                ("locations", "ck_locations_grid_col_pos", "grid_col IS NULL OR grid_col >= 1"),
+                ("locations", "ck_locations_grid_row_span_pos", "grid_row_span IS NULL OR grid_row_span >= 1"),
+                ("locations", "ck_locations_grid_col_span_pos", "grid_col_span IS NULL OR grid_col_span >= 1"),
+                ("locations", "ck_locations_no_self_parent", "parent_id IS NULL OR parent_id != id"),
+            ]
+        )
+    if "item_attachments" in tables:
+        specs.append(("item_attachments", "ck_item_attachments_size_nonneg", "size_bytes >= 0"))
+
+    for tbl, cname, expr in specs:
+        sql = (
+            f"DO $$ BEGIN "  # noqa: S608
+            f"IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{cname}' AND conrelid = '{tbl}'::regclass) THEN "
+            f"ALTER TABLE {tbl} ADD CONSTRAINT {cname} CHECK ({expr}) NOT VALID; "
+            f"END IF; END $$;"
+        )
+        conn.execute(text(sql))
 
 
 def _migration_015_search_indexes_and_query_perf(conn: Connection) -> None:
@@ -668,6 +880,31 @@ def _migration_016_item_soft_delete(conn: Connection) -> None:
         _ensure_sqlite_fts5(conn, recreate_triggers=True)
 
 
+def _migration_017_batch6_trash_search_integrity(conn: Connection) -> None:
+    Base.metadata.create_all(bind=conn)
+    inspector = inspect(conn)
+    tables = set(inspector.get_table_names())
+    if "items" in tables:
+        cols = {c["name"] for c in inspector.get_columns("items")}
+        if "deleted_from_path" not in cols:
+            conn.execute(text("ALTER TABLE items ADD COLUMN deleted_from_path VARCHAR(500)"))
+        fts_required = {"name", "description", "category", "tags", "serial_or_part_number", "placement"}
+        if conn.dialect.name == "sqlite" and fts_required.issubset(cols):
+            _ensure_sqlite_fts5_trigram(conn, recreate_triggers=True)
+        elif conn.dialect.name == "postgresql" and fts_required.issubset(cols):
+            _ensure_pg_search_gin(conn, recreate=True)
+
+    if "idempotency_keys" in tables:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_idempotency_keys_expires_at ON idempotency_keys (expires_at)")
+        )
+
+    if conn.dialect.name == "sqlite":
+        _ensure_sqlite_integrity_triggers(conn)
+    elif conn.dialect.name == "postgresql":
+        _ensure_pg_check_constraints(conn)
+
+
 def is_grid_unique_index_present(bind: Engine | Connection) -> Optional[bool]:
     """Return True if uq_locations_parent_grid_pos exists on locations, False if missing, None if unavailable."""
 
@@ -711,12 +948,13 @@ def rebuild_search_index(bind: Engine | Connection) -> RebuildSearchIndexResult:
     def _run(conn: Connection) -> RebuildSearchIndexResult:
         if conn.dialect.name == "sqlite":
             ok = _ensure_sqlite_fts5(conn, recreate_triggers=True)
+            _ensure_sqlite_fts5_trigram(conn, recreate_triggers=True)
             if not ok:
                 return {"engine": "sqlite_like_fallback", "rebuilt": False, "indexed_items": 0}
             count = int(conn.execute(text("SELECT COUNT(*) FROM items WHERE deleted_at IS NULL")).scalar() or 0)
             return {"engine": "sqlite_fts5", "rebuilt": True, "indexed_items": count}
         if conn.dialect.name == "postgresql":
-            ok = _ensure_pg_search_gin(conn)
+            ok = _ensure_pg_search_gin(conn, recreate=False)
             if not ok:
                 return {"engine": "postgresql_missing_items", "rebuilt": False, "indexed_items": 0}
             conn.execute(text("REINDEX INDEX ix_items_search_tsv_gin"))
@@ -747,6 +985,7 @@ MIGRATIONS: List[MigrationStep] = [
     (14, "014_session_fks_and_utc_timestamps", _migration_014_session_fks_and_utc_timestamps),
     (15, "015_search_indexes_and_query_perf", _migration_015_search_indexes_and_query_perf),
     (16, "016_item_soft_delete", _migration_016_item_soft_delete),
+    (17, "017_batch6_trash_search_integrity", _migration_017_batch6_trash_search_integrity),
 ]
 
 LATEST_SCHEMA_VERSION: int = MIGRATIONS[-1][0]

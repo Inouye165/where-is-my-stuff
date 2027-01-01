@@ -1,0 +1,118 @@
+{
+  "started_at": "2026-12-31T20:53:12.931900+00:00",
+  "finished_at": "2026-12-31T20:53:26.239707+00:00",
+  "total_scenarios": 14,
+  "passed_scenarios": 14,
+  "all_passed": true,
+  "scenarios": [
+    {
+      "name": "terminate_during_write_and_recovery",
+      "passed": true,
+      "elapsed_s": 0.281,
+      "child_ready": true,
+      "uncommitted_ghosts": 0,
+      "integrity": {
+        "integrity_ok": true,
+        "integrity_raw": [
+          "ok"
+        ],
+        "foreign_key_violations": 0,
+        "live_items": 59,
+        "trashed_items": 1,
+        "locations": 74
+      }
+    },
+    {
+      "name": "interrupted_photo_upload",
+      "passed": true,
+      "elapsed_s": 0.719,
+      "status_code": 400,
+      "photo_remained_null": true
+    },
+    {
+      "name": "interrupted_move_rollback",
+      "passed": true,
+      "elapsed_s": 0.078,
+      "origin_preserved": true
+    },
+    {
+      "name": "interrupted_delete_and_restore_rollback",
+      "passed": true,
+      "elapsed_s": 0.062,
+      "del_rolled_back": true,
+      "rest_rolled_back": true
+    },
+    {
+      "name": "app_restart_durability",
+      "passed": true,
+      "elapsed_s": 5.172,
+      "status": 200
+    },
+    {
+      "name": "browser_offline_sw503_and_expired_auth",
+      "passed": true,
+      "elapsed_s": 6.094,
+      "network_offline_detected": true,
+      "network_recovered_status": 200,
+      "stale_cache_recovered": true,
+      "sw_503_app_usable": true,
+      "expired_auth_status": 401,
+      "expired_auth_prompts_login": true
+    },
+    {
+      "name": "interrupted_backup_preserves_last_good",
+      "passed": true,
+      "elapsed_s": 0.219,
+      "interrupted_rejected": true,
+      "last_good_preserved": true
+    },
+    {
+      "name": "corrupt_backup_archive_rejected",
+      "passed": true,
+      "elapsed_s": 0.156,
+      "corrupt_rejected": true
+    },
+    {
+      "name": "unavailable_backup_destination",
+      "passed": true,
+      "elapsed_s": 0.094,
+      "failed_loudly": true
+    },
+    {
+      "name": "simulated_enospc_safe_failure",
+      "passed": true,
+      "elapsed_s": 0.031,
+      "status_code": 507
+    },
+    {
+      "name": "readonly_storage_safe_failure",
+      "passed": true,
+      "elapsed_s": 0.125,
+      "rejected_readonly": true,
+      "source_db_ok": true
+    },
+    {
+      "name": "db_transaction_rollback",
+      "passed": true,
+      "elapsed_s": 0.078,
+      "rows_after_rollback": 0
+    },
+    {
+      "name": "corrupt_fts5_and_trigram_rebuild_recovery",
+      "passed": true,
+      "elapsed_s": 0.094,
+      "engine": "sqlite_fts5",
+      "before_fts": 0,
+      "after_fts": 1,
+      "after_trigram": 1
+    },
+    {
+      "name": "interrupted_migration_rollback_and_recovery",
+      "passed": true,
+      "elapsed_s": 0.109,
+      "crashed_as_expected": true,
+      "version_after_failure": 16,
+      "version_after_recovery": 17
+    }
+  ]
+}

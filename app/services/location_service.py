@@ -590,6 +590,25 @@ class LocationService:
                 loc_path_parts.append(anc_node.name)
                 curr_parent_id = anc_node.parent_id
             loc_path_label = " > ".join(reversed(loc_path_parts))
+            # Preserve former path on soft-deleted items before ON DELETE SET NULL clears location_id.
+            trashed_in_deleted = list(
+                db.execute(
+                    select(Item).where(
+                        Item.location_id.in_(deleted_node_ids),
+                        Item.deleted_at.is_not(None),
+                        Item.deleted_from_path.is_(None),
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if trashed_in_deleted:
+                deleted_snap = cls.build_scoped_snapshot(
+                    db, deleted_node_ids, include_counts=False, include_photos=False
+                )
+                for tit in trashed_in_deleted:
+                    if tit.location_id is not None:
+                        tit.deleted_from_path = (deleted_snap.full_path_for(tit.location_id) or loc_path_label)[:500]
             cls._move_items_with_audit(
                 db,
                 deleted_node_ids,

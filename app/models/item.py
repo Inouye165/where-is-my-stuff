@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
-from sqlalchemy import ForeignKey, Integer, String, Text
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base, UTCDateTimeType, utc_now
 
@@ -11,6 +11,11 @@ if TYPE_CHECKING:
 
 class Item(Base):
     __tablename__ = "items"
+    __table_args__ = (
+        CheckConstraint("quantity IS NULL OR quantity >= 0", name="ck_items_quantity_nonneg"),
+        CheckConstraint("status IN ('stored', 'in_use')", name="ck_items_status_valid"),
+        CheckConstraint("length(trim(name)) > 0", name="ck_items_name_nonblank"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
@@ -39,6 +44,7 @@ class Item(Base):
         UTCDateTimeType(), default=utc_now, onupdate=utc_now, nullable=False, index=True
     )
     deleted_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTimeType(), nullable=True)
+    deleted_from_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
 
     location: Mapped[Optional["Location"]] = relationship("Location", back_populates="items")
     audit_logs: Mapped[List["AuditLog"]] = relationship(
@@ -57,6 +63,9 @@ class Item(Base):
 
 class ItemAttachment(Base):
     __tablename__ = "item_attachments"
+    __table_args__ = (
+        CheckConstraint("size_bytes >= 0", name="ck_item_attachments_size_nonneg"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     item_id: Mapped[int] = mapped_column(
