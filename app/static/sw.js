@@ -91,6 +91,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname === '/sw.js') return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) return;
 
   const isShellAsset =
@@ -109,14 +110,19 @@ self.addEventListener('fetch', (event) => {
         const cacheable = !url.search && !NEVER_CACHE_PATHS.has(url.pathname);
         if (cacheable && res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => { });
+          caches
+            .has(CACHE_NAME)
+            .then((exists) => (exists ? caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)) : undefined))
+            .catch(() => { });
         }
         return res;
       })
       .catch(() =>
         caches.match(req, { ignoreSearch: true }).then((cached) => {
           if (cached) return cached;
-          if (req.mode === 'navigate') return caches.match('/index.html');
+          if (req.mode === 'navigate') {
+            return caches.match('/index.html').then((shell) => shell || new Response('Offline', { status: 503, statusText: 'Offline' }));
+          }
           return new Response('', { status: 504, statusText: 'Offline' });
         })
       )

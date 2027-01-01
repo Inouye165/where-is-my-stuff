@@ -59,9 +59,13 @@ class SelectiveGZipMiddleware:
             ):
                 await self._app(scope, receive, send)
                 return
-            raw_headers = dict(scope.get("headers") or [])
-            accept_enc = raw_headers.get(b"accept-encoding", b"").decode("latin-1").lower()
-            if "gzip" not in accept_enc:
+            enc_parts = [
+                v.decode("latin-1").lower()
+                for k, v in (scope.get("headers") or [])
+                if k.lower() == b"accept-encoding"
+            ]
+            accept_enc = ",".join(enc_parts)
+            if "gzip" not in accept_enc or "gzip;q=0" in accept_enc.replace(" ", ""):
                 await self._app(scope, receive, send)
                 return
         await self._gzip(scope, receive, send)
@@ -259,6 +263,62 @@ def create_app() -> FastAPI:
 
     application.state.asset_version = compute_static_asset_version(static_dir)
     application.state.uploads_static = uploads_mount
+
+    default_openapi = application.openapi
+
+    def _custom_openapi() -> dict:
+        if application.openapi_schema:
+            return application.openapi_schema
+        schema = default_openapi()
+        comps = schema.setdefault("components", {})
+        sec_schemes = comps.setdefault("securitySchemes", {})
+        sec_schemes.setdefault(
+            "BearerAuth",
+            {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Access PIN bearer header (PIN mode only; disabled in accounts mode).",
+            },
+        )
+        sec_schemes.setdefault(
+            "WimsTokenHeader",
+            {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-WIMS-Token",
+                "description": "Access PIN header alternative (PIN mode only; disabled in accounts mode).",
+            },
+        )
+        sec_schemes.setdefault(
+            "SessionCookie",
+            {
+                "type": "apiKey",
+                "in": "cookie",
+                "name": "wims_session",
+                "description": (
+                    "HttpOnly SameSite=Lax session cookie issued by /api/v1/auth/login "
+                    "(or narrowly scoped unit_setup cookie from /api/v1/unit-setup/sessions/{token}/connect)."
+                ),
+            },
+        )
+        public_paths = {"/api/v1/health", "/api/v1/auth/status", "/api/v1/auth/login", "/api/v1/auth/register"}
+        for path_key, path_item in (schema.get("paths") or {}).items():
+            if not isinstance(path_item, dict):
+                continue
+            for method_key, op in path_item.items():
+                if method_key.lower() not in {"get", "post", "put", "patch", "delete"} or not isinstance(op, dict):
+                    continue
+                if path_key in public_paths:
+                    op.setdefault("security", [])
+                else:
+                    op.setdefault(
+                        "security",
+                        [{"SessionCookie": []}, {"BearerAuth": []}, {"WimsTokenHeader": []}],
+                    )
+        application.openapi_schema = schema
+        return schema
+
+    application.openapi = _custom_openapi  # type: ignore[method-assign]
     return application
 
 

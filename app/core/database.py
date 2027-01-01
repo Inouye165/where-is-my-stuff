@@ -7,6 +7,7 @@ from sqlalchemy.engine import Dialect, Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from app.core.config import settings
+from app.core.isolation import is_isolated_mode_enabled, validate_isolated_paths
 
 
 def utc_now() -> datetime:
@@ -91,6 +92,14 @@ def acquire_write_lock(db: Session, lock_name: str = "wims_write") -> None:
             {"lock_name": lock_name},
         )
 
+
+if is_isolated_mode_enabled():
+    validate_isolated_paths(
+        settings.BASE_DIR,
+        data_dir=settings.DATA_DIR,
+        log_dir=settings.LOG_DIR,
+        database_url=settings.DATABASE_URL,
+    )
 
 engine = create_engine(
     settings.DATABASE_URL,

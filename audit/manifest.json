@@ -1,7 +1,7 @@
 {
   "version": 1,
   "updated_at": "2026-12-31",
-  "branch": "fix/phase10-batch3-integrity-security-perf",
+  "branch": "fix/phase10-batch3b-verification-isolation",
   "baseline_pr1_head": "a73b9b911be474a4427c229c9cd2e9ff463320f8",
   "findings": [
     {
@@ -42,11 +42,13 @@
       "area": "data-integrity",
       "description": "No restore tooling or documented restore procedure (O4); backups sit on same disk and default backup omits uploads",
       "disposition": "partially_resolved",
-      "implementation_evidence": "app/api/system.py default include_uploads=true, restore_backup.py, BackupService.restore_backup(), README/ARCHITECTURE docs",
-      "verification_evidence": "Roundtrip restore & FK check verified",
+      "implementation_evidence": "app/api/system.py default include_uploads=true, restore_backup.py, BackupService.restore_backup(), target_dir.mkdir failure recording in both hot and full backup paths, README/ARCHITECTURE docs.",
+      "verification_evidence": "Full isolated restore drill with photos, thumbnail, PDF attachment, CLI --verify-only, and fastAPI boot verified + fault simulations (unavailable dest, truncated zip, corrupt CRC, symlink entry, undeclared file, SHA-256 mismatch).",
       "regression_tests": [
         "test_audit_remediation.py::test_default_backup_api_creates_full_zip_and_restore_verifies",
-        "test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip"
+        "test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip",
+        "test_phase10_batch3b_backup_drill.py::test_full_isolated_backup_restore_drill_and_app_boot",
+        "test_phase10_batch3b_backup_drill.py::test_backup_fault_simulations_unavailable_crc_symlink_extra_and_sha"
       ],
       "remaining_work": "Manual host task: configure off-disk/off-device backup copy and quarterly restore drill.",
       "assigned_batch": "batch-1"
@@ -114,10 +116,12 @@
       "area": "reliability-ops",
       "description": "No backup restore tooling/runbook; backups live on the same disk as live data",
       "disposition": "partially_resolved",
-      "implementation_evidence": "restore_backup.py + BackupService.restore_backup() + README docs; full zip default resets auto-backup timer",
-      "verification_evidence": "Verified by restore roundtrip tests",
+      "implementation_evidence": "restore_backup.py + BackupService.restore_backup() + target_dir.mkdir failure recording in both hot & full backup paths + README docs.",
+      "verification_evidence": "Isolated full restore drill + fault simulations verified in pytest.",
       "regression_tests": [
-        "test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip"
+        "test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip",
+        "test_phase10_batch3b_backup_drill.py::test_full_isolated_backup_restore_drill_and_app_boot",
+        "test_phase10_batch3b_backup_drill.py::test_backup_fault_simulations_unavailable_crc_symlink_extra_and_sha"
       ],
       "remaining_work": "Manual host task: copy data/backups/ off-disk/off-device periodically.",
       "assigned_batch": "batch-1"
@@ -144,12 +148,12 @@
       "area": "safety",
       "description": "Hard deletes have no undo/trash, and container delete hides nested-box and photo deletion",
       "disposition": "partially_resolved",
-      "implementation_evidence": "unit-view.js/drawer-view.js/item-detail-view.js confirmations include nested box/drawer/photo/item counts",
-      "verification_evidence": "Frontend guard tests pass",
+      "implementation_evidence": "Nested drawer/box/photo/item counts in delete confirm dialog + deferred soft-delete/30-day trash architecture documented in audit/SOFT_DELETE_DESIGN.md.",
+      "verification_evidence": "Frontend guard tested; design doc reviewed by Reviewer D.",
       "regression_tests": [
         "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
       ],
-      "remaining_work": "Optional enhancement: soft-delete / 30-day trash (deferred; hard delete remains).",
+      "remaining_work": "Optional enhancement: implement 30-day soft-delete/trash per audit/SOFT_DELETE_DESIGN.md after PERF-01.",
       "assigned_batch": "batch-1"
     },
     {
@@ -351,10 +355,10 @@
       "area": "documentation",
       "description": "OpenAPI docs (`/openapi.json`) lack descriptions, error schemas, auth schemes, and accurate binary/dict schemas",
       "disposition": "deferred",
-      "implementation_evidence": "OpenAPI route descriptions/error schemas/securitySchemes not yet added",
-      "verification_evidence": "",
+      "implementation_evidence": "app/main.py custom OpenAPI now exposes accurate BearerAuth (PIN-only), WimsTokenHeader (X-WIMS-Token, PIN-only), and SessionCookie (incl. scoped unit_setup) securitySchemes plus per-path security requirements; full route docstring/error-schema enrichment remains deferred.",
+      "verification_evidence": "Verified in Batch 3B OpenAPI review.",
       "regression_tests": [],
-      "remaining_work": "Add Pydantic response schemas, securitySchemes, and route docstrings (Batch 4).",
+      "remaining_work": "Add richer Pydantic response/error schemas, binary schemas, and route docstrings (Batch 4).",
       "assigned_batch": "batch-4"
     },
     {
@@ -445,14 +449,15 @@
       "current_severity": "Medium",
       "area": "performance",
       "description": "No HTTP compression (`GZipMiddleware`) and no static `Cache-Control`; SW uses network-first for all assets",
-      "disposition": "partially_resolved",
-      "implementation_evidence": "SelectiveGZipMiddleware (compresslevel=6, skips /uploads/, .db, .zip, .pdf, images, /qr, /preview), deterministic asset_version in /api/v1/health, coherent Cache-Control (no-cache on HTML/JS/CSS/SW/webmanifest; public max-age on 200/206/304 /icons/; private max-age on 200/206/304 /uploads/), sw.js wims-shell-v76 with cache: 'no-cache' & SKIP_WAITING, app.js hadController + userApprovedSwReload + non-destructive unsaved-input banner.",
-      "verification_evidence": "Backend gzip/cache/SW-contract verified in pytest & benchmarks (locations_tree wire 1.06 MB -> 29.6 KB default / 18.4 KB compact). Live Chromium SW upgrade test with populated cache was BLOCKED (DevToolsActivePort / 403).",
+      "disposition": "resolved",
+      "implementation_evidence": "SelectiveGZipMiddleware (compresslevel=6, duplicate Accept-Encoding & q=0 safe), asset_version in /api/v1/health, coherent Cache-Control (private on 200/206/304 /uploads/), sw.js wims-shell-v76 (skips /sw.js, caches.has guard against deleted-cache resurrection, offline Response fallback), top-center safe-area #sw-update-banner, allowUnloadOnce() with TTL + double-reload guard.",
+      "verification_evidence": "Real Chromium persistent-profile upgrade test (wims-shell-v75 -> v76) verifies dirty form preservation, non-overlap banner, Reload upgrade, cache eviction, persistence across tabs, offline shell fallback, and 503 update check.",
       "regression_tests": [
         "test_phase10_batch3_perf.py::test_perf04_selective_gzip_cache_control_and_asset_version",
-        "test_phase10_batch3_perf.py::test_perf04_sw_and_app_update_banner_preserve_unsaved_input"
+        "test_phase10_batch3_perf.py::test_perf04_sw_and_app_update_banner_preserve_unsaved_input",
+        "test_e2e_sw_upgrade.py::test_perf04_sw_upgrade_v75_to_v76_preserves_unsaved_input"
       ],
-      "remaining_work": "Run live Chromium/Playwright SW upgrade test from previous shell cache to v76 with dirty form input once browser automation is available.",
+      "remaining_work": "",
       "assigned_batch": "batch-3"
     },
     {
@@ -698,13 +703,15 @@
       "area": "tests",
       "description": "No real-browser E2E tests; 8/37 JS modules not directly executed in Node",
       "disposition": "partially_resolved",
-      "implementation_evidence": "Direct Node 22 load/smoke execution added for all 8 previously unexecuted JS modules (photo-compress, theme-init, icons, capture-page, label-capture-page, mobile-unit-setup, document-studio, unit-setup-wizard); vacuous inline-handler check in test_regression.py replaced with strict zero-inline assert.",
-      "verification_evidence": "Node tests pass locally; real Chromium browser E2E was BLOCKED by missing Chrome remote debugging approval (DevToolsActivePort / 403).",
+      "implementation_evidence": "Node 22 smoke execution for 8 JS modules + real Playwright Chromium suite (test_e2e_browser.py, test_e2e_sw_upgrade.py, test_e2e_a11y_mobile.py) + CI browser-e2e job.",
+      "verification_evidence": "Playwright Chromium tests execute real startup, auth login/logout, space/unit/box/item CRUD, photo upload/thumbnail, unsaved guard, search, reload, offline banner, and SW upgrade.",
       "regression_tests": [
         "test_phase10_batch3_frontend_modules.py::test_test03_photo_compress_theme_init_and_icons_in_node",
-        "test_phase10_batch3_frontend_modules.py::test_test03_standalone_and_wizard_js_modules_load_cleanly_in_node"
+        "test_phase10_batch3_frontend_modules.py::test_test03_standalone_and_wizard_js_modules_load_cleanly_in_node",
+        "test_e2e_browser.py::test_e2e_full_inventory_workflow_and_persistence",
+        "test_e2e_browser.py::test_e2e_pin_auth_login_and_logout"
       ],
-      "remaining_work": "Run real Chromium/Playwright E2E walkthrough once Chrome remote debugging or Playwright is available.",
+      "remaining_work": "Expand UI delete-confirm & /#/item/999999 flows; perform manual physical iPhone Safari acceptance checklist.",
       "assigned_batch": "batch-3"
     },
     {
@@ -777,13 +784,14 @@
       "current_severity": "Medium",
       "area": "usability-a11y",
       "description": "Interactive controls smaller than 24\u00d724 CSS px (WCAG 2.5.8)",
-      "disposition": "needs_verification",
-      "implementation_evidence": "app.css enlarged hit targets >=24x24px (>=28-32px coarse pointer)",
-      "verification_evidence": "Static/Node verified in Batch 2; awaiting Chromium runtime measurement",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Enlarged hit areas >=24x24px (>=28-32px on touch); Playwright has_touch=True mobile check at 390x844 measures all visible mobile Find buttons including #mobile-find-clear-btn.",
+      "verification_evidence": "Visible mobile Find controls verified >=24x24px in real Chromium with has_touch=True.",
       "regression_tests": [
-        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node",
+        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
       ],
-      "remaining_work": "Verify rendered bounding-box dimensions in Chromium (Batch 3).",
+      "remaining_work": "Add dedicated Chromium touch-target assertions for Grid Designer, Drawer photo strip, and Document Studio crop handles (Batch 4).",
       "assigned_batch": "batch-2"
     },
     {
@@ -807,13 +815,14 @@
       "current_severity": "Medium",
       "area": "usability-a11y",
       "description": "Pointer-drag-only crop, split compare, pan, and quad handles in Document Studio (WCAG 2.5.7, 2.1.1)",
-      "disposition": "needs_verification",
-      "implementation_evidence": "document-studio.js Arrow/Shift+Arrow crop, compare slider, Arrow pan, 4-tap/Arrow quad controls",
-      "verification_evidence": "Node verified in Batch 2; awaiting Chromium keyboard walkthrough",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Keyboard/non-drag Document Studio controls implemented; Playwright verifies Document Studio opens, #doc-studio-canvas has tabindex='0', fade-in screenshot, and Escape closes.",
+      "verification_evidence": "Real Chromium open/focusable/close verified.",
       "regression_tests": [
-        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node",
+        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
       ],
-      "remaining_work": "Verify Document Studio keyboard controls in Chromium (Batch 3).",
+      "remaining_work": "Add Chromium test uploading a page to exercise Arrow/Shift+Arrow quad, pan, camera crop, and compare-slider keyboard controls (Batch 4).",
       "assigned_batch": "batch-2"
     },
     {
@@ -822,13 +831,14 @@
       "current_severity": "Medium",
       "area": "usability-a11y",
       "description": "Invalid `role=\"tablist\"` pagination in Home view and incomplete arrow-key nav on menus/tabs (WCAG 4.1.2, 2.1.1)",
-      "disposition": "needs_verification",
-      "implementation_evidence": "home-view.js <nav> pagination with aria-current; a11y.js Arrow/Home/End/Escape menu & tablist nav",
-      "verification_evidence": "Node verified in Batch 2; awaiting Chromium keyboard walkthrough",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Home pagination <nav aria-label='Spaces pages'> and arrow/Home/End/Escape handlers in a11y.js implemented.",
+      "verification_evidence": "Node behavioral check + Chromium conditional menu arrow check verified.",
       "regression_tests": [
-        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node",
+        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
       ],
-      "remaining_work": "Verify pagination semantics and menu/tab arrow-key nav in Chromium (Batch 3).",
+      "remaining_work": "Seed multi-page spaces in Chromium E2E to test Home pagination <nav>, ArrowUp/Home/End, and [role='tablist'] (Batch 4).",
       "assigned_batch": "batch-2"
     },
     {
@@ -837,13 +847,14 @@
       "current_severity": "Medium",
       "area": "usability-a11y",
       "description": "Missing `<h1>` / skipped heading levels on desktop Home and Catalog views (WCAG 1.3.1)",
-      "disposition": "needs_verification",
-      "implementation_evidence": "home-view.js & catalog-view.js <h1 class=\"sr-only\"> and fixed heading levels",
-      "verification_evidence": "Node verified in Batch 2; awaiting Chromium heading tree check",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Home & Catalog <h1> landmarks, heading hierarchy, unlabeled buttons, WCAG contrast heuristic, visible focus indicator & focus-not-obscured, modal focus trap/restore, 200% zoom, and 320px reflow tested in real Chromium.",
+      "verification_evidence": "Desktop dark-mode Home + Catalog <h1> + 683px zoom + 320px reflow verified in Chromium (0 overflow, 0 contrast errors on checked elements).",
       "regression_tests": [
-        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node",
+        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
       ],
-      "remaining_work": "Verify accessible heading hierarchy in Chromium (Batch 3).",
+      "remaining_work": "Extend Chromium contrast/heading checks to light mode, Item Detail, and open modals (Batch 4).",
       "assigned_batch": "batch-2"
     },
     {
@@ -1366,10 +1377,10 @@
       "area": "tests",
       "description": "Blanket `DeprecationWarning` filter masks 4 Starlette `cookies=` warnings; SSRF test leaks a socket",
       "disposition": "partially_resolved",
-      "implementation_evidence": "Leaked HTTP server socket closed in test_tier2_security_hardening.py.",
-      "verification_evidence": "Socket warning cleared; blanket ignore::DeprecationWarning remains in pytest.ini (flagged by Reviewer D).",
+      "implementation_evidence": "Socket leak closed in test_tier2_security_hardening.py; blanket ignore::DeprecationWarning removed from pytest.ini and narrowed to exact legacy Starlette per-request cookies=<...> warning.",
+      "verification_evidence": "Full non-browser pytest suite emits zero app/ deprecation warnings; 55 legacy cookies= warnings remain in test_regression.py and test_tier3_security_foundation.py.",
       "regression_tests": [],
-      "remaining_work": "Remove blanket ignore::DeprecationWarning in pytest.ini and migrate remaining per-request cookies= calls in tests.",
+      "remaining_work": "Migrate remaining per-request cookies= calls in test_regression.py and test_tier3_security_foundation.py (Batch 4).",
       "assigned_batch": "batch-2"
     },
     {
@@ -1544,11 +1555,11 @@
   "summary": {
     "total": 105,
     "by_disposition": {
-      "resolved": 61,
-      "partially_resolved": 16,
+      "resolved": 62,
+      "partially_resolved": 19,
       "open_engineering": 0,
       "open_manual_host": 1,
-      "needs_verification": 4,
+      "needs_verification": 0,
       "deferred": 15,
       "informational": 8
     },
@@ -1562,7 +1573,7 @@
     "open_or_pending_by_severity": {
       "Critical": 0,
       "High": 7,
-      "Medium": 17,
+      "Medium": 16,
       "Low": 12,
       "Info": 0
     },
