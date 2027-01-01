@@ -63,7 +63,7 @@ jobs:
       - name: Run Playwright Chromium & WebKit E2E, SW upgrade, and accessibility suite
         run: |
           python -c "import playwright.sync_api"
-          pytest tests/test_e2e_browser.py tests/test_e2e_sw_upgrade.py tests/test_e2e_a11y_mobile.py tests/test_e2e_batch4_scaling.py tests/test_e2e_batch6_trash_and_ux.py tests/test_e2e_batch6b_webkit_and_ux.py -v
+          pytest tests/test_e2e_browser.py tests/test_e2e_sw_upgrade.py tests/test_e2e_a11y_mobile.py tests/test_e2e_batch4_scaling.py tests/test_e2e_batch6_trash_and_ux.py tests/test_e2e_batch6b_webkit_and_ux.py tests/test_phase11_endurance_probe_classification.py -v
       - name: Upload browser screenshots
         if: always()
         uses: actions/upload-artifact@v4

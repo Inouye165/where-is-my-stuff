@@ -14,6 +14,21 @@
 
 ---
 
+## Host-Specific Notes (Verified Read-Only 2026-12-31)
+
+- **Available local volumes:**
+  - `D:\` (NTFS Fixed, 156.0 GB free) — hosts `D:\inventory` (do **not** rely on this as your only backup destination).
+  - `C:\` (NTFS Fixed, 253.9 GB free) — separate physical/logical volume; suitable for a fast local staging backup, though still inside the same PC chassis.
+  - `E:\` (FAT32 Removable, 28.7 GB total / 23.4 GB free) — suitable for an immediate **off-disk** copy of WIMS (~180 MB per full backup archive, well under FAT32's 4 GB single-file limit). For true off-device disaster recovery, also store an encrypted copy on a separate NAS, external USB SSD (NTFS/exFAT), or encrypted cloud vault.
+- **Credential strengthening (`SEC-02`):** Replace the 4-digit `WIMS_ACCESS_PIN` in `D:\inventory\.env` with a strong 16+ character passphrase (e.g., generated via password manager) immediately before restarting on v17.
+- **Windows log permissions (`SEC-01`):** `D:\inventory\logs` currently inherits `Authenticated Users:(I)(M)` and `BUILTIN\Users:(I)(RX)`. To restrict access to Administrators, SYSTEM, and the current owner:
+  ```powershell
+  icacls D:\inventory\logs /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "${env:USERNAME}:(OI)(CI)F"
+  ```
+- **Legacy maintenance script (`SAF-01`):** Archive or delete `D:\inventory\clean_and_rebuild_db.py` once you confirm it is no longer needed.
+
+---
+
 ## 1. Pre-Deployment Verification (Read-Only)
 
 ```powershell

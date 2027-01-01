@@ -50,12 +50,8 @@ from scripts.acceptance_common import (  # noqa: E402
     seed_isolated_inventory,
     verify_sqlite_integrity,
 )
-from scripts.win_process_telemetry import (  # noqa: E402
-    WorkerProcessMonitor,
-    get_descendant_pids,
-    get_process_metrics,
-    snapshot_process_table,
-)
+from scripts.endurance_browser_probe import probe_browser_rss_and_console  # noqa: E402
+from scripts.win_process_telemetry import WorkerProcessMonitor  # noqa: E402
 
 TELEMETRY_PATH = REPO_ROOT / "audit" / "acceptance" / "endurance_120m_telemetry.jsonl"
 SUMMARY_PATH = REPO_ROOT / "audit" / "acceptance" / "endurance_120m_summary.json"
@@ -167,61 +163,8 @@ def _series_stats(vals: List[float]) -> Dict[str, Optional[float]]:
 
 
 def _probe_browser_rss_and_console(base_url: str, pin: str) -> Dict[str, Any]:
-    """Run an isolated Chromium check measuring browser process tree memory separately."""
-    try:
-        import os as _os
-        from playwright.sync_api import sync_playwright
-
-        errs: List[str] = []
-        t0 = time.perf_counter()
-        browser_mem: Dict[str, Any] = {"process_count": 0, "rss_sum_mb": None, "private_sum_mb": None}
-        before_pids = set(get_descendant_pids(_os.getpid()))
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            ctx = browser.new_context(viewport={"width": 1280, "height": 800})
-            page = ctx.new_page()
-            page.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
-            page.goto(base_url, wait_until="networkidle", timeout=25000)
-            # Authenticate via synthetic PIN if overlay appears
-            pin_input = page.locator("#wims-pin-input, input[type='password']").first
-            if pin_input.count() > 0 and pin_input.is_visible():
-                pin_input.fill(pin)
-                pin_input.press("Enter")
-                page.wait_for_selector("#home-search-input", timeout=15000)
-            else:
-                page.wait_for_selector("#home-search-input", timeout=15000)
-            page.locator("#home-search-input").fill("10k")
-            page.wait_for_timeout(450)
-            table = snapshot_process_table()
-            new_pids = [pid for pid in get_descendant_pids(_os.getpid(), table) if pid not in before_pids]
-            rss_vals: List[float] = []
-            priv_vals: List[float] = []
-            alive_browser_procs = 0
-            for pid in new_pids:
-                entry = table.get(pid)
-                if entry and any(tok in entry.exe_name.lower() for tok in ("chrom", "headless")):
-                    m = get_process_metrics(pid, table)
-                    if m.alive:
-                        alive_browser_procs += 1
-                        if m.rss_mb is not None:
-                            rss_vals.append(m.rss_mb)
-                        if m.private_mb is not None:
-                            priv_vals.append(m.private_mb)
-            browser_mem = {
-                "process_count": alive_browser_procs,
-                "rss_sum_mb": round(sum(rss_vals), 2) if rss_vals else None,
-                "private_sum_mb": round(sum(priv_vals), 2) if priv_vals else None,
-            }
-            ctx.close()
-            browser.close()
-        return {
-            "ok": len(errs) == 0,
-            "load_ms": round((time.perf_counter() - t0) * 1000.0, 1),
-            "console_errors": errs[:5],
-            "browser_mem": browser_mem,
-        }
-    except Exception as exc:
-        return {"ok": False, "load_ms": 0.0, "console_errors": [repr(exc)[:200]], "browser_mem": None}
+    """Delegate to the two-phase browser probe classifier."""
+    return probe_browser_rss_and_console(base_url, pin)
 
 
 def _sha256_file(path: Path) -> str:
