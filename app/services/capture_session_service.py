@@ -6,7 +6,7 @@ from typing import List, Optional
 from fastapi import UploadFile, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
-from app.core.exceptions import AppError, NotFoundError
+from app.core.exceptions import AppError, BadRequestError, NotFoundError
 from app.core.network import build_qr_png, resolve_effective_base_url
 from app.models.session import CaptureSessionRecord
 from app.repositories.location_repository import location_repository
@@ -41,6 +41,7 @@ class CaptureSessionService:
 
     TTL_SECONDS = 600
     MAX_SESSIONS = 500
+    MAX_PHOTOS_PER_SESSION = 30
 
     @staticmethod
     def _to_snapshot(rec: CaptureSessionRecord) -> CaptureSession:
@@ -62,7 +63,41 @@ class CaptureSessionService:
     @staticmethod
     def _prune_expired(db: Session, now: datetime, include_recently_expired: bool = False) -> None:
         cutoff = now if include_recently_expired else (now - timedelta(minutes=30))
-        db.execute(delete(CaptureSessionRecord).where(CaptureSessionRecord.expires_at < _db_ts(db, cutoff)))
+        cutoff_db = _db_ts(db, cutoff)
+        expired_rows = list(
+            db.execute(
+                select(CaptureSessionRecord).where(CaptureSessionRecord.expires_at < cutoff_db)
+            ).scalars().all()
+        )
+        if not expired_rows:
+            return
+        files_to_clean: set[str] = set()
+        tokens: list[str] = []
+        for row in expired_rows:
+            tokens.append(row.token)
+            try:
+                raw_photos = json.loads(row.photos_json or "[]")
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(raw_photos, list):
+                continue
+            for entry in raw_photos:
+                if not isinstance(entry, dict):
+                    continue
+                orig = entry.get("original_path")
+                thumb = entry.get("thumbnail_path")
+                if isinstance(orig, str) and orig.startswith("/uploads/"):
+                    files_to_clean.add(orig)
+                if (
+                    isinstance(thumb, str)
+                    and thumb.startswith("/uploads/")
+                    and not (isinstance(orig, str) and orig.startswith("/uploads/originals/"))
+                ):
+                    files_to_clean.add(thumb)
+        db.execute(delete(CaptureSessionRecord).where(CaptureSessionRecord.token.in_(tokens)))
+        db.flush()
+        for file_url in files_to_clean:
+            photo_service.schedule_photo_cleanup(db, file_url)
 
     def create_session(
         self,
@@ -161,30 +196,28 @@ class CaptureSessionService:
         max_dimension: Optional[int] = None,
     ) -> dict:
         sess = self.require_active_session(db, token)
+        if len(sess.photos) >= self.MAX_PHOTOS_PER_SESSION:
+            raise BadRequestError(
+                f"Maximum photos reached for this capture session ({self.MAX_PHOTOS_PER_SESSION}). "
+                "Save or start a new session."
+            )
         result = photo_service.process_and_save(file, max_dimension=max_dimension)
         photo_service.schedule_rollback_cleanup(db, result["original_path"], result.get("thumbnail_path"))
 
-        attached_photo_id: Optional[int] = None
-        if sess.location_id is not None and location_repository.get_by_id(db, sess.location_id) is not None:
-            attached = location_service.attach_photo(
-                db=db,
-                location_id=sess.location_id,
-                photo_path=result["original_path"],
-                thumbnail_path=result.get("thumbnail_path"),
-                photo_type="container",
-            )
-            attached_photo_id = attached.id
-            db.commit()
-
         try:
+            if sess.location_id is not None and location_repository.get_by_id(db, sess.location_id) is not None:
+                location_service.attach_photo(
+                    db=db,
+                    location_id=sess.location_id,
+                    photo_path=result["original_path"],
+                    thumbnail_path=result.get("thumbnail_path"),
+                    photo_type="container",
+                )
             self.mark_uploaded(db, token, result)
         except Exception:
-            if attached_photo_id is not None and sess.location_id is not None:
-                location_service.delete_photo(db, sess.location_id, attached_photo_id)
-                db.commit()
-            else:
-                photo_service.delete_upload_url(result["original_path"])
-                photo_service.delete_upload_url(result.get("thumbnail_path"))
+            db.rollback()
+            photo_service.delete_upload_url(result["original_path"])
+            photo_service.delete_upload_url(result.get("thumbnail_path"))
             raise
 
         return result

@@ -7,6 +7,7 @@ import {
   dataArgsAttr,
   escapeHtml,
   pluralize,
+  registerModalForceCloseHook,
   sanitizePhotoUrl,
   showToast,
   withSubmitLock
@@ -64,6 +65,10 @@ function setQuickPhotoFile(file) {
     if (icon) icon.style.display = '';
   }
 }
+
+registerModalForceCloseHook('quick-photo-modal', () => {
+  setQuickPhotoFile(null);
+});
 
 export function extractImageFromClipboard(clipboardData) {
   if (!clipboardData) return null;
@@ -188,7 +193,7 @@ export function openQuickPhotoModal(target) {
           data-photo-url="${escapeHtml(p.url)}"
           title="Use this photo"
         >
-          <img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(p.label)}">
+          <img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(p.label)}" loading="lazy">
           ${p.isActive ? '<span class="cover-picker-active-tag">Current</span>' : ''}
         </button>
       `).join('');
@@ -396,11 +401,24 @@ export function renderQrPrintSheet() {
   `;
 }
 
+let printQrBaseDebounceTimer = null;
+
+registerModalForceCloseHook('print-qr-modal', () => {
+  clearTimeout(printQrBaseDebounceTimer);
+  printQrBaseDebounceTimer = null;
+});
+
 export function handlePrintQrBaseChange() {
-  renderQrPrintSheet();
+  clearTimeout(printQrBaseDebounceTimer);
+  printQrBaseDebounceTimer = setTimeout(() => {
+    printQrBaseDebounceTimer = null;
+    renderQrPrintSheet();
+  }, 300);
 }
 
 export async function resetPrintQrBaseUrl() {
+  clearTimeout(printQrBaseDebounceTimer);
+  printQrBaseDebounceTimer = null;
   detectedNetworkBaseUrl = '';
   const baseInput = document.getElementById('print-qr-base-input');
   if (baseInput) baseInput.value = await fetchNetworkInfo();
@@ -461,7 +479,7 @@ function renderGroupBoxItemsChecklist(looseItems) {
           data-change-action="toggleGroupBoxItem"
           ${dataArgsAttr([safeId, { $ref: 'checked' }], 'data-change-args')}
         >
-        ${thumb ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(item.name)}" class="group-box-item-thumb">` : ''}
+        ${thumb ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(item.name)}" class="group-box-item-thumb" loading="lazy">` : ''}
         <span class="group-box-item-name">${escapeHtml(item.name)}</span>
         <span class="group-box-item-qty">×${qty}</span>
       </label>

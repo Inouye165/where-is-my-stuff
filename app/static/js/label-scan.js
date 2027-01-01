@@ -6,6 +6,7 @@ import {
   closeModal,
   escapeHtml,
   openLightbox,
+  pluralize,
   registerModalForceCloseHook,
   sanitizePhotoUrl,
   showToast,
@@ -15,6 +16,7 @@ import { colToLetter, parseGridConfig } from './grid-designer.js';
 import { lucideIcon } from './icons.js';
 import { compressImageFile } from './photo-compress.js';
 import { loadAllData, state } from './state.js';
+import { registerModalDirtyCheck } from './unsaved-guard.js';
 
 const POLL_MS = 1200;
 const QUAD_LABELS = ['TL', 'TR', 'BR', 'BL'];
@@ -67,6 +69,15 @@ const scanState = {
   busyMessage: '',
 };
 
+let detachAlignCanvasListeners = null;
+
+function cleanupAlignCanvasListeners() {
+  if (detachAlignCanvasListeners) {
+    detachAlignCanvasListeners();
+    detachAlignCanvasListeners = null;
+  }
+}
+
 function stopPolling() {
   if (scanState.pollTimer) {
     clearInterval(scanState.pollTimer);
@@ -79,12 +90,29 @@ registerModalForceCloseHook('label-scan-modal', () => {
   scanState.open = false;
   scanState.seq += 1;
   stopPolling();
+  cleanupAlignCanvasListeners();
   scanState.alignImg = null;
   scanState.dragIdx = -1;
+  scanState.dragRowIdx = -1;
+  scanState.dragColIdx = -1;
+  scanState.loupePoint = null;
 });
 
-export function closeLabelScanModal() {
-  closeModal('label-scan-modal', true);
+registerModalDirtyCheck('label-scan-modal', {
+  isDirty: () => Boolean(
+    scanState.open && (
+      scanState.activePhotoPath
+      || scanState.results.length > 0
+      || (scanState.drafts && scanState.drafts.size > 0)
+    )
+  ),
+  canSave: () => Boolean(scanState.results.length > 0 && !scanState.busy),
+  onSave: () => applyLabelScanResults(),
+});
+
+export function closeLabelScanModal(force = false) {
+  if (scanState.busy && force !== true) return;
+  closeModal('label-scan-modal', force === true);
 }
 
 function getContainer() {
@@ -529,6 +557,7 @@ function drawAlignCanvas() {
 function bindAlignCanvasEvents() {
   const canvas = document.getElementById('lscan-align-canvas');
   if (!canvas || canvas.dataset.bound === 'true') return;
+  cleanupAlignCanvasListeners();
   canvas.dataset.bound = 'true';
 
   const getNormPoint = (evt) => {
@@ -664,6 +693,15 @@ function bindAlignCanvasEvents() {
   canvas.addEventListener('touchstart', onDown, { passive: false });
   window.addEventListener('touchmove', onMove, { passive: false });
   window.addEventListener('touchend', onUp);
+
+  detachAlignCanvasListeners = () => {
+    canvas.removeEventListener('mousedown', onDown);
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    canvas.removeEventListener('touchstart', onDown, { passive: false });
+    window.removeEventListener('touchmove', onMove, { passive: false });
+    window.removeEventListener('touchend', onUp);
+  };
 }
 
 async function handleDesktopPhotoUpload(file, zoneId = null) {
@@ -814,7 +852,7 @@ async function applyReviewedLabels() {
     scanState.busy = false;
     scanState.busyMessage = '';
     await loadAllData();
-    closeLabelScanModal();
+    closeLabelScanModal(true);
     window.renderCurrentWorkspace?.();
     const parts = [`Updated ${pluralize(res.updated_count, 'compartment')}`];
     if (res.created_items_count > 0) parts.push(`${pluralize(res.created_items_count, 'starter item')} added`);
@@ -867,6 +905,8 @@ function renderModal() {
     }
   }
 
+  cleanupAlignCanvasListeners();
+
   if (scanState.busy) {
     bodyEl.innerHTML = `
       <div class="lscan-busy-box" role="status" aria-live="polite">
@@ -912,7 +952,7 @@ function renderModal() {
         <div class="lscan-desktop-fallback">
           <label class="btn btn-secondary btn-sm">
             ${lucideIcon('upload', '', 14)} Upload photo from this computer
-            <input type="file" accept="image/*" style="display: none;" data-change-action="lscan-upload-overview">
+            <input type="file" accept="image/*" class="sr-only" data-change-action="lscan-upload-overview">
           </label>
         </div>
       </div>
@@ -998,7 +1038,7 @@ function renderModal() {
                 </button>
                 <label class="btn btn-secondary btn-xs">
                   Upload
-                  <input type="file" accept="image/*" style="display: none;" data-change-action="lscan-upload-closeup" data-args='${escapeHtml(JSON.stringify([z.zone_id]))}'>
+                  <input type="file" accept="image/*" class="sr-only" data-change-action="lscan-upload-closeup" data-args='${escapeHtml(JSON.stringify([z.zone_id]))}'>
                 </label>
               </div>
             </div>
@@ -1038,6 +1078,7 @@ function renderModal() {
               class="lscan-name-input"
               maxlength="120"
               value="${escapeHtml(draft.name || '')}"
+              aria-label="Compartment ${escapeHtml(r.coord)} label"
               placeholder="${r.confidence_tier === 'red' ? 'Type manually or snap close-up…' : `Name for ${escapeHtml(r.coord)}…`}"
               data-input-action="lscan-edit-name"
               data-args='${escapeHtml(JSON.stringify([r.coord]))}'
@@ -1047,6 +1088,7 @@ function renderModal() {
               class="lscan-desc-input"
               maxlength="500"
               value="${escapeHtml(draft.description || '')}"
+              aria-label="Compartment ${escapeHtml(r.coord)} notes"
               placeholder="Optional specs / notes…"
               data-input-action="lscan-edit-desc"
               data-args='${escapeHtml(JSON.stringify([r.coord]))}'

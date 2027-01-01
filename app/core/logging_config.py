@@ -3,12 +3,18 @@ import json
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+import re
 import sys
 import threading
-from typing import Any
+from typing import Any, Optional
 from app.core.config import settings
 
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
+_SESSION_TOKEN_LOG_RE = re.compile(r"((?:/|-)sessions/)(?!active(?:/|$))[A-Za-z0-9_\-]+")
+
+
+def redact_log_path(path: str) -> str:
+    return _SESSION_TOKEN_LOG_RE.sub(r"\1<redacted>", path)
 
 
 class RequestIdFilter(logging.Filter):
@@ -23,9 +29,13 @@ def configure_logging() -> logging.Logger:
     target_log_file = (settings.LOG_DIR / "wims.log").resolve()
 
     if getattr(logger, "_wims_configured", False):
+        old_paths: set[Path] = set()
+        new_fh: Optional[RotatingFileHandler] = None
         for handler in list(logger.handlers):
             if isinstance(handler, RotatingFileHandler):
-                if Path(handler.baseFilename).resolve() != target_log_file:
+                old_path = Path(handler.baseFilename).resolve()
+                if old_path != target_log_file:
+                    old_paths.add(old_path)
                     logger.removeHandler(handler)
                     handler.close()
                     new_fh = RotatingFileHandler(
@@ -40,6 +50,22 @@ def configure_logging() -> logging.Logger:
                     for flt in handler.filters:
                         new_fh.addFilter(flt)
                     logger.addHandler(new_fh)
+        if new_fh is not None and old_paths:
+            for target_name in ("uvicorn.error", "asyncio"):
+                ext_logger = logging.getLogger(target_name)
+                swapped = False
+                for ext_h in list(ext_logger.handlers):
+                    if isinstance(ext_h, RotatingFileHandler) and Path(ext_h.baseFilename).resolve() in old_paths:
+                        ext_logger.removeHandler(ext_h)
+                        ext_h.close()
+                        swapped = True
+                if swapped and new_fh not in ext_logger.handlers:
+                    ext_logger.addHandler(new_fh)
+        sec_logger = logging.getLogger("wims.security")
+        sec_logger.setLevel(logger.level)
+        sec_logger.propagate = True
+        for sec_h in list(sec_logger.handlers):
+            sec_logger.removeHandler(sec_h)
         return logger
     level = getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO)
     logger.setLevel(level)
@@ -72,10 +98,9 @@ def configure_logging() -> logging.Logger:
 
     sec_logger = logging.getLogger("wims.security")
     sec_logger.setLevel(level)
-    sec_logger.propagate = False
-    for h in (console_handler, file_handler):
-        if h not in sec_logger.handlers:
-            sec_logger.addHandler(h)
+    sec_logger.propagate = True
+    for sec_h in list(sec_logger.handlers):
+        sec_logger.removeHandler(sec_h)
 
     return logger
 
@@ -124,10 +149,15 @@ def install_global_exception_logging() -> None:
         prev_thread_hook = threading.excepthook
 
         def _thread_excepthook(args: threading.ExceptHookArgs) -> None:
+            exc_info_arg = (
+                (args.exc_type, args.exc_value, args.exc_traceback)
+                if args.exc_value is not None
+                else None
+            )
             wims_logger.error(
                 "Uncaught exception in thread %s",
                 getattr(args.thread, "name", "unknown"),
-                exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+                exc_info=exc_info_arg,
             )
             prev_thread_hook(args)
 

@@ -53,33 +53,41 @@ class PageOcrResult:
     ocr_available: bool
 
 
+_OCR_LOCK = threading.Lock()
+_SHARED_OCR_ENGINE: Any = None
+_SHARED_OCR_INIT_FAILED = False
+
+
+def get_shared_rapidocr() -> Any:
+    global _SHARED_OCR_ENGINE, _SHARED_OCR_INIT_FAILED
+    if _SHARED_OCR_ENGINE is not None:
+        return _SHARED_OCR_ENGINE
+    if _SHARED_OCR_INIT_FAILED:
+        return None
+    with _OCR_LOCK:
+        if _SHARED_OCR_ENGINE is not None:
+            return _SHARED_OCR_ENGINE
+        if _SHARED_OCR_INIT_FAILED:
+            return None
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+
+            _SHARED_OCR_ENGINE = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
+            return _SHARED_OCR_ENGINE
+        except Exception as exc:
+            _SHARED_OCR_INIT_FAILED = True
+            logger.warning("RapidOCR unavailable: %s", exc)
+            return None
+
+
 class DocumentOcrService:
     """Thread-safe RapidOCR layout and style extractor for document pages."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._engine: Any = None
-        self._init_failed = False
+        self._lock = _OCR_LOCK
 
     def _get_engine(self) -> Any:
-        if self._engine is not None:
-            return self._engine
-        if self._init_failed:
-            return None
-        with self._lock:
-            if self._engine is not None:
-                return self._engine
-            if self._init_failed:
-                return None
-            try:
-                from rapidocr_onnxruntime import RapidOCR
-
-                self._engine = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
-                return self._engine
-            except Exception as exc:
-                self._init_failed = True
-                logger.warning("RapidOCR unavailable for document typesetting: %s", exc)
-                return None
+        return get_shared_rapidocr()
 
     @staticmethod
     def _sample_span_style(

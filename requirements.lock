@@ -17,7 +17,6 @@ idna==3.20
 iniconfig==2.3.1
 numpy==2.4.6
 onnxruntime==1.32.0
-opencv-python==5.1.0.95
 opencv-python-headless==5.1.0.95
 opentelemetry-api==1.45.2
 packaging==26.3

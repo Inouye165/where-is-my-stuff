@@ -583,11 +583,25 @@ export function updateNavStateAndCounts() {
   const isItems = state.activeTab === 'items';
   const isCapture = state.activeTab === 'touch-capture';
 
-  document.getElementById('rail-nav-places')?.classList.toggle('active', isPlaces);
-  document.getElementById('rail-nav-items')?.classList.toggle('active', isItems);
+  const railPlaces = document.getElementById('rail-nav-places');
+  const railItems = document.getElementById('rail-nav-items');
+  const mobilePlaces = document.getElementById('mobile-nav-places');
+  const mobileCapture = document.getElementById('mobile-nav-capture');
 
-  document.getElementById('mobile-nav-places')?.classList.toggle('active', !isCapture);
-  document.getElementById('mobile-nav-capture')?.classList.toggle('active', isCapture);
+  railPlaces?.classList.toggle('active', isPlaces);
+  railItems?.classList.toggle('active', isItems);
+  mobilePlaces?.classList.toggle('active', !isCapture);
+  mobileCapture?.classList.toggle('active', isCapture);
+
+  const syncAriaCurrent = (el, active) => {
+    if (!el) return;
+    if (active) el.setAttribute?.('aria-current', 'page');
+    else el.removeAttribute?.('aria-current');
+  };
+  syncAriaCurrent(railPlaces, isPlaces);
+  syncAriaCurrent(railItems, isItems);
+  syncAriaCurrent(mobilePlaces, !isCapture);
+  syncAriaCurrent(mobileCapture, isCapture);
 
   let totalDrawers = 0;
   for (const c of state.containers) {

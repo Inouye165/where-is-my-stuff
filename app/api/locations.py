@@ -1,9 +1,12 @@
 from typing import List, Optional, Union
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
+from starlette.datastructures import Headers
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.exceptions import AppError
 from app.core.network import get_lan_ip, resolve_effective_base_url
+from app.core.security import SESSION_SCOPE_UNIT_SETUP, resolve_request_identity
 from app.schemas.item import ItemRead, VisionAnalysisResponse
 from app.schemas.location import (
     GridSlotEnsureRequest,
@@ -26,7 +29,7 @@ router = APIRouter(prefix="/locations", tags=["Locations"])
 
 
 @router.post("", response_model=LocationRead, status_code=status.HTTP_201_CREATED)
-def create_location(data: LocationCreate, db: Session = Depends(get_db)) -> LocationRead:
+def create_location(data: LocationCreate, db: Session = Depends(get_db, scope="function")) -> LocationRead:
     loc = location_service.create(db, data)
     return location_service.get_read_by_id(db, loc.id)
 
@@ -34,7 +37,7 @@ def create_location(data: LocationCreate, db: Session = Depends(get_db)) -> Loca
 @router.get("", response_model=Union[List[LocationTree], List[LocationRead]])
 def list_locations(
     tree: bool = Query(default=False, description="Return nested hierarchy tree"),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Union[List[LocationTree], List[LocationRead]]:
     if tree:
         return location_service.get_tree(db)
@@ -42,7 +45,7 @@ def list_locations(
 
 
 @router.get("/tree", response_model=List[LocationTree])
-def get_locations_tree(db: Session = Depends(get_db)) -> List[LocationTree]:
+def get_locations_tree(db: Session = Depends(get_db, scope="function")) -> List[LocationTree]:
     return location_service.get_tree(db)
 
 
@@ -63,7 +66,7 @@ def get_location_qr(
     request: Request,
     target_url: Optional[str] = Query(default=None, max_length=500),
     base_url: Optional[str] = Query(default=None, max_length=300),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     png_bytes = location_service.generate_qr_png(
         db=db,
@@ -76,7 +79,7 @@ def get_location_qr(
 
 
 @router.get("/{location_id}/photos", response_model=List[LocationPhotoRead])
-def list_location_photos(location_id: int, db: Session = Depends(get_db)) -> List[LocationPhotoRead]:
+def list_location_photos(location_id: int, db: Session = Depends(get_db, scope="function")) -> List[LocationPhotoRead]:
     return [LocationPhotoRead.model_validate(p) for p in location_service.list_photos(db, location_id)]
 
 
@@ -86,7 +89,7 @@ def upload_location_photo(
     file: UploadFile = File(...),
     caption: Optional[str] = Form(default=None, max_length=200),
     photo_type: LocationPhotoType = Form(default="container"),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> LocationPhotoRead:
     photo = location_service.add_photo(
         db=db,
@@ -102,7 +105,7 @@ def upload_location_photo(
 def attach_location_photo(
     location_id: int,
     data: LocationPhotoAttach,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> LocationPhotoRead:
     photo = location_service.attach_photo(
         db=db,
@@ -116,7 +119,7 @@ def attach_location_photo(
 
 
 @router.delete("/{location_id}/photos/{photo_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_location_photo(location_id: int, photo_id: int, db: Session = Depends(get_db)) -> None:
+def delete_location_photo(location_id: int, photo_id: int, db: Session = Depends(get_db, scope="function")) -> None:
     location_service.delete_photo(db, location_id, photo_id)
     return None
 
@@ -131,7 +134,7 @@ async def analyze_drawer_photo(
     model: Optional[str] = Form(default=None, max_length=128),
     expected_count: Optional[int] = Form(default=None, ge=1, le=500),
     context_hint: Optional[str] = Form(default=None, max_length=300),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> VisionAnalysisResponse:
     return await location_service.analyze_drawer_photo(
         db=db,
@@ -154,7 +157,7 @@ async def analyze_drawer_pdf(
     model: Optional[str] = Form(default=None, max_length=128),
     expected_count: Optional[int] = Form(default=None, ge=1, le=500),
     context_hint: Optional[str] = Form(default=None, max_length=300),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> VisionAnalysisResponse:
     return await location_service.analyze_drawer_pdf(
         db=db,
@@ -172,7 +175,7 @@ async def find_location_item_images(
     location_id: int,
     force: bool = Query(default=False),
     include_crops: bool = Query(default=True),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> FindLocationItemImagesResponse:
     return await import_images_for_location(
         db.get_bind(),
@@ -184,12 +187,12 @@ async def find_location_item_images(
 
 
 @router.get("/{location_id}", response_model=LocationRead)
-def get_location(location_id: int, db: Session = Depends(get_db)) -> LocationRead:
+def get_location(location_id: int, db: Session = Depends(get_db, scope="function")) -> LocationRead:
     return location_service.get_read_by_id(db, location_id)
 
 
 @router.get("/{location_id}/items", response_model=List[ItemRead])
-def get_location_items(location_id: int, db: Session = Depends(get_db)) -> List[ItemRead]:
+def get_location_items(location_id: int, db: Session = Depends(get_db, scope="function")) -> List[ItemRead]:
     return inventory_service.list_items_for_location(db, location_id)
 
 
@@ -198,7 +201,7 @@ def ensure_location_grid_slot(
     location_id: int,
     data: GridSlotEnsureRequest,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> LocationRead:
     loc, created = location_service.ensure_grid_slot(db, location_id, data)
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
@@ -206,7 +209,7 @@ def ensure_location_grid_slot(
 
 
 @router.put("/{location_id}/grid", response_model=LocationTree)
-def save_location_grid(location_id: int, data: LocationGridSave, db: Session = Depends(get_db)) -> LocationTree:
+def save_location_grid(location_id: int, data: LocationGridSave, db: Session = Depends(get_db, scope="function")) -> LocationTree:
     return location_service.save_grid_layout(db, location_id, data)
 
 
@@ -214,19 +217,34 @@ def save_location_grid(location_id: int, data: LocationGridSave, db: Session = D
 def move_location_grid_slot(
     location_id: int,
     data: GridSlotMoveRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> LocationTree:
     return location_service.move_grid_slot(db, location_id, data)
 
 
 @router.patch("/{location_id}", response_model=LocationRead)
 @router.put("/{location_id}", response_model=LocationRead)
-def update_location(location_id: int, data: LocationUpdate, db: Session = Depends(get_db)) -> LocationRead:
+def update_location(
+    location_id: int,
+    data: LocationUpdate,
+    request: Request,
+    db: Session = Depends(get_db, scope="function"),
+) -> LocationRead:
+    client_host = request.client.host if request.client else None
+    ident = resolve_request_identity(request.scope, Headers(scope=request.scope), client_host)
+    if ident is not None and ident.scope == SESSION_SCOPE_UNIT_SETUP:
+        disallowed_fields = data.model_fields_set - {"name", "label", "description"}
+        if disallowed_fields:
+            raise AppError(
+                "Unit setup sessions may only edit name, label, or description.",
+                status_code=status.HTTP_403_FORBIDDEN,
+                error_code="forbidden",
+            )
     loc = location_service.update(db, location_id, data)
     return location_service.get_read_by_id(db, loc.id)
 
 
 @router.delete("/{location_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_location(location_id: int, db: Session = Depends(get_db)) -> None:
+def delete_location(location_id: int, db: Session = Depends(get_db, scope="function")) -> None:
     location_service.delete(db, location_id)
     return None

@@ -1,10 +1,11 @@
+import math
 from typing import Any
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from app.core.logging_config import logger, request_id_ctx
+from app.core.logging_config import logger, redact_log_path, request_id_ctx
 
 
 class AppError(Exception):
@@ -40,6 +41,16 @@ class PayloadTooLargeError(AppError):
     error_code = "payload_too_large"
 
 
+def _json_safe_value(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, list):
+        return [_json_safe_value(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _json_safe_value(v) for k, v in value.items()}
+    return value
+
+
 def _error_payload(code: str, detail: Any) -> dict[str, Any]:
     req_id = request_id_ctx.get("-")
     message = detail if isinstance(detail, str) else "Request validation failed."
@@ -56,7 +67,13 @@ def _error_payload(code: str, detail: Any) -> dict[str, Any]:
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
-        logger.warning("Domain error [%s] %s %s: %s", exc.error_code, request.method, request.url.path, exc.detail)
+        logger.warning(
+            "Domain error [%s] %s %s: %s",
+            exc.error_code,
+            request.method,
+            redact_log_path(request.url.path),
+            exc.detail,
+        )
         return JSONResponse(
             status_code=exc.status_code,
             content=_error_payload(exc.error_code, exc.detail),
@@ -76,7 +93,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         safe_errors = []
         for err in exc.errors():
-            clean = {k: v for k, v in err.items() if k != "ctx"}
+            clean = {k: _json_safe_value(v) for k, v in err.items() if k != "ctx"}
             if "ctx" in err and isinstance(err["ctx"], dict):
                 clean["ctx"] = {ck: str(cv) for ck, cv in err["ctx"].items()}
             safe_errors.append(clean)
@@ -87,7 +104,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(IntegrityError)
     async def handle_integrity_error(request: Request, exc: IntegrityError) -> JSONResponse:
-        logger.error("Database integrity error on %s %s: %s", request.method, request.url.path, exc)
+        logger.error("Database integrity error on %s %s: %s", request.method, redact_log_path(request.url.path), exc)
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
             content=_error_payload("integrity_error", "Database constraint violation."),
@@ -95,7 +112,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(OperationalError)
     async def handle_operational_error(request: Request, exc: OperationalError) -> JSONResponse:
-        logger.error("Database operational error on %s %s: %s", request.method, request.url.path, exc)
+        logger.error("Database operational error on %s %s: %s", request.method, redact_log_path(request.url.path), exc)
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content=_error_payload("database_unavailable", "Database is temporarily busy or unavailable."),
@@ -103,7 +120,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+        logger.exception("Unhandled exception on %s %s", request.method, redact_log_path(request.url.path))
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content=_error_payload("internal_error", "An unexpected internal error occurred."),

@@ -13,6 +13,7 @@ import {
 } from './dom.js';
 import { compressImageFile } from './photo-compress.js';
 import { loadAllData, state } from './state.js';
+import { registerModalDirtyCheck } from './unsaved-guard.js';
 
 const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|bmp|tiff?)$/i;
 const QUAD_LABELS = ['TL', 'TR', 'BR', 'BL'];
@@ -48,6 +49,7 @@ const studioState = {
   panY: 0.5, // normalized 0..1 center Y of visible viewport
   panStart: null,
   dragTarget: null, // 'split' | 'pan' | 'quad-0'..'quad-3'
+  activeQuadCorner: 0,
   cameraStream: null,
   stitchStream: null,
   stitchHighlightBbox: null,
@@ -129,6 +131,11 @@ function cleanupStudioResources() {
 }
 
 registerModalForceCloseHook('document-studio-modal', cleanupStudioResources);
+registerModalDirtyCheck('document-studio-modal', {
+  isDirty: () => Boolean(studioState.pages && studioState.pages.length > 0),
+  canSave: () => Boolean(studioState.stage === 'enhance' && studioState.pages.length > 0),
+  onSave: () => document.getElementById('doc-studio-save-btn')?.click(),
+});
 
 function activePage() {
   if (studioState.activePageIndex < 0 || studioState.activePageIndex >= studioState.pages.length) {
@@ -459,6 +466,24 @@ function syncControlsFromActivePage() {
   if (applyQuadBtn) {
     applyQuadBtn.style.display = studioState.viewMode === 'quad' && Boolean(page) ? 'inline-flex' : 'none';
   }
+  const compareBar = document.getElementById('doc-compare-slider-bar');
+  if (compareBar) {
+    compareBar.style.display = studioState.viewMode === 'compare' && Boolean(page) ? 'flex' : 'none';
+  }
+  const compareRange = document.getElementById('doc-compare-split-range');
+  if (compareRange) {
+    compareRange.value = String(Math.round(clamp(studioState.compareSplit, 0.05, 0.95) * 100));
+  }
+  const quadBar = document.getElementById('doc-quad-a11y-bar');
+  if (quadBar) {
+    quadBar.style.display = studioState.viewMode === 'quad' && Boolean(page) ? 'flex' : 'none';
+    quadBar.querySelectorAll('[data-quad-corner]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-quad-corner'));
+      const active = idx === studioState.activeQuadCorner;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
   const zoomResetBtn = document.getElementById('doc-zoom-reset-btn');
   if (zoomResetBtn) {
     zoomResetBtn.textContent = `${Math.round(studioState.zoom * 100)}%`;
@@ -526,15 +551,23 @@ async function renderTypesetPdfPreview(page, seq) {
   const includeGraphics = Boolean(document.getElementById('doc-save-include-graphics')?.checked);
 
   try {
-    const resp = await fetch('/api/v1/documents/preview-typeset', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        photo_path: photoPath,
-        typeset_mode: typesetMode,
-        include_graphics: includeGraphics,
-      }),
-    });
+    const previewController = new AbortController();
+    const previewTimer = setTimeout(() => previewController.abort(), 60000);
+    let resp;
+    try {
+      resp = await fetch('/api/v1/documents/preview-typeset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          photo_path: photoPath,
+          typeset_mode: typesetMode,
+          include_graphics: includeGraphics,
+        }),
+        signal: previewController.signal,
+      });
+    } finally {
+      clearTimeout(previewTimer);
+    }
     if (seq !== studioState.canvasSeq) return;
     if (!resp.ok) {
       throw new Error('Could not generate Typeset PDF preview.');
@@ -1170,8 +1203,12 @@ async function setStudioStage(stage) {
   if (capEl) capEl.style.display = target === 'capture' ? 'flex' : 'none';
   if (enhEl) enhEl.style.display = target === 'enhance' ? 'flex' : 'none';
 
-  document.getElementById('doc-step-capture-btn')?.classList.toggle('active', target === 'capture');
-  document.getElementById('doc-step-enhance-btn')?.classList.toggle('active', target === 'enhance');
+  const capStepBtn = document.getElementById('doc-step-capture-btn');
+  const enhStepBtn = document.getElementById('doc-step-enhance-btn');
+  capStepBtn?.classList.toggle('active', target === 'capture');
+  capStepBtn?.setAttribute?.('aria-selected', target === 'capture' ? 'true' : 'false');
+  enhStepBtn?.classList.toggle('active', target === 'enhance');
+  enhStepBtn?.setAttribute?.('aria-selected', target === 'enhance' ? 'true' : 'false');
 
   const gotoEnhBtn = document.getElementById('doc-goto-enhance-btn');
   const saveBtn = document.getElementById('doc-studio-save-btn');
@@ -1203,7 +1240,9 @@ async function setCaptureSource(source) {
   studioState.captureSource = source;
 
   for (const key of ['file', 'scanner', 'camera', 'phone']) {
-    document.getElementById(`doc-tab-${key}`)?.classList.toggle('active', key === source);
+    const tabBtn = document.getElementById(`doc-tab-${key}`);
+    tabBtn?.classList.toggle('active', key === source);
+    tabBtn?.setAttribute?.('aria-selected', key === source ? 'true' : 'false');
     const panel = document.getElementById(`doc-panel-${key}`);
     if (panel) panel.style.display = key === source ? 'block' : 'none';
   }
@@ -1304,7 +1343,7 @@ async function saveDocumentToItem() {
       if (res.typeset_pdf) savedNames.push(res.typeset_pdf.title || res.typeset_pdf.filename);
       const ocrNote = res.ocr_word_count > 0 ? ` · ${res.ocr_word_count} words typeset` : '';
       showToast(`Saved ${savedNames.join(' & ')} (${res.page_count}p${ocrNote})!`);
-      closeDocumentStudioModal();
+      closeDocumentStudioModal(true);
       await loadAllData();
     } catch (err) {
       showToast(err.message || 'Could not save document.', 'error');
@@ -1354,12 +1393,22 @@ function bindCanvasPointerEvents(canvas) {
       for (let i = 0; i < 4; i++) {
         const hx = page.quad[i][0] * pt.w;
         const hy = page.quad[i][1] * pt.h;
-        if (Math.hypot(pt.px - hx, pt.py - hy) <= 18) {
+        if (Math.hypot(pt.px - hx, pt.py - hy) <= 20) {
           canvas.setPointerCapture(e.pointerId);
           studioState.dragTarget = `quad-${i}`;
+          studioState.activeQuadCorner = i;
+          syncControlsFromActivePage();
           return;
         }
       }
+      // Non-drag alternative: tap/click to place the selected corner and advance to the next one
+      const cornerIdx = Math.max(0, Math.min(3, Number(studioState.activeQuadCorner) || 0));
+      page.quad[cornerIdx] = [pt.x, pt.y];
+      page.detectedQuad = true;
+      page.options.quad = page.quad;
+      studioState.activeQuadCorner = (cornerIdx + 1) % 4;
+      syncControlsFromActivePage();
+      renderCanvas();
       return;
     }
     if (studioState.zoom > 1.01) {
@@ -1376,6 +1425,10 @@ function bindCanvasPointerEvents(canvas) {
     const pt = getNormPt(e);
     if (studioState.dragTarget === 'split') {
       studioState.compareSplit = pt.x;
+      const compareRange = document.getElementById('doc-compare-split-range');
+      if (compareRange) {
+        compareRange.value = String(Math.round(clamp(pt.x, 0.05, 0.95) * 100));
+      }
       renderCanvas();
     } else if (studioState.dragTarget === 'pan' && studioState.panStart) {
       const half = 0.5 / studioState.zoom;
@@ -1399,6 +1452,33 @@ function bindCanvasPointerEvents(canvas) {
   };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
+
+  canvas.addEventListener('keydown', (e) => {
+    const page = activePage();
+    if (!page) return;
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    const dx = e.key === 'ArrowLeft' ? -1 : (e.key === 'ArrowRight' ? 1 : 0);
+    const dy = e.key === 'ArrowUp' ? -1 : (e.key === 'ArrowDown' ? 1 : 0);
+    if (studioState.viewMode === 'quad' && Array.isArray(page.quad)) {
+      const step = e.shiftKey ? 0.05 : 0.01;
+      const idx = Math.max(0, Math.min(3, Number(studioState.activeQuadCorner) || 0));
+      page.quad[idx] = [
+        clamp(page.quad[idx][0] + dx * step, 0, 1),
+        clamp(page.quad[idx][1] + dy * step, 0, 1),
+      ];
+      page.detectedQuad = true;
+      page.options.quad = page.quad;
+      e.preventDefault();
+      renderCanvas();
+    } else if (studioState.zoom > 1.01) {
+      const step = e.shiftKey ? 0.15 : 0.05;
+      const half = 0.5 / studioState.zoom;
+      studioState.panX = clamp(studioState.panX + dx * step, half, 1 - half);
+      studioState.panY = clamp(studioState.panY + dy * step, half, 1 - half);
+      e.preventDefault();
+      renderCanvas();
+    }
+  });
 }
 
 async function openStitchCloseupPanel() {
@@ -1661,6 +1741,41 @@ function bindStudioDomEventsOnce() {
   document.getElementById('doc-phone-qr-refresh-btn')?.addEventListener('click', () => void startPhoneQrSession());
   bindCameraCropPointerEvents();
 
+  document.getElementById('doc-camera-crop-box')?.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    const step = e.altKey ? 0.05 : 0.02;
+    const crop = studioState.cameraCrop;
+    if (!crop) return;
+    if (e.shiftKey) {
+      if (e.key === 'ArrowLeft') crop.w = clamp(crop.w - step, 0.1, 1 - crop.x);
+      if (e.key === 'ArrowRight') crop.w = clamp(crop.w + step, 0.1, 1 - crop.x);
+      if (e.key === 'ArrowUp') crop.h = clamp(crop.h - step, 0.1, 1 - crop.y);
+      if (e.key === 'ArrowDown') crop.h = clamp(crop.h + step, 0.1, 1 - crop.y);
+    } else {
+      if (e.key === 'ArrowLeft') crop.x = clamp(crop.x - step, 0, 1 - crop.w);
+      if (e.key === 'ArrowRight') crop.x = clamp(crop.x + step, 0, 1 - crop.w);
+      if (e.key === 'ArrowUp') crop.y = clamp(crop.y - step, 0, 1 - crop.h);
+      if (e.key === 'ArrowDown') crop.y = clamp(crop.y + step, 0, 1 - crop.h);
+    }
+    e.preventDefault();
+    syncCameraCropOverlay();
+  });
+
+  document.getElementById('doc-compare-split-range')?.addEventListener('input', (e) => {
+    const val = Number(e.target?.value);
+    if (!Number.isFinite(val)) return;
+    studioState.compareSplit = clamp(val / 100, 0.05, 0.95);
+    void renderCanvas();
+  });
+
+  document.getElementById('doc-quad-a11y-bar')?.addEventListener('click', (e) => {
+    const btn = e.target?.closest?.('[data-quad-corner]');
+    if (!btn) return;
+    studioState.activeQuadCorner = Math.max(0, Math.min(3, Number(btn.getAttribute('data-quad-corner')) || 0));
+    syncControlsFromActivePage();
+    document.getElementById('doc-studio-canvas')?.focus();
+  });
+
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', () => {
       const modal = document.getElementById('document-studio-modal');
@@ -1822,9 +1937,8 @@ export async function toggleDocumentStudioFullscreen() {
   await renderCanvas();
 }
 
-export function closeDocumentStudioModal() {
-  cleanupStudioResources();
-  closeModal('document-studio-modal', true);
+export function closeDocumentStudioModal(force = false) {
+  closeModal('document-studio-modal', force === true);
 }
 
 export function closeDocumentStudioOnScrim(e) {

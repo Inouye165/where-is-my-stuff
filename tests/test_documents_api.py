@@ -101,6 +101,17 @@ def test_detect_corners_enhance_and_save_dual_pdfs(client):
     enh_data = enh_res.json()
     assert enh_data["enhanced_path"].startswith("/uploads/originals/")
 
+    # Verify live Typeset PDF preview endpoint returns valid zoomable vector PDF before save cleans intermediates
+    prev_res = client.post(
+        "/api/v1/documents/preview-typeset",
+        json={"photo_path": enh_data["enhanced_path"], "typeset_mode": "layout_matched", "include_graphics": True},
+    )
+    assert prev_res.status_code == 200
+    assert prev_res.headers["content-type"] == "application/pdf"
+    assert int(prev_res.headers.get("x-wims-ocr-words", "0")) >= 3
+    prev_text = PdfReader(io.BytesIO(prev_res.content)).pages[0].extract_text() or ""
+    assert any(tok in prev_text.upper() for tok in ("MANUAL", "VOLTAGE", "CONNECTOR", "JST"))
+
     # Save both Enhanced Scan PDF and Typeset PDF to the item
     save_res = client.post(
         f"/api/v1/items/{item['id']}/documents",
@@ -132,17 +143,6 @@ def test_detect_corners_enhance_and_save_dual_pdfs(client):
     assert pdf_dl.status_code == 200
     text = PdfReader(io.BytesIO(pdf_dl.content)).pages[0].extract_text() or ""
     assert any(tok in text.upper() for tok in ("MANUAL", "VOLTAGE", "CONNECTOR", "JST"))
-
-    # Verify live Typeset PDF preview endpoint returns valid zoomable vector PDF
-    prev_res = client.post(
-        "/api/v1/documents/preview-typeset",
-        json={"photo_path": enh_data["enhanced_path"], "typeset_mode": "layout_matched", "include_graphics": True},
-    )
-    assert prev_res.status_code == 200
-    assert prev_res.headers["content-type"] == "application/pdf"
-    assert int(prev_res.headers.get("x-wims-ocr-words", "0")) >= 3
-    prev_text = PdfReader(io.BytesIO(prev_res.content)).pages[0].extract_text() or ""
-    assert any(tok in prev_text.upper() for tok in ("MANUAL", "VOLTAGE", "CONNECTOR", "JST"))
 
 
 def test_create_typeset_pdf_from_existing_attachment(client):

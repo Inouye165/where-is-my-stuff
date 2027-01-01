@@ -60,6 +60,7 @@ export function renderCatalogView() {
   const existingPills = document.getElementById('items-category-pills');
   if (!existingResults || !existingPills) {
     workspace.innerHTML = `
+      <h1 class="sr-only">All Inventory Items</h1>
       <div class="workspace-inner">
         <div class="items-page-controls">
           <div class="items-search-and-sort">
@@ -71,13 +72,14 @@ export function renderCatalogView() {
               <input
                 type="text"
                 id="items-search-input"
+                aria-label="Search all items"
                 placeholder="Search all ${state.items.length} items..."
                 value="${escapeHtml(state.itemsSearchQuery)}"
                 autocomplete="off"
                 data-input-action="handleItemsSearchInput"
               >
             </div>
-            <select id="toolbar-storage-filter" class="select-compact" data-change-action="handleSubFilterChange">
+            <select id="toolbar-storage-filter" class="select-compact" aria-label="Filter by container" data-change-action="handleSubFilterChange">
               <option value="">All containers</option>
               ${state.containers.map(c => `
                 <option value="${Number(c.id)}" ${String(c.id) === String(state.selectedContainerId) ? 'selected' : ''}>
@@ -85,7 +87,7 @@ export function renderCatalogView() {
                 </option>
               `).join('')}
             </select>
-            <select id="toolbar-sort-select" class="select-compact" data-change-action="handleSubFilterChange">
+            <select id="toolbar-sort-select" class="select-compact" aria-label="Sort items" data-change-action="handleSubFilterChange">
               <option value="name_asc" ${state.selectedSort === 'name_asc' ? 'selected' : ''}>Name (A–Z)</option>
               <option value="recent_seen" ${state.selectedSort === 'recent_seen' ? 'selected' : ''}>Recently seen</option>
               <option value="qty_desc" ${state.selectedSort === 'qty_desc' ? 'selected' : ''}>Most on hand</option>
@@ -93,7 +95,7 @@ export function renderCatalogView() {
           </div>
           <div class="category-scroll-strip" id="items-category-pills"></div>
         </div>
-        <div id="items-catalog-results"></div>
+        <div id="items-catalog-results" aria-live="polite"></div>
       </div>
     `;
   } else {
@@ -135,7 +137,7 @@ export function renderCatalogView() {
     if (state.items.length === 0) {
       resultsEl.innerHTML = `
         <div class="empty-state">
-          <h3 class="empty-state-title">No items added yet</h3>
+          <h2 class="empty-state-title">No items added yet</h2>
           <p class="empty-state-desc">Add your first item to start tracking where things live.</p>
           <button type="button" class="btn btn-primary btn-sm" data-action="chooseAddAction" ${dataArgsAttr(['item'])}>+ Add item</button>
         </div>
@@ -143,7 +145,7 @@ export function renderCatalogView() {
     } else if (filtered.length === 0) {
       resultsEl.innerHTML = `
         <div class="empty-state">
-          <h3 class="empty-state-title">No matching items</h3>
+          <h2 class="empty-state-title">No matching items</h2>
           <p class="empty-state-desc">Try clearing filters or searching with another word.</p>
           <button type="button" class="btn btn-secondary btn-sm" data-action="clearAllCatalogFilters">Reset filters</button>
         </div>
@@ -203,22 +205,21 @@ export function renderItemCard(item) {
   const safeDrawerId = Number(hier.drawer?.id || item.location_id || 0);
 
   return `
-    <div class="item-card" role="button" tabindex="0" data-action="navToItem" ${dataArgsAttr([safeItemId])}>
+    <div class="item-card" data-action="navToItem" ${dataArgsAttr([safeItemId])}>
       <div class="item-card-header">
         <div>
           <div style="display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.2rem; flex-wrap: wrap;">
             ${item.category ? `<span class="item-card-category">${escapeHtml(item.category)}</span>` : ''}
           </div>
-          <h4 class="item-card-name">${escapeHtml(item.name)}</h4>
+          <h2 class="item-card-name"><button type="button" class="card-title-btn" data-action="navToItem" ${dataArgsAttr([safeItemId])} data-stop-propagation>${escapeHtml(item.name)}</button></h2>
           ${item.serial_or_part_number ? `<span class="item-card-serial">${escapeHtml(item.serial_or_part_number)}</span>` : ''}
         </div>
         ${qtyBadge}
       </div>
 
-      <div
+      <button
+        type="button"
         class="item-card-loc-box"
-        role="button"
-        tabindex="0"
         aria-label="Show ${escapeHtml(item.name)} in container"
         data-action="locateDrawerInUnit"
         ${dataArgsAttr([safeUnitId, safeDrawerId])}
@@ -228,7 +229,7 @@ export function renderItemCard(item) {
         <span class="item-card-loc-parent">${escapeHtml(parentLine)}</span>
         <span class="item-card-loc-bin">↳ ${escapeHtml(hier.drawerName)}</span>
         ${effectivePlacement ? `<span class="placement-pill">📍 ${escapeHtml(effectivePlacement)}</span>` : ''}
-      </div>
+      </button>
 
       <div class="item-card-footer">
         <span>Seen ${escapeHtml(formatDate(item.last_seen_at))}</span>

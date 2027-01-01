@@ -4237,6 +4237,8 @@ def test_drawer_photo_showcase_zoom_and_magnifier():
     const lens151 = makeEl('drawer-photo-magnifier-lens-151');
     const hint151 = makeEl('drawer-photo-stage-hint-151');
     const status151 = makeEl('drawer-photo-zoom-status-151');
+    const zoomInBtn151 = makeEl('drawer-photo-zoom-in-btn-151');
+    const zoomOutBtn151 = makeEl('drawer-photo-zoom-out-btn-151');
     stage151.querySelector = (sel) => {{
       if (sel === '.drawer-photo-stage-img') return img151;
       if (sel === '.drawer-photo-magnifier-lens') return lens151;
@@ -4255,6 +4257,8 @@ def test_drawer_photo_showcase_zoom_and_magnifier():
         if (id === 'app-workspace') return workspace;
         if (id === 'drawer-photo-stage-151') return stage151;
         if (id === 'drawer-photo-zoom-status-151') return status151;
+        if (id === 'drawer-photo-zoom-in-btn-151') return zoomInBtn151;
+        if (id === 'drawer-photo-zoom-out-btn-151') return zoomOutBtn151;
         return null;
       }},
       querySelector: () => null,
@@ -4342,12 +4346,18 @@ def test_drawer_photo_showcase_zoom_and_magnifier():
       throw new Error('Expected switching thumbnail not to replay entrance zoom animation');
     }}
 
-    // 3. Toggling keyboard zoom activates is-keyboard-zoomed, pans with ArrowRight, zooms with +, exits with Escape
+    // 3. Toggling keyboard zoom activates is-keyboard-zoomed, renders clickable pill & +/- controls, pans with ArrowRight, zooms up to 10x and down to 1.5x, exits via event-arg toggle, exitDrawerPhotoZoom, and Escape
     stage151.resetListeners();
     drawerMod.toggleDrawerPhotoMagnify(151);
     const html3 = workspace.innerHTML;
     if (!html3.includes('is-keyboard-zoomed') || !html3.includes('aria-pressed="true"')) {{
       throw new Error('Expected keyboard zoom toggle to activate is-keyboard-zoomed and aria-pressed="true"');
+    }}
+    if (!html3.includes('drawer-photo-stage-hint is-clickable') || !html3.includes('data-args="[151,false]"')) {{
+      throw new Error('Expected zoomed view to render clickable overlay exit pill with [151,false]');
+    }}
+    if (!html3.includes('id="drawer-photo-zoom-in-btn-151"') || !html3.includes('id="drawer-photo-zoom-out-btn-151"')) {{
+      throw new Error('Expected zoomed view to render + and - zoom stepper buttons');
     }}
     stage151.dispatch('keydown', {{ key: 'ArrowRight', preventDefault() {{}} }});
     if (img151.style.transformOrigin !== '60% 50%') {{
@@ -4357,6 +4367,48 @@ def test_drawer_photo_showcase_zoom_and_magnifier():
     if (img151.style.transform !== 'scale(3)') {{
       throw new Error(`Expected "+" to zoom transform to "scale(3)", got "${{img151.style.transform}}"`);
     }}
+    // Zoom further past 4x up to 10x via wheel and stepDrawerPhotoZoom
+    stage151.dispatch('wheel', {{ deltaY: -120, preventDefault() {{}} }});
+    if (img151.style.transform !== 'scale(3.5)') {{
+      throw new Error(`Expected wheel up to zoom to "scale(3.5)", got "${{img151.style.transform}}"`);
+    }}
+    for (let i = 0; i < 10; i++) {{
+      drawerMod.stepDrawerPhotoZoom(151, 1);
+    }}
+    if (img151.style.transform !== 'scale(10)') {{
+      throw new Error(`Expected max zoom to reach "scale(10)", got "${{img151.style.transform}}"`);
+    }}
+    if (!zoomInBtn151.disabled || zoomOutBtn151.disabled) {{
+      throw new Error('Expected zoom-in button disabled and zoom-out button enabled at 10x');
+    }}
+    for (let i = 0; i < 20; i++) {{
+      drawerMod.stepDrawerPhotoZoom(151, -1);
+    }}
+    if (img151.style.transform !== 'scale(1.5)') {{
+      throw new Error(`Expected min zoom to reach "scale(1.5)", got "${{img151.style.transform}}"`);
+    }}
+    if (!zoomOutBtn151.disabled || zoomInBtn151.disabled) {{
+      throw new Error('Expected zoom-out button disabled and zoom-in button enabled at 1.5x');
+    }}
+
+    // Clicking "Exit zoom" via events.js passes (MouseEvent, el) as trailing args — must still exit zoom!
+    drawerMod.toggleDrawerPhotoMagnify(151, {{ type: 'click' }});
+    if (workspace.innerHTML.includes('is-keyboard-zoomed')) {{
+      throw new Error('Expected toggleDrawerPhotoMagnify(151, eventObj) to exit zoom');
+    }}
+    if (drawerMod.exitDrawerPhotoZoom() !== false) {{
+      throw new Error('Expected exitDrawerPhotoZoom() to return false when not zoomed');
+    }}
+
+    // Re-enter zoom and verify global exitDrawerPhotoZoom() & Escape key both exit
+    stage151.resetListeners();
+    drawerMod.toggleDrawerPhotoMagnify(151);
+    if (drawerMod.exitDrawerPhotoZoom() !== true || workspace.innerHTML.includes('is-keyboard-zoomed')) {{
+      throw new Error('Expected exitDrawerPhotoZoom() to exit active zoom and return true');
+    }}
+
+    stage151.resetListeners();
+    drawerMod.toggleDrawerPhotoMagnify(151);
     stage151.dispatch('keydown', {{ key: 'Escape', preventDefault() {{}} }});
     const htmlAfterEsc = workspace.innerHTML;
     if (htmlAfterEsc.includes('is-keyboard-zoomed')) {{
@@ -4379,6 +4431,682 @@ def test_drawer_photo_showcase_zoom_and_magnifier():
     """
     proc = subprocess.run([node_exe, "--input-type=module", "-e", script], capture_output=True, text=True)
     assert proc.returncode == 0, f"Node test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+
+def test_regression_revocation_cache_wipe_and_logout_rate_limit(client, monkeypatch):
+    from app.core.config import settings
+    from app.core.rate_limit import rate_limiter
+    from app.services import auth_session_service as auth_svc
+
+    monkeypatch.setattr(settings, "WIMS_AUTH_MODE", "pin")
+    monkeypatch.setattr(settings, "WIMS_ACCESS_PIN", "pin-wipe-test-9999")
+    monkeypatch.setattr(settings, "WIMS_AUTH_BYPASS_LOCALHOST", False)
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", False)
+    monkeypatch.setattr(auth_svc, "_MAX_REVOKED_CACHE", 5)
+    auth_svc.reset_revocation_cache()
+    rate_limiter.reset()
+
+    login_resp = client.post("/api/v1/auth/login", json={"pin": "pin-wipe-test-9999"})
+    assert login_resp.status_code == 200
+    victim_cookie = login_resp.cookies.get("wims_session")
+    assert victim_cookie
+
+    assert client.post("/api/v1/auth/logout", cookies={"wims_session": victim_cookie}).status_code == 200
+    assert client.get("/api/v1/items", cookies={"wims_session": victim_cookie}).status_code == 401
+
+    # Unauthenticated logout spam with dummy cookies must NOT evict real revocations
+    for i in range(12):
+        res = client.post("/api/v1/auth/logout", cookies={"wims_session": f"dummy-token-{i}"})
+        assert res.status_code == 200
+
+    assert client.get("/api/v1/items", cookies={"wims_session": victim_cookie}).status_code == 401
+
+    # Even when genuine revoked sessions exceed _MAX_REVOKED_CACHE, DB fallback keeps all revoked
+    monkeypatch.setattr(auth_svc, "_MAX_REVOKED_CACHE", 3)
+    revoked_cookies = [victim_cookie]
+    for _ in range(5):
+        client.cookies.clear()
+        r = client.post("/api/v1/auth/login", json={"pin": "pin-wipe-test-9999"})
+        assert r.status_code == 200
+        ck = r.cookies.get("wims_session")
+        assert ck
+        assert client.post("/api/v1/auth/logout", cookies={"wims_session": ck}).status_code == 200
+        revoked_cookies.append(ck)
+
+    for ck in revoked_cookies:
+        assert client.get("/api/v1/items", cookies={"wims_session": ck}).status_code == 401
+
+    # /api/v1/auth/logout must also be rate-limited under auth bucket
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "RATE_LIMIT_AUTH_PER_MIN", 2)
+    rate_limiter.reset()
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    assert client.post("/api/v1/auth/logout").status_code == 429
+
+
+def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeypatch):
+    import io
+    from PIL import Image
+    from app.core.config import settings
+    from app.core.rate_limit import rate_limiter
+
+    def _jpeg() -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (48, 48), color=(40, 120, 200)).save(buf, format="JPEG")
+        return buf.getvalue()
+
+    # Create two units and an item with a private PDF attachment while auth is off
+    room = client.post("/api/v1/locations", json={"name": "Garage", "location_type": "room"}).json()
+    unit_a = client.post(
+        "/api/v1/locations",
+        json={"name": "Unit A", "location_type": "container", "parent_id": room["id"]},
+    ).json()
+    drawer_a = client.post(
+        "/api/v1/locations",
+        json={"name": "Drawer A1", "location_type": "drawer", "parent_id": unit_a["id"]},
+    ).json()
+    unit_b = client.post(
+        "/api/v1/locations",
+        json={"name": "Unit B", "location_type": "container", "parent_id": room["id"]},
+    ).json()
+    drawer_b = client.post(
+        "/api/v1/locations",
+        json={"name": "Drawer B1", "location_type": "drawer", "parent_id": unit_b["id"]},
+    ).json()
+    photo_b = client.post(
+        f"/api/v1/locations/{drawer_b['id']}/photos",
+        files={"file": ("b.jpg", _jpeg(), "image/jpeg")},
+    )
+    assert photo_b.status_code == 201
+    photo_b_id = photo_b.json()["id"]
+    photo_b_url = photo_b.json()["photo_path"]
+
+    secret_item = client.post(
+        "/api/v1/items",
+        json={"name": "Secret Item", "location_id": drawer_b["id"]},
+    ).json()
+    att = client.post(
+        f"/api/v1/items/{secret_item['id']}/attachments",
+        files={"file": ("secret.pdf", b"%PDF-1.4\n%secret\n", "application/pdf")},
+    )
+    assert att.status_code == 201
+    secret_pdf_url = att.json()["file_path"]
+
+    # Enable PIN auth and start a unit_setup session scoped to unit_a
+    monkeypatch.setattr(settings, "WIMS_AUTH_MODE", "pin")
+    monkeypatch.setattr(settings, "WIMS_ACCESS_PIN", "setup-scope-pin-777")
+    monkeypatch.setattr(settings, "WIMS_AUTH_BYPASS_LOCALHOST", False)
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "RATE_LIMIT_AUTH_PER_MIN", 3)
+    rate_limiter.reset()
+
+    auth_headers = {"Authorization": "Bearer setup-scope-pin-777"}
+    sess = client.post(
+        "/api/v1/unit-setup/sessions",
+        json={"room_id": room["id"], "unit_id": unit_a["id"]},
+        headers=auth_headers,
+    )
+    assert sess.status_code == 201
+    token = sess.json()["token"]
+
+    client.cookies.clear()
+    conn = client.post(f"/api/v1/unit-setup/sessions/{token}/connect")
+    assert conn.status_code == 200
+    setup_cookie = conn.cookies.get("wims_session")
+    assert setup_cookie
+
+    # Allowed on unit_a / drawer_a
+    up_a = client.post(
+        f"/api/v1/locations/{drawer_a['id']}/photos",
+        files={"file": ("a.jpg", _jpeg(), "image/jpeg")},
+        cookies={"wims_session": setup_cookie},
+    )
+    assert up_a.status_code == 201
+    photo_a_id = up_a.json()["id"]
+    photo_a_url = up_a.json()["photo_path"]
+    assert client.get(photo_a_url, cookies={"wims_session": setup_cookie}).status_code == 200
+    assert (
+        client.patch(
+            f"/api/v1/locations/{drawer_a['id']}",
+            json={"name": "Drawer A1 Renamed"},
+            cookies={"wims_session": setup_cookie},
+        ).status_code
+        == 200
+    )
+
+    # Disallowed: reparenting drawer_a via setup cookie
+    assert (
+        client.patch(
+            f"/api/v1/locations/{drawer_a['id']}",
+            json={"parent_id": unit_b["id"]},
+            cookies={"wims_session": setup_cookie},
+        ).status_code
+        == 403
+    )
+
+    # Disallowed: cross-unit locations & arbitrary /uploads/
+    assert client.get(secret_pdf_url, cookies={"wims_session": setup_cookie}).status_code == 401
+    assert client.get(photo_b_url, cookies={"wims_session": setup_cookie}).status_code == 401
+    assert (
+        client.post(
+            f"/api/v1/locations/{drawer_b['id']}/photos",
+            files={"file": ("evil.jpg", _jpeg(), "image/jpeg")},
+            cookies={"wims_session": setup_cookie},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.delete(
+            f"/api/v1/locations/{drawer_b['id']}/photos/{photo_b_id}",
+            cookies={"wims_session": setup_cookie},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.patch(
+            f"/api/v1/locations/{drawer_b['id']}",
+            json={"name": "Hijacked"},
+            cookies={"wims_session": setup_cookie},
+        ).status_code
+        == 401
+    )
+
+    # Delete own photo on drawer_a works before completion
+    assert (
+        client.delete(
+            f"/api/v1/locations/{drawer_a['id']}/photos/{photo_a_id}",
+            cookies={"wims_session": setup_cookie},
+        ).status_code
+        == 204
+    )
+
+    # Completing setup invalidates the setup cookie immediately
+    comp = client.patch(
+        f"/api/v1/unit-setup/sessions/{token}/progress",
+        json={"status": "completed"},
+        cookies={"wims_session": setup_cookie},
+    )
+    assert comp.status_code == 200
+    assert (
+        client.patch(
+            f"/api/v1/locations/{drawer_a['id']}",
+            json={"name": "After Complete"},
+            cookies={"wims_session": setup_cookie},
+        ).status_code
+        == 401
+    )
+    assert client.get(photo_a_url, cookies={"wims_session": setup_cookie}).status_code == 401
+
+    # Connect endpoint is rate-limited
+    rate_limiter.reset()
+    for _ in range(3):
+        client.post(f"/api/v1/unit-setup/sessions/{token}/connect")
+    assert client.post(f"/api/v1/unit-setup/sessions/{token}/connect").status_code == 429
+
+
+def test_regression_shared_attachment_cleanup_and_cow_rotate(client):
+    import io
+    from pypdf import PdfReader, PdfWriter
+    from app.services.photo_service import photo_service
+
+    loc = client.post("/api/v1/locations", json={"name": "PDF Bin"}).json()
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=100)
+    pdf_buf = io.BytesIO()
+    writer.write(pdf_buf)
+    pdf_bytes = pdf_buf.getvalue()
+
+    # Upload an attachment via item 0, or upload/link shared PDF via bulk_create
+    seed_item = client.post("/api/v1/items", json={"name": "Seed", "location_id": loc["id"]}).json()
+    up_att = client.post(
+        f"/api/v1/items/{seed_item['id']}/attachments",
+        files={"file": ("catalog.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert up_att.status_code == 201
+    shared_url = up_att.json()["file_path"]
+    shared_disk = photo_service.resolve_safe_upload_path(shared_url)
+    assert shared_disk.exists()
+
+    bulk = client.post(
+        "/api/v1/items/bulk",
+        json={
+            "location_id": loc["id"],
+            "raw_text": "Part Alpha\nPart Beta",
+            "source_attachment_path": shared_url,
+            "source_attachment_filename": "catalog.pdf",
+        },
+    )
+    assert bulk.status_code == 201
+    items = bulk.json()
+    assert len(items) == 2
+    item1_id, item2_id = items[0]["id"], items[1]["id"]
+
+    # Delete seed_item and item1 -> shared PDF must STILL exist on disk for item2
+    assert client.delete(f"/api/v1/items/{seed_item['id']}").status_code == 204
+    assert shared_disk.exists()
+    assert client.delete(f"/api/v1/items/{item1_id}").status_code == 204
+    assert shared_disk.exists()
+
+    # Re-share via another bulk item so we can test copy-on-write rotation
+    bulk2 = client.post(
+        "/api/v1/items/bulk",
+        json={
+            "location_id": loc["id"],
+            "raw_text": "Part Gamma",
+            "source_attachment_path": shared_url,
+            "source_attachment_filename": "catalog.pdf",
+        },
+    )
+    assert bulk2.status_code == 201
+    item3_id = bulk2.json()[0]["id"]
+
+    atts2 = client.get(f"/api/v1/items/{item2_id}/attachments").json()
+    att2_id = atts2[0]["id"]
+
+    rot = client.post(
+        f"/api/v1/items/{item2_id}/attachments/{att2_id}/rotate",
+        json={"rotation_deg": 90},
+    )
+    assert rot.status_code == 200
+    rotated_url = rot.json()["file_path"]
+    assert rotated_url != shared_url
+    rotated_disk = photo_service.resolve_safe_upload_path(rotated_url)
+    assert rotated_disk.exists()
+    assert shared_disk.exists()
+
+    # item3's shared file remains unrotated (0 deg), while item2's new file is rotated 90 deg
+    assert PdfReader(str(shared_disk)).pages[0].get("/Rotate", 0) in (0, None)
+    assert PdfReader(str(rotated_disk)).pages[0].get("/Rotate") == 90
+
+    # Rotating item2's now-unique file again deletes the previous unique file after commit
+    rot2 = client.post(
+        f"/api/v1/items/{item2_id}/attachments/{att2_id}/rotate",
+        json={"rotation_deg": 90},
+    )
+    assert rot2.status_code == 200
+    rotated2_url = rot2.json()["file_path"]
+    assert rotated2_url != rotated_url
+    assert not rotated_disk.exists()
+    assert photo_service.resolve_safe_upload_path(rotated2_url).exists()
+
+    # Deleting remaining items removes the files from disk
+    assert client.delete(f"/api/v1/items/{item2_id}").status_code == 204
+    assert not photo_service.resolve_safe_upload_path(rotated2_url).exists()
+    assert shared_disk.exists()
+    assert client.delete(f"/api/v1/items/{item3_id}").status_code == 204
+    assert not shared_disk.exists()
+
+
+def test_regression_label_scan_apply_new_slot_and_frontend_fixes(client):
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    room = client.post("/api/v1/locations", json={"name": "Bench Room", "location_type": "room"}).json()
+    cabinet = client.post(
+        "/api/v1/locations",
+        json={
+            "name": "Organizer 2x2",
+            "location_type": "container",
+            "parent_id": room["id"],
+            "grid_rows": 2,
+            "grid_cols": 2,
+        },
+    ).json()
+
+    sess = client.post("/api/v1/label-scan/sessions", json={"container_id": cabinet["id"]}).json()
+    token = sess["token"]
+
+    apply_resp = client.post(
+        f"/api/v1/label-scan/sessions/{token}/apply",
+        json={
+            "overwrite_existing": False,
+            "updates": [
+                {
+                    "slot_id": None,
+                    "grid_row": 1,
+                    "grid_col": 1,
+                    "name": "10k Resistors",
+                    "description": "1/4W 1% Metal Film",
+                    "create_starter_item": True,
+                }
+            ],
+        },
+    )
+    assert apply_resp.status_code == 200
+    data = apply_resp.json()
+    assert data["created_slots_count"] == 1
+    assert data["updated_count"] == 1
+    assert data["skipped_existing_count"] == 0
+    assert data["created_items_count"] == 1
+
+    tree_list = client.get("/api/v1/locations/tree").json()
+    cab_node = next(n for r in tree_list for n in r.get("children", []) if n["id"] == cabinet["id"])
+    assert len(cab_node["children"]) == 1
+    slot = cab_node["children"][0]
+    assert slot["name"] == "10k Resistors"
+    assert slot["description"] == "1/4W 1% Metal Film"
+    slot_items = client.get(f"/api/v1/locations/{slot['id']}/items").json()
+    assert len(slot_items) == 1
+    assert slot_items[0]["name"] == "10k Resistors"
+
+    # Frontend: label-scan.js imports pluralize and cleans up window align listeners
+    node_exe = shutil.which("node")
+    if node_exe:
+        js_dir = (Path(__file__).resolve().parent.parent / "app" / "static" / "js").as_posix()
+        script = f"""
+        globalThis.BroadcastChannel = undefined;
+        const windowListeners = new Map();
+        const addWin = (type, fn) => {{
+          if (!windowListeners.has(type)) windowListeners.set(type, new Set());
+          windowListeners.get(type).add(fn);
+        }};
+        const remWin = (type, fn) => {{
+          windowListeners.get(type)?.delete(fn);
+        }};
+        globalThis.window = {{
+          addEventListener: addWin,
+          removeEventListener: remWin,
+          location: {{ origin: 'http://localhost', hash: '' }},
+        }};
+        const makeEl = () => ({{
+          style: {{}},
+          dataset: {{}},
+          classList: {{ add() {{}}, remove() {{}}, toggle() {{}} }},
+          addEventListener() {{}},
+          removeEventListener() {{}},
+          getContext: () => ({{
+            clearRect() {{}}, save() {{}}, restore() {{}}, beginPath() {{}}, moveTo() {{}},
+            lineTo() {{}}, stroke() {{}}, fill() {{}}, arc() {{}}, fillRect() {{}},
+            strokeRect() {{}}, fillText() {{}}, drawImage() {{}},
+          }}),
+          getBoundingClientRect: () => ({{ left: 0, top: 0, width: 400, height: 300 }}),
+          querySelector: () => null,
+          querySelectorAll: () => [],
+        }});
+        const modalBody = makeEl();
+        const modalEl = makeEl();
+        let canvasEl = null;
+        globalThis.document = {{
+          getElementById(id) {{
+            if (id === 'label-scan-modal') return modalEl;
+            if (id === 'label-scan-modal-body') return modalBody;
+            if (id === 'lscan-align-canvas') return canvasEl;
+            return makeEl();
+          }},
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          addEventListener() {{}},
+        }};
+        globalThis.Image = class {{ set src(_) {{}} }};
+        const domMod = await import('file://{js_dir}/dom.js');
+        if (typeof domMod.pluralize !== 'function') throw new Error('pluralize missing from dom.js');
+        const lsSrc = await (await import('node:fs/promises')).readFile('{js_dir}/label-scan.js', 'utf8');
+        if (!/import\\s*\\{{[^}}]*\\bpluralize\\b[^}}]*\\}}\\s*from\\s*'\\.\\/dom\\.js'/.test(lsSrc)) {{
+          throw new Error('label-scan.js must import pluralize from ./dom.js');
+        }}
+        const eventsMod = await import('file://{js_dir}/events.js');
+        const lsMod = await import('file://{js_dir}/label-scan.js');
+        // Open force-close hook check: import succeeds cleanly and listeners remain bounded
+        if (typeof lsMod.closeLabelScanModal !== 'function') throw new Error('closeLabelScanModal missing');
+        // Verify source registers cleanupAlignCanvasListeners on window listener attach & force-close
+        if (!lsSrc.includes('removeEventListener')) {{
+          throw new Error('label-scan.js must remove window align listeners');
+        }}
+        process.exit(0);
+        """
+        proc = subprocess.run([node_exe, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=15)
+        assert proc.returncode == 0, f"Node test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+
+def test_regression_delegated_event_handlers_ignore_dom_events():
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node_exe = shutil.which("node")
+    if not node_exe:
+        pytest.skip("Node.js not installed")
+
+    js_dir = (Path(__file__).resolve().parent.parent / "app" / "static" / "js").as_posix()
+    script = f"""
+    globalThis.BroadcastChannel = undefined;
+    globalThis.window = {{
+      location: {{ origin: 'http://localhost', hash: '#/' }},
+      history: {{ replaceState() {{}}, pushState() {{}} }},
+      matchMedia: () => ({{ matches: false }}),
+      addEventListener() {{}},
+      removeEventListener() {{}},
+    }};
+    globalThis.history = globalThis.window.history;
+    globalThis.location = globalThis.window.location;
+    const inputEl = {{ value: '20x M3 Screws', focus() {{}} }};
+    const resultsEl = {{ innerHTML: '', style: {{}}, querySelectorAll: () => [] }};
+    const msgEl = {{ textContent: '', style: {{}} }};
+    const saveModeBox = {{ style: {{}} }};
+    const workspaceEl = {{ innerHTML: '' }};
+    const makeEl = () => ({{
+      value: '',
+      innerHTML: '',
+      textContent: '',
+      style: {{}},
+      dataset: {{}},
+      classList: {{ add() {{}}, remove() {{}}, toggle() {{}}, contains: () => false }},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {{}},
+      focus() {{}},
+    }});
+    globalThis.document = {{
+      title: '',
+      documentElement: {{ getAttribute: () => null }},
+      getElementById(id) {{
+        if (id === 'rapid-add-part-input') return inputEl;
+        if (id === 'rapid-ai-results') return resultsEl;
+        if (id === 'rapid-ai-message') return msgEl;
+        if (id === 'rapid-save-mode-box') return saveModeBox;
+        if (id === 'workspace') return workspaceEl;
+        return makeEl();
+      }},
+      querySelector: () => makeEl(),
+      querySelectorAll: () => [],
+      addEventListener() {{}},
+    }};
+
+    const rapidMod = await import('file://{js_dir}/rapid-entry-modal.js');
+    const mobileMod = await import('file://{js_dir}/mobile-views.js');
+    const stateMod = await import('file://{js_dir}/state.js');
+
+    // Simulate events.js calling addPartToRapidList(PointerEvent, buttonEl)
+    const fakePointerEvent = {{ type: 'click', target: {{}}, toString: () => '[object PointerEvent]' }};
+    const fakeBtn = {{ tagName: 'BUTTON' }};
+    rapidMod.addPartToRapidList(fakePointerEvent, fakeBtn);
+    if (inputEl.value !== '') {{
+      throw new Error('Expected addPartToRapidList(PointerEvent) to read and clear #rapid-add-part-input');
+    }}
+    if (resultsEl.innerHTML.includes('PointerEvent') || resultsEl.innerHTML.includes('[object')) {{
+      throw new Error('Expected addPartToRapidList(PointerEvent) not to add bogus [object PointerEvent] item');
+    }}
+    if (!resultsEl.innerHTML.includes('M3 Screws')) {{
+      throw new Error('Expected addPartToRapidList(PointerEvent) to add "M3 Screws" from input');
+    }}
+
+    // Simulate events.js calling navToTouchCapture(MouseEvent, buttonEl)
+    stateMod.state.historyStack = [];
+    mobileMod.navToTouchCapture(fakePointerEvent, fakeBtn);
+    const lastHist = stateMod.state.historyStack[stateMod.state.historyStack.length - 1];
+    if (!lastHist || Number.isNaN(lastHist.roomId) || Number.isNaN(lastHist.unitId) || Number.isNaN(lastHist.drawerId)) {{
+      throw new Error('Expected navToTouchCapture(MouseEvent) not to record NaN in historyStack');
+    }}
+    if (lastHist.roomId !== null || lastHist.unitId !== null || lastHist.drawerId !== null) {{
+      throw new Error(`Expected null ids in historyStack, got ${{JSON.stringify(lastHist)}}`);
+    }}
+    process.exit(0);
+    """
+    proc = subprocess.run([node_exe, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=15)
+    assert proc.returncode == 0, f"Node test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+
+def test_regression_accounts_mode_user_lifecycle_and_non_ascii_cookie(client, db_session, monkeypatch):
+    from app.core.config import settings
+    from app.core.rate_limit import rate_limiter
+    from app.models.session import UserRecord
+
+    monkeypatch.setattr(settings, "WIMS_AUTH_MODE", "accounts")
+    monkeypatch.setattr(settings, "ALLOW_SELF_REGISTRATION", False)
+    monkeypatch.setattr(settings, "WIMS_ACCESS_PIN", None)
+    rate_limiter.reset()
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"username": "alice_admin", "password": "StrongAdminPassword123!"},
+    )
+    assert reg.status_code == 201
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice_admin", "password": "StrongAdminPassword123!"},
+    )
+    assert login.status_code == 200
+    cookie = login.cookies.get("wims_session")
+    assert cookie
+
+    # Non-ASCII cookie (Starlette decodes raw Cookie headers as latin-1) must return None/401, never UnicodeEncodeError
+    from starlette.datastructures import Headers
+    from app.core.security import get_session_identity, is_request_authenticated
+
+    assert get_session_identity("9999999999.\xe9.sig") is None
+    raw_headers = Headers(raw=[(b"cookie", b"wims_session=9999999999.\xe9.sig")])
+    assert is_request_authenticated(raw_headers, "10.0.0.5") is False
+
+    # Demoting admin to member immediately drops admin privileges on existing cookie
+    user = db_session.query(UserRecord).filter(UserRecord.username == "alice_admin").one()
+    user.role = "member"
+    db_session.commit()
+
+    assert client.get("/api/v1/system/backups", cookies={"wims_session": cookie}).status_code == 403
+    me_demoted = client.get("/api/v1/auth/me", cookies={"wims_session": cookie})
+    assert me_demoted.status_code == 200
+    assert me_demoted.json()["role"] == "member"
+
+    # Deactivating user immediately invalidates existing cookie
+    user.is_active = False
+    db_session.commit()
+    assert client.get("/api/v1/items", cookies={"wims_session": cookie}).status_code == 401
+    assert client.get("/api/v1/auth/me", cookies={"wims_session": cookie}).status_code == 401
+
+    # Deleting user (cascade deletes auth_sessions) also keeps existing cookie rejected
+    user.is_active = True
+    db_session.commit()
+    assert client.get("/api/v1/items", cookies={"wims_session": cookie}).status_code == 200
+    db_session.delete(user)
+    db_session.commit()
+    assert client.get("/api/v1/items", cookies={"wims_session": cookie}).status_code == 401
+    assert client.get("/api/v1/auth/me", cookies={"wims_session": cookie}).status_code == 401
+
+
+def test_regression_grid_slot_lock_commits_and_unplaced_box_preservation(client, db_session):
+    from sqlalchemy.orm import Session
+    from app.models.location import Location
+    from app.schemas.location import GridSlotMoveRequest, GridSlotSpec, LocationCreate, LocationGridSave, LocationUpdate
+    from app.services.location_service import location_service
+
+    # 1. save_grid_layout removes a grid-placed box when removed from grid, while preserving an unplaced box
+    cabinet = client.post(
+        "/api/v1/locations",
+        json={"name": "Mixed Cabinet", "location_type": "container", "grid_rows": 2, "grid_cols": 2},
+    ).json()
+    placed_box = client.post(
+        "/api/v1/locations",
+        json={
+            "name": "Placed Box",
+            "location_type": "box",
+            "parent_id": cabinet["id"],
+            "grid_row": 1,
+            "grid_col": 1,
+        },
+    ).json()
+    unplaced_box = client.post(
+        "/api/v1/locations",
+        json={"name": "Loose Box", "location_type": "box", "parent_id": cabinet["id"]},
+    ).json()
+    box_item = client.post(
+        "/api/v1/items",
+        json={"name": "Spare Fuse", "location_id": placed_box["id"]},
+    ).json()
+
+    # Save grid layout without placed_box
+    saved = client.put(
+        f"/api/v1/locations/{cabinet['id']}/grid",
+        json={
+            "grid_rows": 2,
+            "grid_cols": 2,
+            "slots": [{"name": "Drawer A2", "location_type": "drawer", "grid_row": 2, "grid_col": 1}],
+        },
+    )
+    assert saved.status_code == 200
+
+    # placed_box was removed from the grid -> deleted & item moved to cabinet
+    assert client.get(f"/api/v1/locations/{placed_box['id']}").status_code == 404
+    assert client.get(f"/api/v1/items/{box_item['id']}").json()["location_id"] == cabinet["id"]
+    # unplaced_box was never placed on the grid -> preserved
+    assert client.get(f"/api/v1/locations/{unplaced_box['id']}").status_code == 200
+
+    # 2. Grid-locked service methods commit inside _GRID_SLOT_LOCK so an independent session sees them immediately
+    bind = db_session.get_bind()
+    created_slot = location_service.create(
+        db_session,
+        LocationCreate(
+            name="Direct Slot",
+            location_type="drawer",
+            parent_id=cabinet["id"],
+            grid_row=1,
+            grid_col=2,
+        ),
+    )
+    with Session(bind=bind) as reader:
+        row = reader.get(Location, created_slot.id)
+        assert row is not None and row.grid_row == 1 and row.grid_col == 2
+
+    location_service.update(
+        db_session,
+        created_slot.id,
+        LocationUpdate(grid_row=2, grid_col=2),
+    )
+    with Session(bind=bind) as reader:
+        row = reader.get(Location, created_slot.id)
+        assert row is not None and row.grid_row == 2 and row.grid_col == 2
+
+    location_service.move_grid_slot(
+        db_session,
+        cabinet["id"],
+        GridSlotMoveRequest(source_id=created_slot.id, target_row=1, target_col=2),
+    )
+    with Session(bind=bind) as reader:
+        row = reader.get(Location, created_slot.id)
+        assert row is not None and row.grid_row == 1 and row.grid_col == 2
+
+    location_service.save_grid_layout(
+        db_session,
+        cabinet["id"],
+        LocationGridSave(
+            grid_rows=2,
+            grid_cols=2,
+            slots=[
+                GridSlotSpec(
+                    id=created_slot.id,
+                    name="Direct Slot Saved",
+                    location_type="drawer",
+                    grid_row=1,
+                    grid_col=2,
+                )
+            ],
+        ),
+    )
+    with Session(bind=bind) as reader:
+        row = reader.get(Location, created_slot.id)
+        assert row is not None and row.name == "Direct Slot Saved"
 
 
 

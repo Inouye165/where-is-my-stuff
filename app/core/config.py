@@ -41,7 +41,13 @@ def _default_data_dir() -> Path:
     return Path(raw.strip()) if (raw and raw.strip()) else (BASE_DIR_DEFAULT / "data")
 
 
+def _default_log_dir() -> Path:
+    raw = os.getenv("LOG_DIR")
+    return Path(raw.strip()) if (raw and raw.strip()) else (BASE_DIR_DEFAULT / "logs")
+
+
 DATA_DIR_DEFAULT = _default_data_dir()
+LOG_DIR_DEFAULT = _default_log_dir()
 
 
 class Settings(BaseModel):
@@ -57,7 +63,7 @@ class Settings(BaseModel):
     ATTACHMENTS_DIR: Path = DATA_DIR_DEFAULT / "uploads" / "attachments"
     BACKUP_DIR: Path = DATA_DIR_DEFAULT / "backups"
     CERTS_DIR: Path = DATA_DIR_DEFAULT / "certs"
-    LOG_DIR: Path = BASE_DIR_DEFAULT / "logs"
+    LOG_DIR: Path = LOG_DIR_DEFAULT
 
     DATABASE_URL: str = Field(
         default_factory=lambda: os.getenv(

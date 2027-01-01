@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Optional
 from pydantic import BaseModel, Field
 from app.schemas.item import ItemRead
 
@@ -11,4 +11,5 @@ class SearchResult(BaseModel):
 
 class PhotoSearchResult(SearchResult):
     has_vision_api: bool = False
+    vision_error: Optional[str] = None
 

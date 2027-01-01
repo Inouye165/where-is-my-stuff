@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import tempfile
 from typing import Optional
-from PIL import Image, ImageOps
+import uuid
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pypdf import PdfReader, PdfWriter
+from pypdf.errors import PdfReadError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.core.exceptions import BadRequestError, NotFoundError
+from app.core.exceptions import AppError, BadRequestError, NotFoundError, PayloadTooLargeError
 from app.models.audit import AuditLog
 from app.models.item import ItemAttachment
 from app.repositories.item_repository import item_repository
@@ -29,6 +31,29 @@ class DocumentWorkflowService:
     """Coordinates multi-page document enhancement and dual-PDF attachment persistence."""
 
     _MAX_PDF_TYPESET_PAGES = 50
+    _INTERMEDIATE_PREFIXES = ("doc_", "stitch_", "scan_")
+
+    @classmethod
+    def _is_doc_studio_intermediate(cls, photo_url: Optional[str]) -> bool:
+        if not photo_url or not photo_url.startswith("/uploads/originals/"):
+            return False
+        name = Path(photo_url).name
+        return name.startswith(cls._INTERMEDIATE_PREFIXES)
+
+    @classmethod
+    def cleanup_superseded_intermediate(
+        cls,
+        db: Session,
+        photo_url: Optional[str],
+        *,
+        keep_paths: Optional[set[str]] = None,
+    ) -> bool:
+        if not cls._is_doc_studio_intermediate(photo_url):
+            return False
+        if keep_paths and photo_url in keep_paths:
+            return False
+        photo_service.schedule_photo_cleanup(db, photo_url)
+        return True
 
     @staticmethod
     def _resolve_existing_upload(photo_url: str) -> Path:
@@ -143,6 +168,16 @@ class DocumentWorkflowService:
         if typeset_att is not None:
             db.refresh(typeset_att)
 
+        cleanup_candidates: set[str] = set()
+        for page in data.pages:
+            if page.enhanced_path:
+                cleanup_candidates.add(page.enhanced_path)
+            if page.source_path:
+                cleanup_candidates.add(page.source_path)
+        cleanup_candidates.update(data.superseded_paths or ())
+        for candidate_url in cleanup_candidates:
+            self.cleanup_superseded_intermediate(db, candidate_url)
+
         return DocumentSaveResponse(
             enhanced_pdf=ItemAttachmentRead.model_validate(enhanced_att) if enhanced_att else None,
             typeset_pdf=ItemAttachmentRead.model_validate(typeset_att) if typeset_att else None,
@@ -199,24 +234,25 @@ class DocumentWorkflowService:
                 for temp_url in temp_enhanced_urls:
                     photo_service.delete_upload_url(temp_url)
         elif att.attachment_type == "pdf" or disk_path.suffix.lower() == ".pdf":
-            reader = PdfReader(str(disk_path))
-            if len(reader.pages) > self._MAX_PDF_TYPESET_PAGES:
-                raise BadRequestError(
-                    f"PDF has {len(reader.pages)} pages; at most {self._MAX_PDF_TYPESET_PAGES} pages can be typeset at once."
-                )
             with tempfile.TemporaryDirectory(prefix="wims_pdf_extract_") as tmp_dir:
                 extracted_paths: list[Path] = []
                 temp_upload_urls: list[str] = []
                 try:
-                    for p_idx, page in enumerate(reader.pages, start=1):
-                        images = list(getattr(page, "images", []) or [])
-                        if not images:
-                            continue
-                        best_img = max(images, key=lambda im: len(im.data or b""))
-                        out_p = Path(tmp_dir) / f"page_{p_idx}.png"
-                        with Image.open(io.BytesIO(best_img.data)) as pil_im:
-                            pil_im.convert("RGB").save(out_p, format="PNG")
-                        extracted_paths.append(out_p)
+                    with open(disk_path, "rb") as src_fh:
+                        reader = PdfReader(src_fh)
+                        if len(reader.pages) > self._MAX_PDF_TYPESET_PAGES:
+                            raise BadRequestError(
+                                f"PDF has {len(reader.pages)} pages; at most {self._MAX_PDF_TYPESET_PAGES} pages can be typeset at once."
+                            )
+                        for p_idx, page in enumerate(reader.pages, start=1):
+                            images = list(getattr(page, "images", []) or [])
+                            if not images:
+                                continue
+                            best_img = max(images, key=lambda im: len(im.data or b""))
+                            out_p = Path(tmp_dir) / f"page_{p_idx}.png"
+                            with Image.open(io.BytesIO(best_img.data)) as pil_im:
+                                pil_im.convert("RGB").save(out_p, format="PNG")
+                            extracted_paths.append(out_p)
 
                     if not extracted_paths:
                         raise BadRequestError(
@@ -247,6 +283,10 @@ class DocumentWorkflowService:
                     )
                     warnings.extend(pdf_warnings)
                     page_count = len(final_paths)
+                except AppError:
+                    raise
+                except (PdfReadError, UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
+                    raise BadRequestError("Could not read PDF or embedded page images for typesetting.") from exc
                 finally:
                     for url in temp_upload_urls:
                         photo_service.delete_upload_url(url)
@@ -321,27 +361,55 @@ class DocumentWorkflowService:
             raise BadRequestError("Rotation must be 90, 180, or 270 degrees.")
 
         disk_path = self._resolve_existing_upload(att.file_path)
-        tmp_path = disk_path.with_name(f".{disk_path.name}.rot.tmp")
+        old_file_path = att.file_path
+        old_thumb_path = att.thumbnail_path
+        new_id = uuid.uuid4().hex
+        new_file_url: str
+        new_thumb_url: Optional[str] = old_thumb_path
+        new_disk_path: Path
 
         if att.attachment_type == "pdf" or disk_path.suffix.lower() == ".pdf":
+            settings.ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
+            new_name = f"{new_id}.pdf"
+            new_disk_path = (settings.ATTACHMENTS_DIR / new_name).resolve()
+            tmp_path = (settings.ATTACHMENTS_DIR / f".rot_{new_id}.tmp").resolve()
             try:
-                reader = PdfReader(str(disk_path))
-                writer = PdfWriter()
-                for page in reader.pages:
-                    page.rotate(angle)
-                    writer.add_page(page)
-                with open(tmp_path, "wb") as fh:
-                    writer.write(fh)
-                os.replace(tmp_path, disk_path)
+                with open(disk_path, "rb") as src_fh:
+                    reader = PdfReader(src_fh)
+                    writer = PdfWriter()
+                    for page in reader.pages:
+                        page.rotate(angle)
+                        writer.add_page(page)
+                    with open(tmp_path, "wb") as fh:
+                        writer.write(fh)
+                photo_service._enforce_upload_quota(tmp_path.stat().st_size)
+                os.replace(tmp_path, new_disk_path)
+            except PayloadTooLargeError:
+                tmp_path.unlink(missing_ok=True)
+                new_disk_path.unlink(missing_ok=True)
+                raise
             except Exception as exc:
                 tmp_path.unlink(missing_ok=True)
+                new_disk_path.unlink(missing_ok=True)
                 raise BadRequestError(f"Could not rotate PDF: {exc}") from exc
+            new_file_url = f"/uploads/attachments/{new_name}"
+            photo_service.schedule_rollback_cleanup(db, new_file_url)
         elif att.attachment_type == "image":
             ext = disk_path.suffix.lower()
             pil_fmt = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP", ".gif": "GIF", ".bmp": "BMP"}.get(ext)
             if not pil_fmt:
                 raise BadRequestError("Unsupported image format for rotation.")
-            thumb_disk: Optional[Path] = None
+            if old_file_path.startswith("/uploads/originals/"):
+                target_dir = settings.ORIGINALS_DIR
+                url_prefix = "/uploads/originals/"
+            else:
+                target_dir = settings.ATTACHMENTS_DIR
+                url_prefix = "/uploads/attachments/"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            new_name = f"{new_id}{ext}"
+            new_disk_path = (target_dir / new_name).resolve()
+            tmp_path = (target_dir / f".rot_{new_id}{ext}.tmp").resolve()
+            new_thumb_disk: Optional[Path] = None
             tmp_thumb: Optional[Path] = None
             try:
                 with Image.open(disk_path) as raw:
@@ -353,28 +421,52 @@ class DocumentWorkflowService:
                     save_kw = {"quality": 92, "optimize": True} if pil_fmt == "JPEG" else {}
                     rotated.save(tmp_path, format=pil_fmt, **save_kw)
 
-                    if att.thumbnail_path:
-                        thumb_disk = photo_service.resolve_safe_upload_path(att.thumbnail_path)
-                        tmp_thumb = thumb_disk.with_name(f".{thumb_disk.name}.rot.tmp")
+                    if old_thumb_path:
+                        settings.THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
+                        new_thumb_name = f"{new_id}_thumb.webp"
+                        new_thumb_disk = (settings.THUMBNAILS_DIR / new_thumb_name).resolve()
+                        tmp_thumb = (settings.THUMBNAILS_DIR / f".rot_{new_id}_thumb.tmp").resolve()
                         thumb_im = rotated.convert("RGB") if rotated.mode not in ("RGB", "L") else rotated.copy()
                         thumb_im.thumbnail(
                             (settings.THUMBNAIL_MAX_DIMENSION, settings.THUMBNAIL_MAX_DIMENSION),
                             Image.Resampling.LANCZOS,
                         )
                         thumb_im.save(tmp_thumb, format="WEBP", quality=82)
+                        new_thumb_url = f"/uploads/thumbnails/{new_thumb_name}"
 
-                os.replace(tmp_path, disk_path)
-                if tmp_thumb is not None and thumb_disk is not None:
-                    os.replace(tmp_thumb, thumb_disk)
-            except Exception as exc:
+                incoming_size = tmp_path.stat().st_size + (tmp_thumb.stat().st_size if tmp_thumb is not None else 0)
+                photo_service._enforce_upload_quota(incoming_size)
+                os.replace(tmp_path, new_disk_path)
+                if tmp_thumb is not None and new_thumb_disk is not None:
+                    os.replace(tmp_thumb, new_thumb_disk)
+                photo_service.invalidate_uploads_bytes_cache()
+            except PayloadTooLargeError:
                 tmp_path.unlink(missing_ok=True)
+                new_disk_path.unlink(missing_ok=True)
                 if tmp_thumb is not None:
                     tmp_thumb.unlink(missing_ok=True)
+                if new_thumb_disk is not None:
+                    new_thumb_disk.unlink(missing_ok=True)
+                raise
+            except Exception as exc:
+                tmp_path.unlink(missing_ok=True)
+                new_disk_path.unlink(missing_ok=True)
+                if tmp_thumb is not None:
+                    tmp_thumb.unlink(missing_ok=True)
+                if new_thumb_disk is not None:
+                    new_thumb_disk.unlink(missing_ok=True)
                 raise BadRequestError(f"Could not rotate image: {exc}") from exc
+            new_file_url = f"{url_prefix}{new_name}"
+            photo_service.schedule_rollback_cleanup(db, new_file_url, new_thumb_url)
         else:
             raise BadRequestError("Only PDF and image attachments can be rotated.")
 
-        att.size_bytes = disk_path.stat().st_size if disk_path.exists() else att.size_bytes
+        att.file_path = new_file_url
+        att.thumbnail_path = new_thumb_url
+        att.size_bytes = new_disk_path.stat().st_size if new_disk_path.exists() else att.size_bytes
+        if item.item_photo == old_file_path:
+            item.item_photo = new_file_url
+        photo_service.schedule_attachment_cleanup(db, old_file_path, old_thumb_path)
         now = datetime.now(timezone.utc)
         item.updated_at = now
         db.add(
@@ -422,14 +514,18 @@ class DocumentWorkflowService:
         if angle == 0:
             return disk_path.read_bytes()
 
-        reader = PdfReader(str(disk_path))
-        writer = PdfWriter()
-        for page in reader.pages:
-            page.rotate(angle)
-            writer.add_page(page)
-        buf = io.BytesIO()
-        writer.write(buf)
-        return buf.getvalue()
+        try:
+            with open(disk_path, "rb") as src_fh:
+                reader = PdfReader(src_fh)
+                writer = PdfWriter()
+                for page in reader.pages:
+                    page.rotate(angle)
+                    writer.add_page(page)
+                buf = io.BytesIO()
+                writer.write(buf)
+                return buf.getvalue()
+        except (PdfReadError, OSError, ValueError) as exc:
+            raise BadRequestError("Could not read PDF for rotation preview.") from exc
 
 
 document_workflow_service = DocumentWorkflowService()

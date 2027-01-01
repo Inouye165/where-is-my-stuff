@@ -7,7 +7,8 @@
  */
 import { apiDelete, apiGet, apiPatch, apiPost, apiUpload } from './api.js';
 import { createSubBoxFromDetectedRow } from './box-actions.js';
-import { closeModal, escapeHtml, escapeJsStr, openLightbox, pluralize, registerModalForceCloseHook, sanitizePhotoUrl, showToast } from './dom.js';
+import { closeModal, confirmAction, escapeHtml, escapeJsStr, isDomEventOrNode, openLightbox, pluralize, registerModalForceCloseHook, sanitizePhotoUrl, showToast } from './dom.js';
+import { registerModalDirtyCheck } from './unsaved-guard.js';
 import { lucideIcon } from './icons.js';
 import { openAddStorageModal } from './item-storage-modals.js';
 import { compressImageFile } from './photo-compress.js';
@@ -76,8 +77,18 @@ registerModalForceCloseHook('unit-setup-modal', () => {
   abortActiveScans();
 });
 
-export function closeUnitSetupWizard() {
-  closeModal('unit-setup-modal', true);
+registerModalDirtyCheck('unit-setup-modal', {
+  isDirty: () => Boolean(
+    wizardState.open
+    && (wizardState.reviewDrawers || []).some(
+      (d) => d && (d.dirty || (d.items || []).some((it) => it && (it.dirty || (it.included && !it.savedItemId && !it.savedBoxId))))
+    )
+  ),
+  canSave: () => false,
+});
+
+export function closeUnitSetupWizard(force = false) {
+  closeModal('unit-setup-modal', force === true);
 }
 
 function getRoomDisplayName(roomId) {
@@ -150,6 +161,7 @@ async function loadVisionProviders() {
 }
 
 export function openUnitSetupWizard(roomId = null) {
+  if (isDomEventOrNode(roomId)) roomId = null;
   stopPolling();
   abortActiveScans();
   wizardState.sessionSeq += 1;
@@ -197,6 +209,7 @@ export async function openExistingUnitCaptureWizard(unitId) {
 }
 
 export async function launchMobileUnitSetup(roomId = null) {
+  if (isDomEventOrNode(roomId)) roomId = null;
   try {
     const payload = roomId ? { room_id: Number(roomId) } : {};
     const sess = await apiPost('/api/v1/unit-setup/sessions', payload, 'Could not start mobile setup.');
@@ -453,6 +466,14 @@ async function scanAllDrawers({ autoSave = false } = {}) {
   wizardState.selectedProvider = readiness.provider;
   if (readiness.meta) wizardState.visionMeta = readiness.meta;
 
+  if (autoSave) {
+    const confirmed = await confirmAction(
+      `Scan ${pluralize(targets.length, 'drawer')} and save AI-detected items directly without reviewing them first?`,
+      { title: 'Scan & save without review?', confirmText: 'Scan & Save All', danger: false }
+    );
+    if (!confirmed) return;
+  }
+
   const controller = new AbortController();
   wizardState.scanAbortController = controller;
   wizardState.batchScanning = true;
@@ -497,6 +518,24 @@ async function saveDrawerItems(drawerIdx) {
   const d = wizardState.reviewDrawers[drawerIdx];
   if (!d || d.saving) return true;
 
+  // Check for previously saved boxes/items that will be permanently deleted before making any mutations
+  const boxesToDelete = d.items.filter(
+    (it) => it.savedBoxId && (!it.included || !it.saveAsBox || !String(it.name || '').trim())
+  );
+  const toDelete = d.items.filter(
+    (it) => it.savedItemId && (!it.included || it.saveAsBox || !String(it.name || '').trim())
+  );
+  if (boxesToDelete.length > 0 || toDelete.length > 0) {
+    const parts = [];
+    if (boxesToDelete.length > 0) parts.push(`${pluralize(boxesToDelete.length, 'saved box')} (and its photos)`);
+    if (toDelete.length > 0) parts.push(pluralize(toDelete.length, 'saved item'));
+    const okDelete = await confirmAction(
+      `Saving will permanently delete ${parts.join(' and ')} that were unchecked, cleared, or changed. Continue?`,
+      { title: 'Confirm deletions', confirmText: 'Delete & Save' }
+    );
+    if (!okDelete) return false;
+  }
+
   d.saving = true;
   renderWizard();
 
@@ -508,17 +547,11 @@ async function saveDrawerItems(drawerIdx) {
     }
 
     // 1. Delete saved items/boxes that are now unchecked, converted, or have blank names
-    const boxesToDelete = d.items.filter(
-      (it) => it.savedBoxId && (!it.included || !it.saveAsBox || !String(it.name || '').trim())
-    );
     for (const it of boxesToDelete) {
       await apiDelete(`/api/v1/locations/${it.savedBoxId}`, 'Could not remove box.');
       it.savedBoxId = null;
       it.dirty = true;
     }
-    const toDelete = d.items.filter(
-      (it) => it.savedItemId && (!it.included || it.saveAsBox || !String(it.name || '').trim())
-    );
     for (const it of toDelete) {
       await apiDelete(`/api/v1/items/${it.savedItemId}`, 'Could not remove item.');
       it.savedItemId = null;
@@ -652,7 +685,7 @@ async function finishWizard() {
     }
 
     const unitId = wizardState.session?.unit_id;
-    closeUnitSetupWizard();
+    closeUnitSetupWizard(true);
     await loadAllData();
     showToast('Storage unit setup complete!');
     if (unitId) {
@@ -921,7 +954,7 @@ function renderPhase3Review() {
     return `
       <div class="usw-item-row ${it.included ? '' : 'is-excluded'} ${isBox ? 'ai-row-is-box' : ''}">
         <label class="usw-item-check" title="Include this entry">
-          <input type="checkbox" data-item-toggle="${itemIdx}" ${it.included ? 'checked' : ''}>
+          <input type="checkbox" data-item-toggle="${itemIdx}" aria-label="Include ${escapeHtml(it.name || `entry ${itemIdx + 1}`)}" ${it.included ? 'checked' : ''}>
         </label>
         ${safeCrop ? `<img class="usw-item-crop" src="${escapeHtml(safeCrop)}" alt="">` : ''}
         <div class="usw-item-fields">
@@ -933,6 +966,7 @@ function renderPhase3Review() {
               data-item-idx="${itemIdx}"
               value="${escapeHtml(it.name)}"
               placeholder="${isBox ? 'Box / container name *' : 'Item name *'}"
+              aria-label="${isBox ? 'Box or container name' : 'Item name'}"
             >
             ${!isBox ? `
               <input
@@ -955,6 +989,7 @@ function renderPhase3Review() {
               data-item-idx="${itemIdx}"
               value="${escapeHtml(it.partNumber || '')}"
               placeholder="Part / Model # (optional)"
+              aria-label="Part or model number"
             >
             <input
               type="text"
@@ -963,6 +998,7 @@ function renderPhase3Review() {
               data-item-idx="${itemIdx}"
               value="${escapeHtml(it.category)}"
               placeholder="Category (optional)"
+              aria-label="Category"
             >
             <input
               type="text"
@@ -971,6 +1007,7 @@ function renderPhase3Review() {
               data-item-idx="${itemIdx}"
               value="${escapeHtml(it.notes)}"
               placeholder="Specs or notes (optional)"
+              aria-label="Specs or notes"
             >
           </div>
           ${isBox ? `<span class="ai-box-badge">Saves as Box / Container inside ${escapeHtml(active.draftName)}</span>` : ''}
@@ -1016,24 +1053,27 @@ function renderPhase3Review() {
               </button>
               <div class="usw-batch-status">${escapeHtml(wizardState.batchProgressText)}</div>
             ` : `
-              <button type="button" id="usw-scan-autoinsert-btn" class="btn btn-primary btn-sm" style="width: 100%;">
-                ${lucideIcon('camera', '', 15)} Scan &amp; Save All
+              <button type="button" id="usw-scan-all-btn" class="btn btn-primary btn-sm" style="width: 100%;">
+                ${lucideIcon('camera', '', 15)} Scan All (Review First)
               </button>
-              <button type="button" id="usw-scan-all-btn" class="btn btn-secondary btn-sm" style="width: 100%; margin-top: 0.35rem;">
-                Scan All (Review Only)
+              <button type="button" id="usw-scan-autoinsert-btn" class="btn btn-secondary btn-sm" style="width: 100%; margin-top: 0.35rem;">
+                Scan &amp; Save All (Skip Review)
               </button>
             `}
             <select id="usw-provider-select" class="usw-provider-select" aria-label="AI Vision Provider">
               <option value="local" ${wizardState.selectedProvider === 'local' ? 'selected' : ''}>
-                AI: Local (${providers.local?.available ? 'Ready' : 'Ollama'})
+                Local (Private): Ollama — stays on device (${providers.local?.available ? 'Ready' : 'Offline'})
               </option>
               <option value="gemini" ${wizardState.selectedProvider === 'gemini' ? 'selected' : ''}>
-                AI: Google Gemini ${providers.gemini?.available ? '✓' : '(No key)'}
+                Cloud (Paid): Google Gemini — sends photo to Google ${providers.gemini?.available ? '✓' : '(No key)'}
               </option>
               <option value="openai" ${wizardState.selectedProvider === 'openai' ? 'selected' : ''}>
-                AI: OpenAI ${providers.openai?.available ? '✓' : '(No key)'}
+                Cloud (Paid): OpenAI — sends photo to OpenAI ${providers.openai?.available ? '✓' : '(No key)'}
               </option>
             </select>
+            <p id="usw-vision-privacy-note" class="ai-privacy-note" aria-live="polite" ${wizardState.selectedProvider === 'gemini' || wizardState.selectedProvider === 'openai' ? '' : 'hidden'}>
+              Cloud AI sends selected photos to Google or OpenAI over the internet. Switch to Local (Ollama) to keep photos strictly on your server.
+            </p>
           </div>
 
           <div class="usw-drawer-nav-list">
@@ -1072,7 +1112,7 @@ function renderPhase3Review() {
               <div class="usw-drawer-header-btns">
                 <label class="btn btn-secondary btn-sm" style="cursor: pointer;">
                   + Add photo
-                  <input type="file" id="usw-computer-photo-input" accept="image/*" multiple style="display: none;">
+                  <input type="file" id="usw-computer-photo-input" accept="image/*" multiple class="sr-only">
                 </label>
                 <button
                   type="button"
@@ -1124,6 +1164,7 @@ function renderPhase3Review() {
                 id="usw-quick-add-input"
                 value="${escapeHtml(active.quickAddDraft)}"
                 placeholder="Add missed item manually (e.g. 2x AA Batteries or 10mm Socket)..."
+                aria-label="Add missed item manually"
                 autocomplete="off"
               >
               <button type="submit" class="btn btn-secondary btn-sm">+ Add</button>
@@ -1245,6 +1286,10 @@ function bindWizardEvents() {
 
   document.getElementById('usw-provider-select')?.addEventListener('change', (e) => {
     wizardState.selectedProvider = e.target.value;
+    const note = document.getElementById('usw-vision-privacy-note');
+    if (note) {
+      note.hidden = !(e.target.value === 'gemini' || e.target.value === 'openai');
+    }
   });
 
   document.querySelectorAll('[data-review-drawer-idx]').forEach((btn) => {
@@ -1264,6 +1309,7 @@ function bindWizardEvents() {
 
   document.getElementById('usw-scan-one-btn')?.addEventListener('click', async () => {
     if (wizardState.scanAbortController || wizardState.batchScanning) return;
+
     const controller = new AbortController();
     wizardState.scanAbortController = controller;
     const modalEl = document.getElementById('unit-setup-modal');

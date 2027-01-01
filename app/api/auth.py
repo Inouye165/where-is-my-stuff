@@ -10,13 +10,14 @@ from app.core.security import (
     SESSION_SCOPE_FULL,
     clear_session_cookie,
     extract_cookie,
-    get_request_identity,
+    get_verified_token_expiry,
     has_proxy_forwarding_headers,
     is_accounts_mode,
     is_auth_enabled,
     is_effective_https,
     is_localhost_client,
     resolve_client_ip,
+    resolve_request_identity,
     set_session_cookie,
     verify_pin,
 )
@@ -36,7 +37,7 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
 @router.get("/status", response_model=AuthStatusResponse)
 def get_auth_status(request: Request) -> AuthStatusResponse:
     client_host = request.client.host if request.client else None
-    ident = get_request_identity(Headers(scope=request.scope), client_host)
+    ident = resolve_request_identity(request.scope, Headers(scope=request.scope), client_host)
     authenticated = ident is not None and ident.scope == SESSION_SCOPE_FULL
     return AuthStatusResponse(
         auth_enabled=is_auth_enabled(),
@@ -52,7 +53,7 @@ def login_with_pin(
     payload: AuthLoginRequest,
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> AuthStatusResponse:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
@@ -140,36 +141,30 @@ def login_with_pin(
 def register_account(
     payload: AuthRegisterRequest,
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> AuthUserResponse:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
     effective_ip = resolve_client_ip(client_host, headers)
-    total_users = auth_session_service.count_users(db)
 
-    caller = get_request_identity(headers, client_host)
+    caller = resolve_request_identity(request.scope, headers, client_host)
     caller_is_admin = caller is not None and caller.scope == SESSION_SCOPE_FULL and caller.role == "admin"
-    if is_accounts_mode() and total_users > 0 and not settings.ALLOW_SELF_REGISTRATION and not caller_is_admin:
-        log_security_event("auth_register_denied", client_ip=effective_ip)
-        raise AppError(
-            "Self-registration is disabled.",
-            status_code=status.HTTP_403_FORBIDDEN,
-            error_code="registration_disabled",
-        )
-    if not is_accounts_mode() and is_auth_enabled() and not caller_is_admin:
-        raise AppError(
-            "Administrator authentication required.",
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            error_code="unauthorized",
-        )
-
     desired_role = payload.role if (caller_is_admin and payload.role in ("admin", "member")) else None
-    user = auth_session_service.create_user(
-        db,
-        username=payload.username,
-        password=payload.password,
-        role=desired_role,
-    )
+    try:
+        user = auth_session_service.register_user_locked(
+            db,
+            username=payload.username,
+            password=payload.password,
+            desired_role=desired_role,
+            accounts_mode=is_accounts_mode(),
+            allow_self_registration=settings.ALLOW_SELF_REGISTRATION,
+            caller_is_admin=caller_is_admin,
+            auth_enabled=is_auth_enabled(),
+        )
+    except AppError as exc:
+        if exc.error_code == "registration_disabled":
+            log_security_event("auth_register_denied", client_ip=effective_ip)
+        raise
     log_security_event("auth_user_registered", user_id=user.id, role=user.role, client_ip=effective_ip)
     return AuthUserResponse(
         id=user.id,
@@ -180,21 +175,22 @@ def register_account(
 
 
 @router.get("/me", response_model=AuthUserResponse)
-def get_current_user_info(request: Request, db: Session = Depends(get_db)) -> AuthUserResponse:
+def get_current_user_info(request: Request, db: Session = Depends(get_db, scope="function")) -> AuthUserResponse:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
-    ident = get_request_identity(headers, client_host)
+    ident = resolve_request_identity(request.scope, headers, client_host)
     if ident is None or ident.scope != SESSION_SCOPE_FULL:
         raise AppError("Authentication required.", status_code=status.HTTP_401_UNAUTHORIZED, error_code="unauthorized")
     if ident.user_id is not None:
         user = auth_session_service.get_user_by_id(db, ident.user_id)
-        if user is not None:
-            return AuthUserResponse(
-                id=user.id,
-                username=user.username,
-                role=user.role,
-                auth_mode="accounts" if is_accounts_mode() else "pin",
-            )
+        if user is None or not user.is_active:
+            raise AppError("Authentication required.", status_code=status.HTTP_401_UNAUTHORIZED, error_code="unauthorized")
+        return AuthUserResponse(
+            id=user.id,
+            username=user.username,
+            role=user.role,
+            auth_mode="accounts" if is_accounts_mode() else "pin",
+        )
     return AuthUserResponse(
         id=None,
         username="owner",
@@ -204,10 +200,10 @@ def get_current_user_info(request: Request, db: Session = Depends(get_db)) -> Au
 
 
 @router.get("/sessions", response_model=AuthSessionListResponse)
-def list_active_auth_sessions(request: Request, db: Session = Depends(get_db)) -> AuthSessionListResponse:
+def list_active_auth_sessions(request: Request, db: Session = Depends(get_db, scope="function")) -> AuthSessionListResponse:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
-    ident = get_request_identity(headers, client_host)
+    ident = resolve_request_identity(request.scope, headers, client_host)
     if ident is None or ident.scope != SESSION_SCOPE_FULL:
         raise AppError("Authentication required.", status_code=status.HTTP_401_UNAUTHORIZED, error_code="unauthorized")
     cookie_val = extract_cookie(headers.get("cookie") or "", SESSION_COOKIE_NAME)
@@ -220,11 +216,11 @@ def list_active_auth_sessions(request: Request, db: Session = Depends(get_db)) -
 def revoke_auth_session(
     session_id: int,
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, str]:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
-    ident = get_request_identity(headers, client_host)
+    ident = resolve_request_identity(request.scope, headers, client_host)
     if ident is None or ident.scope != SESSION_SCOPE_FULL:
         raise AppError("Authentication required.", status_code=status.HTTP_401_UNAUTHORIZED, error_code="unauthorized")
     auth_session_service.revoke_session_by_id(
@@ -246,11 +242,11 @@ def revoke_auth_session(
 def revoke_all_auth_sessions(
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, int]:
     headers = Headers(scope=request.scope)
     client_host = request.client.host if request.client else None
-    ident = get_request_identity(headers, client_host)
+    ident = resolve_request_identity(request.scope, headers, client_host)
     if ident is None or ident.scope != SESSION_SCOPE_FULL:
         raise AppError("Authentication required.", status_code=status.HTTP_401_UNAUTHORIZED, error_code="unauthorized")
     user_filter = None if ident.role == "admin" else ident.user_id
@@ -269,12 +265,17 @@ def revoke_all_auth_sessions(
 def logout(
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> AuthStatusResponse:
     headers = Headers(scope=request.scope)
     cookie_val = extract_cookie(headers.get("cookie") or "", SESSION_COOKIE_NAME)
     if cookie_val:
-        auth_session_service.revoke_session_by_token(db, cookie_val)
+        verified_exp = get_verified_token_expiry(cookie_val)
+        auth_session_service.revoke_session_by_token(
+            db,
+            cookie_val,
+            allow_unrecorded_exp=float(verified_exp) if verified_exp is not None else None,
+        )
     clear_session_cookie(response)
     client_host = request.client.host if request.client else None
     log_security_event("auth_logout", client_ip=resolve_client_ip(client_host, headers))

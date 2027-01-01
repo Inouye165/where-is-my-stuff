@@ -113,6 +113,7 @@ export function updatePageTitle(label = '') {
 }
 
 export function switchAppTab(tabName, recordHistory = true) {
+  recordHistory = typeof recordHistory === 'boolean' ? recordHistory : true;
   runGuarded(() => {
     const normalized = tabName === 'storage' || tabName === 'rooms' ? 'places' : tabName;
 
@@ -145,6 +146,7 @@ export function navToHome() {
 }
 
 export function navToNeedsHome(recordHistory = true) {
+  recordHistory = typeof recordHistory === 'boolean' ? recordHistory : true;
   runGuarded(() => {
     state.activeTab = 'places';
     state.currentView = 'needs-home';
@@ -163,6 +165,7 @@ export function navToNeedsHome(recordHistory = true) {
 }
 
 export function navToRoom(roomId, recordHistory = true) {
+  recordHistory = typeof recordHistory === 'boolean' ? recordHistory : true;
   runGuarded(() => {
     state.activeTab = 'places';
     state.currentView = 'room';
@@ -182,6 +185,8 @@ export function navToRoom(roomId, recordHistory = true) {
 }
 
 export function navToStorageUnit(unitId, recordHistory = true, spotlightDrawerId = null) {
+  recordHistory = typeof recordHistory === 'boolean' ? recordHistory : true;
+  spotlightDrawerId = (typeof spotlightDrawerId === 'number' || typeof spotlightDrawerId === 'string') ? spotlightDrawerId : null;
   runGuarded(() => {
     state.activeTab = 'places';
     state.currentView = 'unit';
@@ -201,6 +206,7 @@ export function navToStorageUnit(unitId, recordHistory = true, spotlightDrawerId
 }
 
 export function navToDrawer(drawerId, recordHistory = true) {
+  recordHistory = typeof recordHistory === 'boolean' ? recordHistory : true;
   runGuarded(() => {
     state.activeTab = 'places';
     state.currentView = 'drawer';
@@ -220,6 +226,7 @@ export function navToDrawer(drawerId, recordHistory = true) {
 }
 
 export function navToItem(itemId, recordHistory = true) {
+  recordHistory = typeof recordHistory === 'boolean' ? recordHistory : true;
   runGuarded(() => {
     state.activeTab = 'items';
     state.currentView = 'item';

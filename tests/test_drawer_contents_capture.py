@@ -225,6 +225,7 @@ def test_existing_unit_capture_pin_auth_and_frontend_syntax(client, monkeypatch)
 
 
 def test_active_session_discovery_and_phone_shortcut(client, monkeypatch):
+    monkeypatch.setattr(settings, "PORT", 8000)
     monkeypatch.setattr(settings, "WIMS_ACCESS_PIN", None)
     monkeypatch.setattr("app.core.network.get_lan_ip", lambda: "192.168.1.42")
     monkeypatch.setenv("WIMS_HTTPS_ACTIVE", "1")
@@ -294,6 +295,7 @@ def test_mobile_camera_url_uses_https_when_active_and_setup_csp_allows_camera_st
     # Unset -> HTTP fallback
     monkeypatch.delenv("WIMS_HTTPS_ACTIVE", raising=False)
     monkeypatch.delenv("WIMS_HTTPS_PORT", raising=False)
+    monkeypatch.setattr(settings, "PORT", 8000)
     monkeypatch.setattr("app.core.network.get_lan_ip", lambda: "192.168.1.42")
     monkeypatch.setattr(settings, "HTTPS_PORT", 8443)
     http_url = resolve_mobile_camera_base_url(host_header="localhost:8000")

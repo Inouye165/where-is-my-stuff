@@ -2,19 +2,24 @@ from pathlib import Path
 import os
 import shutil
 import tempfile
-from fastapi.testclient import TestClient
-import pytest
-from sqlalchemy import create_engine, event, text
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from app.core.config import settings
-from app.core.database import Base, get_db
-from app.core.rate_limit import rate_limiter
-from app.db.migrations import run_migrations
-from app.services.auth_session_service import reset_revocation_cache
-import app.main as main_module
-from app.main import app
+_SESSION_TEMP_DIR = Path(tempfile.mkdtemp())
+os.environ.setdefault("DATA_DIR", str(_SESSION_TEMP_DIR))
+os.environ.setdefault("LOG_DIR", str(_SESSION_TEMP_DIR / "logs"))
+
+from fastapi.testclient import TestClient  # noqa: E402
+import pytest  # noqa: E402
+from sqlalchemy import create_engine, event, text  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from app.core.config import settings  # noqa: E402
+from app.core.database import Base, get_db  # noqa: E402
+from app.core.rate_limit import rate_limiter  # noqa: E402
+from app.db.migrations import run_migrations  # noqa: E402
+from app.services.auth_session_service import reset_revocation_cache  # noqa: E402
+import app.main as main_module  # noqa: E402
+from app.main import app  # noqa: E402
 
 TEST_DATABASE_URL = "sqlite:///:memory:"
 test_engine = create_engine(
@@ -54,8 +59,7 @@ def setup_test_directories():
         "VISION_PROVIDER",
     ):
         os.environ.pop(env_key, None)
-    temp_dir = tempfile.mkdtemp()
-    root = Path(temp_dir)
+    root = _SESSION_TEMP_DIR
     settings.DATA_DIR = root
     settings.UPLOAD_DIR = root / "uploads"
     settings.ORIGINALS_DIR = settings.UPLOAD_DIR / "originals"
@@ -87,7 +91,7 @@ def setup_test_directories():
         if isinstance(handler, RotatingFileHandler):
             wims_logger.removeHandler(handler)
             handler.close()
-    shutil.rmtree(temp_dir, ignore_errors=True)
+    shutil.rmtree(_SESSION_TEMP_DIR, ignore_errors=True)
 
 
 @pytest.fixture()

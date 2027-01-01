@@ -27,7 +27,7 @@ router = APIRouter(prefix="/label-scan", tags=["Label Scan"])
 def create_label_scan_session(
     payload: LabelScanSessionCreate,
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> LabelScanSessionCreateResponse:
     data = label_scan_service.create_session(
         db=db,
@@ -41,7 +41,7 @@ def create_label_scan_session(
 @router.get("/sessions/{token}", response_model=LabelScanSessionStatusResponse)
 def get_label_scan_session(
     token: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> LabelScanSessionStatusResponse:
     return label_scan_service.get_session_status(db=db, token=token)
 
@@ -51,7 +51,7 @@ def get_label_scan_qr(
     token: str,
     request: Request,
     base_url: Optional[str] = Query(default=None, max_length=300),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     png_bytes = label_scan_service.generate_qr_png(
         db=db,
@@ -67,7 +67,7 @@ def upload_label_scan_photo(
     token: str,
     file: UploadFile = File(...),
     zone_id: Optional[str] = Form(default=None, max_length=40),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> PhotoUploadResponse:
     result = label_scan_service.process_upload(
         db=db,
@@ -82,7 +82,7 @@ def upload_label_scan_photo(
 async def analyze_label_scan_photo(
     token: str,
     payload: LabelScanAnalyzeRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> LabelScanAnalyzeResponse:
     return await label_scan_service.analyze_session_photo(db=db, token=token, req=payload)
 
@@ -91,7 +91,7 @@ async def analyze_label_scan_photo(
 def request_label_scan_closeup(
     token: str,
     payload: LabelScanCloseupRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> LabelScanSessionStatusResponse:
     return label_scan_service.request_closeup(db=db, token=token, data=payload)
 
@@ -100,6 +100,6 @@ def request_label_scan_closeup(
 def apply_label_scan_results(
     token: str,
     payload: LabelScanApplyRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> LabelScanApplyResponse:
     return label_scan_service.apply_labels(db=db, token=token, req=payload)

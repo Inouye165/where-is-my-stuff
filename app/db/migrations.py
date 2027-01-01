@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Callable, Iterator, List, Optional, Tuple
@@ -118,20 +119,25 @@ def _migration_007_grid_slot_unique_index(conn: Connection) -> None:
     if "locations" not in inspector.get_table_names():
         return
     # Skip creating the unique index if legacy rows already contain duplicate grid coords.
-    dup = conn.execute(
+    dup_rows = conn.execute(
         text(
-            "SELECT 1 FROM locations "
+            "SELECT parent_id, grid_row, grid_col, COUNT(*) AS cnt FROM locations "
             "WHERE parent_id IS NOT NULL AND grid_row IS NOT NULL AND grid_col IS NOT NULL "
-            "GROUP BY parent_id, grid_row, grid_col HAVING COUNT(*) > 1 LIMIT 1"
+            "GROUP BY parent_id, grid_row, grid_col HAVING COUNT(*) > 1"
         )
-    ).fetchone()
-    if dup is None:
+    ).fetchall()
+    if not dup_rows:
         conn.execute(
             text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_locations_parent_grid_pos "
                 "ON locations (parent_id, grid_row, grid_col) "
                 "WHERE parent_id IS NOT NULL AND grid_row IS NOT NULL AND grid_col IS NOT NULL"
             )
+        )
+    else:
+        logger.warning(
+            "Skipping uq_locations_parent_grid_pos unique index because %d duplicate grid coordinate group(s) exist",
+            len(dup_rows),
         )
 
 
@@ -184,6 +190,30 @@ def _migration_012_auth_sessions_and_users(conn: Connection) -> None:
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_auth_sessions_revoked_at ON auth_sessions (revoked_at)"))
 
 
+def _migration_013_query_perf_indexes(conn: Connection) -> None:
+    table_names = set(inspect(conn).get_table_names())
+    if "location_photos" in table_names:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_location_photos_thumbnail_path ON location_photos (thumbnail_path)")
+        )
+    if "item_attachments" in table_names:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_item_attachments_thumbnail_path ON item_attachments (thumbnail_path)")
+        )
+    if "items" in table_names:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_items_location_last_seen ON items (location_id, last_seen_at, id)")
+        )
+    if "audit_logs" in table_names:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_audit_logs_item_recorded ON audit_logs (item_id, recorded_at)")
+        )
+    if "auth_sessions" in table_names:
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_auth_sessions_revoked_expires ON auth_sessions (revoked_at, expires_at)")
+        )
+
+
 MIGRATIONS: List[MigrationStep] = [
     (1, "001_initial_schema", _migration_001_initial_schema),
     (2, "002_performance_indexes", _migration_002_performance_indexes),
@@ -197,7 +227,10 @@ MIGRATIONS: List[MigrationStep] = [
     (10, "010_photo_path_indexes", _migration_010_photo_path_indexes),
     (11, "011_placement_spot", _migration_011_placement_spot),
     (12, "012_auth_sessions_and_users", _migration_012_auth_sessions_and_users),
+    (13, "013_query_perf_indexes", _migration_013_query_perf_indexes),
 ]
+
+LATEST_SCHEMA_VERSION: int = MIGRATIONS[-1][0]
 
 
 def _ensure_migrations_table(conn: Connection) -> None:
@@ -214,20 +247,111 @@ def _ensure_migrations_table(conn: Connection) -> None:
     )
 
 
-def get_current_schema_version(engine: Engine) -> int:
-    with engine.connect() as conn:
+def get_current_schema_version(bind: Engine | Connection) -> int:
+    def _read_version(conn: Connection) -> int:
         inspector = inspect(conn)
         if "schema_migrations" not in inspector.get_table_names():
             return 0
         row = conn.execute(text("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")).scalar()
         return int(row or 0)
 
+    if isinstance(bind, Connection):
+        return _read_version(bind)
+    with bind.connect() as conn:
+        return _read_version(conn)
+
 
 _MIGRATION_LOCK = threading.Lock()
 
 
+def _is_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        process_query_limited_info = 0x1000
+        still_active = 259
+        handle = kernel32.OpenProcess(process_query_limited_info, False, int(pid))
+        if not handle:
+            # ERROR_ACCESS_DENIED (5) means the process exists but belongs to another user.
+            return int(kernel32.GetLastError()) == 5
+        try:
+            exit_code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return True
+            return int(exit_code.value) == still_active
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _read_lock_pid(lock_path: Path) -> Optional[int]:
+    try:
+        raw = lock_path.read_text(encoding="ascii", errors="ignore").strip()
+    except OSError:
+        return None
+    if raw.startswith("pid="):
+        raw = raw[4:].strip()
+    return int(raw) if raw.isdigit() else None
+
+
+def _create_pre_migration_backup(db_file: Path, current_version: int, target_version: int) -> Optional[Path]:
+    import errno
+    import sqlite3
+
+    backup_dir = db_file.parent / "backups"
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup_path = backup_dir / f"pre_migration_v{current_version}_to_v{target_version}_{ts}.db"
+    tmp_path = backup_dir / f".{backup_path.name}.tmp"
+    src_conn: Optional[sqlite3.Connection] = None
+    dst_conn: Optional[sqlite3.Connection] = None
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        src_conn = sqlite3.connect(f"file:{db_file.as_posix()}?mode=ro", uri=True, timeout=10.0)
+        dst_conn = sqlite3.connect(str(tmp_path), timeout=10.0)
+        src_conn.backup(dst_conn, pages=100)
+        dst_conn.commit()
+        row = dst_conn.execute("PRAGMA integrity_check;").fetchone()
+        if not (row and row[0] == "ok"):
+            raise RuntimeError("Pre-migration backup failed integrity_check.")
+        dst_conn.close()
+        dst_conn = None
+        os.replace(tmp_path, backup_path)
+        logger.info("Created pre-migration backup %s", backup_path.name)
+        return backup_path
+    except OSError as exc:
+        tmp_path.unlink(missing_ok=True)
+        if exc.errno == errno.ENOSPC:
+            raise
+        logger.warning("Could not create pre-migration backup for %s: %s", db_file.name, exc)
+        return None
+    except Exception as exc:
+        tmp_path.unlink(missing_ok=True)
+        logger.warning("Could not create pre-migration backup for %s: %s", db_file.name, exc)
+        return None
+    finally:
+        if dst_conn is not None:
+            dst_conn.close()
+        if src_conn is not None:
+            src_conn.close()
+
+
 @contextmanager
-def _cross_process_migration_lock(engine: Engine, timeout_seconds: float = 60.0) -> Iterator[None]:
+def _cross_process_migration_lock(
+    engine: Engine,
+    timeout_seconds: float = 60.0,
+    stale_lock_seconds: float = 300.0,
+) -> Iterator[None]:
     """Acquire an exclusive lock file for file-backed SQLite databases across worker processes."""
     lock_path: Optional[Path] = None
     if engine.dialect.name == "sqlite" and engine.url.database and engine.url.database != ":memory:":
@@ -237,16 +361,32 @@ def _cross_process_migration_lock(engine: Engine, timeout_seconds: float = 60.0)
         while True:
             try:
                 fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
-                os.write(fd, str(os.getpid()).encode("ascii"))
+                os.write(fd, f"pid={os.getpid()}".encode("ascii"))
                 os.close(fd)
                 break
             except FileExistsError:
+                evicted = False
                 try:
-                    if lock_path.exists() and (time.time() - lock_path.stat().st_mtime) > timeout_seconds:
-                        lock_path.unlink(missing_ok=True)
-                        continue
+                    if lock_path.exists():
+                        age = time.time() - lock_path.stat().st_mtime
+                        owner_pid = _read_lock_pid(lock_path)
+                        if owner_pid is not None and not _is_pid_alive(owner_pid):
+                            logger.warning("Evicting stale migration lock from dead PID %d: %s", owner_pid, lock_path)
+                            lock_path.unlink(missing_ok=True)
+                            evicted = True
+                        elif age > stale_lock_seconds:
+                            logger.warning(
+                                "Evicting migration lock older than %.0fs (pid=%s): %s",
+                                stale_lock_seconds,
+                                owner_pid,
+                                lock_path,
+                            )
+                            lock_path.unlink(missing_ok=True)
+                            evicted = True
                 except OSError:
                     pass
+                if evicted:
+                    continue
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Timed out waiting for migration lock: {lock_path}") from None
                 time.sleep(0.05)
@@ -260,6 +400,17 @@ def _cross_process_migration_lock(engine: Engine, timeout_seconds: float = 60.0)
 
 def run_migrations(engine: Engine) -> int:
     with _MIGRATION_LOCK, _cross_process_migration_lock(engine):
+        db_file: Optional[Path] = None
+        if engine.dialect.name == "sqlite" and engine.url.database and engine.url.database != ":memory:":
+            candidate = Path(engine.url.database)
+            if candidate.exists():
+                db_file = candidate
+
+        if db_file is not None:
+            pre_ver = get_current_schema_version(engine)
+            if 1 <= pre_ver < LATEST_SCHEMA_VERSION:
+                _create_pre_migration_backup(db_file, pre_ver, LATEST_SCHEMA_VERSION)
+
         with engine.begin() as conn:
             if engine.dialect.name == "sqlite":
                 conn.execute(text("BEGIN IMMEDIATE"))
@@ -283,6 +434,16 @@ def run_migrations(engine: Engine) -> int:
                     ),
                     {"version": version, "name": name, "applied_at": now_iso},
                 )
+
+            if engine.dialect.name == "sqlite":
+                inspector = inspect(conn)
+                if "locations" in inspector.get_table_names():
+                    idx_names = {idx["name"] for idx in inspector.get_indexes("locations")}
+                    if "uq_locations_parent_grid_pos" not in idx_names:
+                        logger.warning(
+                            "Unique index uq_locations_parent_grid_pos is missing on locations "
+                            "(likely due to duplicate grid coordinates in legacy rows)."
+                        )
 
             current = conn.execute(text("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")).scalar()
             return int(current or 0)

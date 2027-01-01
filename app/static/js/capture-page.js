@@ -15,7 +15,19 @@ const previewImg = document.getElementById('preview-img');
 const thumbsStrip = document.getElementById('thumbs-strip');
 const statusArea = document.getElementById('status-area');
 let uploadedCount = 0;
+let failedFiles = [];
 const createdPreviewUrls = [];
+
+function syncOfflineBanner() {
+  const banner = document.getElementById('offline-banner');
+  if (!banner) return;
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  banner.hidden = !offline;
+}
+
+syncOfflineBanner();
+window.addEventListener('offline', syncOfflineBanner);
+window.addEventListener('online', syncOfflineBanner);
 
 window.addEventListener('pagehide', () => {
   for (const u of createdPreviewUrls) {
@@ -34,10 +46,21 @@ function setStatus(msg, kind) {
 }
 
 function showExpired(msg) {
+  failedFiles = [];
   triggerEl.style.display = 'none';
   galleryTriggerEl.style.display = 'none';
   subtitleEl.textContent = msg || 'This QR code has expired. Open a new one on your computer.';
   setStatus('Link expired', 'error');
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function init() {
@@ -46,7 +69,7 @@ async function init() {
     return;
   }
   try {
-    const res = await fetch(`/api/v1/photos/capture-sessions/${encodeURIComponent(token)}`);
+    const res = await fetchWithTimeout(`/api/v1/photos/capture-sessions/${encodeURIComponent(token)}`, {}, 15000);
     if (!res.ok) {
       showExpired('This link is invalid or has expired.');
       return;
@@ -82,10 +105,10 @@ async function handleFiles(fileList) {
       const uploadUrl = highRes
         ? `/api/v1/photos/capture-sessions/${encodeURIComponent(token)}/upload?max_dimension=3200`
         : `/api/v1/photos/capture-sessions/${encodeURIComponent(token)}/upload`;
-      const res = await fetch(uploadUrl, {
+      const res = await fetchWithTimeout(uploadUrl, {
         method: 'POST',
         body: fd,
-      });
+      }, 45000);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (res.status === 410 || res.status === 404) {
@@ -96,6 +119,7 @@ async function handleFiles(fileList) {
       }
 
       uploadedCount += 1;
+      failedFiles = [];
       const previewUrl = URL.createObjectURL(compressed);
       createdPreviewUrls.push(previewUrl);
       previewImg.src = previewUrl;
@@ -112,10 +136,20 @@ async function handleFiles(fileList) {
     subtitleEl.textContent = 'Keep snapping or close this tab when finished.';
     setStatus(`✓ ${uploadedCount} ${uploadedCount === 1 ? 'photo' : 'photos'} sent to your computer!`, 'success');
   } catch (err) {
+    failedFiles = files.slice();
     triggerEl.classList.remove('disabled');
     galleryTriggerEl.style.pointerEvents = 'auto';
     btnLabelEl.textContent = 'Tap to open camera';
     setStatus(err.message || 'Upload failed. Try again.', 'error');
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.id = 'retry-upload-btn';
+    retryBtn.className = 'retry-btn';
+    retryBtn.textContent = 'Retry Upload';
+    retryBtn.addEventListener('click', () => {
+      if (failedFiles.length) handleFiles(failedFiles);
+    });
+    statusArea.appendChild(retryBtn);
   }
 }
 

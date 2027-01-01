@@ -4,7 +4,24 @@
  * on navigation, modal close, or browser tab close/refresh.
  */
 
-const TRACKED_MODAL_IDS = ['add-item-modal', 'add-storage-modal', 'drawer-rapid-entry-modal', 'attachment-viewer-modal'];
+const TRACKED_MODAL_IDS = [
+  'add-item-modal',
+  'add-storage-modal',
+  'drawer-rapid-entry-modal',
+  'item-bundle-modal',
+  'attachment-viewer-modal',
+  'convert-to-box-modal',
+  'group-into-box-modal',
+  'move-container-modal',
+  'move-box-modal',
+];
+
+const customDirtyHandlers = new Map();
+
+export function registerModalDirtyCheck(modalId, handler) {
+  if (!modalId || !handler) return;
+  customDirtyHandlers.set(modalId, handler);
+}
 
 let gridDirtyCheckFn = null;
 let gridSaveFn = null;
@@ -30,12 +47,18 @@ export function markModalClean(modalId) {
 
 export function isModalDirty(modalId) {
   const el = document.getElementById(modalId);
-  return Boolean(el && el.classList.contains('open') && el.dataset.dirty === 'true');
+  if (!el || !el.classList.contains('open')) return false;
+  const custom = customDirtyHandlers.get(modalId);
+  if (custom && typeof custom.isDirty === 'function') {
+    if (custom.isDirty()) return true;
+  }
+  return el.dataset.dirty === 'true';
 }
 
 export function hasAnyUnsavedChanges() {
   if (isGridDirty()) return true;
-  return TRACKED_MODAL_IDS.some(id => isModalDirty(id));
+  const ids = new Set([...TRACKED_MODAL_IDS, ...customDirtyHandlers.keys()]);
+  return Array.from(ids).some(id => isModalDirty(id));
 }
 
 export function resolveUnsavedPrompt(choice) {
@@ -48,9 +71,13 @@ export function resolveUnsavedPrompt(choice) {
   }
 }
 
-export function showUnsavedPrompt(message = 'You have unsaved changes. Would you like to save them before leaving?') {
+export function showUnsavedPrompt(
+  message = 'You have unsaved changes. Would you like to save them before leaving?',
+  { canSave = true } = {}
+) {
   const modal = document.getElementById('unsaved-confirm-modal');
   const msgEl = document.getElementById('unsaved-confirm-msg');
+  const saveBtn = document.getElementById('unsaved-save-btn');
   if (!modal) {
     return Promise.resolve(window.confirm(message) ? 'discard' : 'cancel');
   }
@@ -60,6 +87,10 @@ export function showUnsavedPrompt(message = 'You have unsaved changes. Would you
     superseded('cancel');
   }
   if (msgEl) msgEl.textContent = message;
+  if (saveBtn) {
+    saveBtn.hidden = !canSave;
+    saveBtn.style.display = canSave ? '' : 'none';
+  }
   modal.classList.add('open');
 
   return new Promise(resolve => {
@@ -125,7 +156,15 @@ export async function guardModalClose(modalId, forceCloseFn) {
     return submitModalSave(modalId);
   }
 
-  const choice = await showUnsavedPrompt('You have unsaved changes. Save before closing?');
+  const custom = customDirtyHandlers.get(modalId);
+  const canSave = custom
+    ? (typeof custom.canSave === 'function' ? Boolean(custom.canSave()) : Boolean(custom.onSave))
+    : true;
+  const promptMsg = custom?.message
+    || (canSave
+      ? 'You have unsaved changes. Save before closing?'
+      : 'You have unsaved changes that cannot be auto-saved yet. Keep editing or discard them?');
+  const choice = await showUnsavedPrompt(promptMsg, { canSave });
   if (choice === 'cancel') return false;
 
   if (choice === 'discard') {
@@ -135,6 +174,10 @@ export async function guardModalClose(modalId, forceCloseFn) {
   }
 
   if (choice === 'save') {
+    if (custom && typeof custom.onSave === 'function') {
+      await custom.onSave();
+      return true;
+    }
     if (modalEl && modalEl.dataset) modalEl.dataset.closeAfterSave = 'true';
     return submitModalSave(modalId);
   }
@@ -149,9 +192,16 @@ function submitModalSave(modalId) {
     form.requestSubmit();
     return true;
   }
-  const submitBtn = (modalEl && typeof modalEl.querySelector === 'function'
-    ? modalEl.querySelector('[data-modal-save], #rapid-submit-btn, .modal-footer .btn-primary')
+  let submitBtn = (modalEl && typeof modalEl.querySelector === 'function'
+    ? modalEl.querySelector('[data-modal-save], #rapid-submit-btn')
     : null) || (modalId === 'drawer-rapid-entry-modal' ? document.getElementById('rapid-submit-btn') : null);
+  if (!submitBtn && modalEl) {
+    const candidates = typeof modalEl.querySelectorAll === 'function'
+      ? Array.from(modalEl.querySelectorAll('.modal-bottom .btn-primary'))
+      : [];
+    submitBtn = candidates.find(btn => btn?.style?.display !== 'none' && !btn?.hidden)
+      || (typeof modalEl.querySelector === 'function' ? modalEl.querySelector('.modal-bottom .btn-primary') : null);
+  }
   if (submitBtn && typeof submitBtn.click === 'function') {
     submitBtn.click();
     return true;

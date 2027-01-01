@@ -163,15 +163,20 @@ export function renderCabinetHighlightVisual(unit, drawer, options = {}) {
 
   if (unitPhoto) {
     return `
-      <img
-        class="place-hero-thumb ${compact ? 'drawer-hero-cabinet-thumb' : ''}"
-        src="${escapeHtml(unitPhoto)}"
-        alt="${escapeHtml(unit ? unit.name : 'Cabinet')}"
+      <button
+        type="button"
+        class="place-hero-thumb-btn img-lightbox-btn"
+        aria-label="View full-size photo of ${escapeHtml(unit ? unit.name : 'Cabinet')}"
         title="${escapeHtml(unit ? unit.name : 'Cabinet')}"
         data-action="openLightbox"
         ${dataArgsAttr([unitPhoto, unit ? unit.name : 'Cabinet'])}
-        style="cursor: pointer;"
       >
+        <img
+          class="place-hero-thumb ${compact ? 'drawer-hero-cabinet-thumb' : ''}"
+          src="${escapeHtml(unitPhoto)}"
+          alt="${escapeHtml(unit ? unit.name : 'Cabinet')}"
+        >
+      </button>
     `;
   }
 
@@ -186,7 +191,7 @@ export function renderCabinetHighlightVisual(unit, drawer, options = {}) {
         data-action="locateDrawerInUnit"
         ${dataArgsAttr([Number(unit.id), Number(drawer.id)])}
       >
-        ${renderContainerGridHtml(unit, { highlightDrawerId: Number(drawer.id), diagram: true })}
+        ${renderContainerGridHtml(unit, { highlightDrawerId: Number(drawer.id), diagram: true, staticDiagram: true })}
       </div>
     `;
   }

@@ -71,12 +71,21 @@ async def detect_document_corners(payload: DocumentDetectCornersRequest) -> Docu
 
 
 @router.post("/documents/enhance", response_model=DocumentEnhanceResponse)
-async def enhance_document_page(payload: DocumentEnhanceRequest) -> DocumentEnhanceResponse:
+async def enhance_document_page(
+    payload: DocumentEnhanceRequest,
+    db: Session = Depends(get_db, scope="function"),
+) -> DocumentEnhanceResponse:
     data = await anyio.to_thread.run_sync(
         document_enhance_service.enhance_photo_file,
         payload.photo_path,
         payload.options,
     )
+    if payload.previous_enhanced_path:
+        document_workflow_service.cleanup_superseded_intermediate(
+            db,
+            payload.previous_enhanced_path,
+            keep_paths={payload.photo_path, data["enhanced_path"]},
+        )
     return DocumentEnhanceResponse(**data)
 
 
@@ -123,7 +132,7 @@ async def stitch_document_closeup_patch(payload: DocumentStitchPatchRequest) -> 
 def save_item_document(
     item_id: int,
     payload: DocumentSaveRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> DocumentSaveResponse:
     return document_workflow_service.save_document_to_item(db=db, item_id=item_id, data=payload)
 
@@ -137,7 +146,7 @@ def create_typeset_from_attachment(
     item_id: int,
     attachment_id: int,
     payload: AttachmentTypesetRequest = Body(default_factory=AttachmentTypesetRequest),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> DocumentSaveResponse:
     return document_workflow_service.create_typeset_from_attachment(
         db=db,
@@ -152,7 +161,7 @@ def preview_rotated_item_attachment(
     item_id: int,
     attachment_id: int,
     rotation_deg: int = Query(default=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     pdf_bytes = document_workflow_service.render_rotated_pdf_preview(
         db=db,
@@ -179,7 +188,7 @@ def rotate_item_attachment(
     item_id: int,
     attachment_id: int,
     payload: AttachmentRotateRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ItemAttachmentRead:
     return document_workflow_service.rotate_attachment(
         db=db,

@@ -1,4 +1,5 @@
 import base64
+from contextvars import ContextVar
 import io
 import json
 import os
@@ -8,6 +9,7 @@ from typing import Any, Dict, List, Optional
 import anyio
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
+from pypdf.errors import PdfReadError
 from app.core.config import settings
 from app.core.exceptions import BadRequestError
 from app.core.logging_config import logger
@@ -16,6 +18,43 @@ from app.services.photo_service import photo_service
 
 _GEMINI_MODEL_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,127}$")
 _GENERIC_MODEL_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/\-]{0,127}$")
+_last_search_vision_error: ContextVar[Optional[str]] = ContextVar("last_search_vision_error", default=None)
+_TRUNCATION_NOTICE = (
+    " (Note: AI response was truncated; review detected items carefully as some items may have been omitted.)"
+)
+
+
+def _extract_provider_text(resp_data: Any, provider: str) -> str:
+    if not isinstance(resp_data, dict):
+        raise ValueError("Malformed AI provider response.")
+    if provider == "gemini":
+        candidates = resp_data.get("candidates")
+        if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
+            raise ValueError("Malformed Gemini response: missing candidates.")
+        content = candidates[0].get("content")
+        parts = content.get("parts") if isinstance(content, dict) else None
+        if not isinstance(parts, list) or not parts or not isinstance(parts[0], dict):
+            raise ValueError("Malformed Gemini response: missing content parts.")
+        text = parts[0].get("text")
+        if not isinstance(text, str):
+            raise ValueError("Malformed Gemini response: missing text.")
+        return text
+    if provider == "openai":
+        choices = resp_data.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise ValueError("Malformed OpenAI response: missing choices.")
+        message = choices[0].get("message")
+        text = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(text, str):
+            raise ValueError("Malformed OpenAI response: missing content.")
+        return text
+    message = resp_data.get("message")
+    if message is not None and not isinstance(message, dict):
+        raise ValueError("Malformed Ollama response: message must be an object.")
+    raw = (message.get("content") if isinstance(message, dict) else None) or resp_data.get("response") or ""
+    if not isinstance(raw, str):
+        raise ValueError("Malformed Ollama response.")
+    return raw
 
 
 def _validate_model_name(model: str, provider: str) -> str:
@@ -177,7 +216,7 @@ def _extract_json_object(raw_text: str) -> Dict[str, Any]:
     recovered_items = _recover_items_from_partial_json(text)
     if recovered_items:
         logger.info("Recovered %d item(s) from malformed/truncated vision JSON.", len(recovered_items))
-        return {"items": recovered_items}
+        return {"items": recovered_items, "_recovered_partial": True}
 
     logger.warning("Vision model returned unparseable JSON (snippet): %s", text[:500])
     raise ValueError("Vision model did not return a valid JSON object.")
@@ -191,15 +230,31 @@ def _parse_group_metadata(parsed: Dict[str, Any]) -> tuple[Optional[str], Option
     return group_name, group_cat
 
 
+MAX_DETECTED_ITEMS = 200
+MAX_CROPS_PER_ANALYSIS = 100
+MAX_ESTIMATED_QTY = 1_000_000
+
+
 def _parse_detected_items(parsed: Dict[str, Any]) -> List[DetectedItem]:
-    raw_items = parsed.get("items") or []
+    raw_items = parsed.get("items")
+    if raw_items is None:
+        return []
+    if not isinstance(raw_items, list):
+        raise ValueError("Vision model 'items' field must be a list.")
     detected: List[DetectedItem] = []
     for entry in raw_items:
+        if len(detected) >= MAX_DETECTED_ITEMS:
+            logger.warning(
+                "Truncating vision detected items list at %d (received %d).",
+                MAX_DETECTED_ITEMS,
+                len(raw_items),
+            )
+            break
         if not isinstance(entry, dict) or not str(entry.get("name", "")).strip():
             continue
         qty_raw = entry.get("estimated_qty", 1)
         try:
-            qty = max(1, int(qty_raw)) if qty_raw is not None else 1
+            qty = max(1, min(MAX_ESTIMATED_QTY, int(qty_raw))) if qty_raw is not None else 1
         except (TypeError, ValueError):
             qty = 1
         raw_bbox = (
@@ -505,10 +560,13 @@ class VisionService:
                 message=f"Local model ({model}) returned HTTP {resp.status_code}{detail_suffix}.",
             )
         resp_data = resp.json()
-        raw_content = (resp_data.get("message") or {}).get("content") or resp_data.get("response") or ""
+        raw_content = _extract_provider_text(resp_data, "local")
         parsed = _extract_json_object(raw_content)
         detected = _parse_detected_items(parsed)
         group_name, group_cat = _parse_group_metadata(parsed)
+        msg = f"Local model ({model}) detected {len(detected)} item(s)."
+        if parsed.get("_recovered_partial"):
+            msg += _TRUNCATION_NOTICE
         return VisionAnalysisResponse(
             status="success",
             items=detected,
@@ -517,7 +575,7 @@ class VisionService:
             has_vision_api=True,
             provider_used="local",
             model_used=model,
-            message=f"Local model ({model}) detected {len(detected)} item(s).",
+            message=msg,
         )
 
     @classmethod
@@ -575,10 +633,13 @@ class VisionService:
                 message=f"Gemini vision returned HTTP {resp.status_code}. Verify your GEMINI_API_KEY.",
             )
         resp_data = resp.json()
-        text_content = resp_data["candidates"][0]["content"]["parts"][0]["text"]
+        text_content = _extract_provider_text(resp_data, "gemini")
         parsed = _extract_json_object(text_content)
         detected = _parse_detected_items(parsed)
         group_name, group_cat = _parse_group_metadata(parsed)
+        msg = f"Gemini ({safe_model}) detected {len(detected)} item(s)."
+        if parsed.get("_recovered_partial"):
+            msg += _TRUNCATION_NOTICE
         return VisionAnalysisResponse(
             status="success",
             items=detected,
@@ -587,7 +648,7 @@ class VisionService:
             has_vision_api=True,
             provider_used="gemini",
             model_used=safe_model,
-            message=f"Gemini ({safe_model}) detected {len(detected)} item(s).",
+            message=msg,
         )
 
     async def _analyze_with_openai(
@@ -620,10 +681,13 @@ class VisionService:
                 message=f"OpenAI vision returned HTTP {resp.status_code}. Verify your OPENAI_API_KEY.",
             )
         resp_data = resp.json()
-        text_content = resp_data["choices"][0]["message"]["content"]
+        text_content = _extract_provider_text(resp_data, "openai")
         parsed = _extract_json_object(text_content)
         detected = _parse_detected_items(parsed)
         group_name, group_cat = _parse_group_metadata(parsed)
+        msg = f"OpenAI ({safe_model}) detected {len(detected)} item(s)."
+        if parsed.get("_recovered_partial"):
+            msg += _TRUNCATION_NOTICE
         return VisionAnalysisResponse(
             status="success",
             items=detected,
@@ -632,7 +696,7 @@ class VisionService:
             has_vision_api=True,
             provider_used="openai",
             model_used=safe_model,
-            message=f"OpenAI ({safe_model}) detected {len(detected)} item(s).",
+            message=msg,
         )
 
     async def analyze_image(
@@ -752,13 +816,14 @@ class VisionService:
                             batch_mode = "pixels"
                         else:
                             batch_mode = "norm_1000"
+                    crop_targets = result.items[:MAX_CROPS_PER_ANALYSIS]
                     crops = photo_service.crop_many_and_save(
                         primary_path,
-                        [it.bbox for it in result.items],
+                        [it.bbox for it in crop_targets],
                         coord_mode=batch_mode,
                     )
                     cropped_count = 0
-                    for item, crop_path in zip(result.items, crops, strict=True):
+                    for item, crop_path in zip(crop_targets, crops, strict=True):
                         item.crop_photo_path = crop_path
                         if crop_path:
                             cropped_count += 1
@@ -812,11 +877,21 @@ class VisionService:
                 ),
             )
 
+    @staticmethod
+    def reset_last_search_vision_error() -> None:
+        _last_search_vision_error.set(None)
+
+    @staticmethod
+    def get_last_search_vision_error() -> Optional[str]:
+        return _last_search_vision_error.get()
+
     async def extract_search_query(
         self,
         raw_bytes: bytes,
         mime_type: str = "image/jpeg",
     ) -> tuple[str, bool]:
+        _last_search_vision_error.set(None)
+        last_error: Optional[str] = None
         prompt = (
             "Identify the main tool, part, device, or household item in this photo. "
             'Return JSON: {"query": "short 1-3 word search phrase"}'
@@ -841,11 +916,17 @@ class VisionService:
                     text_content = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
                     query = str(_extract_json_object(text_content).get("query", "")).strip()
                     if query:
+                        _last_search_vision_error.set(None)
                         return query, has_vision_api
                 else:
                     logger.warning("Vision search query (gemini) returned HTTP %s", resp.status_code)
+                    last_error = f"AI photo search (Gemini) returned HTTP {resp.status_code}."
+            except httpx.TimeoutException as exc:
+                logger.warning("Vision search query extraction (gemini) timed out: %s", exc)
+                last_error = "AI photo search timed out while analyzing the photo. Falling back to filename keywords."
             except Exception as exc:
                 logger.warning("Vision search query extraction (gemini) failed: %s", exc)
+                last_error = "AI photo search could not reach Gemini. Check your API key and connection."
 
         if openai_key:
             try:
@@ -862,11 +943,17 @@ class VisionService:
                     text_content = resp.json()["choices"][0]["message"]["content"]
                     query = str(_extract_json_object(text_content).get("query", "")).strip()
                     if query:
+                        _last_search_vision_error.set(None)
                         return query, has_vision_api
                 else:
                     logger.warning("Vision search query (openai) returned HTTP %s", resp.status_code)
+                    last_error = f"AI photo search (OpenAI) returned HTTP {resp.status_code}."
+            except httpx.TimeoutException as exc:
+                logger.warning("Vision search query extraction (openai) timed out: %s", exc)
+                last_error = "AI photo search timed out while analyzing the photo. Falling back to filename keywords."
             except Exception as exc:
                 logger.warning("Vision search query extraction (openai) failed: %s", exc)
+                last_error = "AI photo search could not reach OpenAI. Check your API key and connection."
 
         selected_provider = (os.environ.get("VISION_PROVIDER") or settings.VISION_PROVIDER or "local").strip().lower()
         if settings.ALLOW_LOCAL_OLLAMA and selected_provider in ("", "local", "auto"):
@@ -893,14 +980,22 @@ class VisionService:
                     raw_content = (resp_data.get("message") or {}).get("content") or resp_data.get("response") or ""
                     query = str(_extract_json_object(raw_content).get("query", "")).strip()
                     if query:
+                        _last_search_vision_error.set(None)
                         return query, True
                 else:
                     logger.warning("Vision search query (local) returned HTTP %s", resp.status_code)
+                    last_error = f"Local AI photo search returned HTTP {resp.status_code}."
             except BadRequestError:
                 raise
+            except httpx.TimeoutException as exc:
+                logger.warning("Vision search query extraction (local) timed out: %s", exc)
+                last_error = "Local AI photo search timed out. Falling back to filename keywords."
             except Exception as exc:
                 logger.warning("Vision search query extraction (local) failed: %s", exc)
+                last_error = "AI photo search could not reach the local AI service (Ollama)."
 
+        if last_error:
+            _last_search_vision_error.set(last_error)
         return "", has_vision_api
 
     @staticmethod
@@ -931,44 +1026,45 @@ class VisionService:
         import shutil
         import tempfile
 
-        reader = PdfReader(str(pdf_path))
-        text_chunks: List[str] = []
-        for idx, page in enumerate(reader.pages[:max_pages]):
-            try:
-                page_text = (page.extract_text() or "").strip()
-            except Exception:
-                page_text = ""
-            if page_text:
-                text_chunks.append(f"--- Page {idx + 1} ---\n{page_text}")
-        combined_text = "\n\n".join(text_chunks).strip()
-        if len(combined_text) >= 40:
-            return combined_text, []
-
-        # Scanned / image-only PDF fallback: extract embedded images to temporary files lazily
         extracted_images: List[Path] = []
         tmp_dir: Optional[Path] = None
         try:
-            for p_idx, page in enumerate(reader.pages[:max_pages]):
-                if len(extracted_images) >= max_images:
-                    break
-                try:
-                    imgs = list(getattr(page, "images", []) or [])
-                except Exception:
-                    imgs = []
-                for i_idx, img_obj in enumerate(imgs):
+            with open(pdf_path, "rb") as src_fh:
+                reader = PdfReader(src_fh)
+                text_chunks: List[str] = []
+                for idx, page in enumerate(reader.pages[:max_pages]):
+                    try:
+                        page_text = (page.extract_text() or "").strip()
+                    except Exception:
+                        page_text = ""
+                    if page_text:
+                        text_chunks.append(f"--- Page {idx + 1} ---\n{page_text}")
+                combined_text = "\n\n".join(text_chunks).strip()
+                if len(combined_text) >= 40:
+                    return combined_text, []
+
+                # Scanned / image-only PDF fallback: extract embedded images to temporary files lazily
+                for p_idx, page in enumerate(reader.pages[:max_pages]):
                     if len(extracted_images) >= max_images:
                         break
-                    data = getattr(img_obj, "data", None)
-                    if not data:
-                        continue
-                    if tmp_dir is None:
-                        tmp_dir = Path(tempfile.mkdtemp(prefix="wims_pdf_img_"))
-                    suffix = Path(getattr(img_obj, "name", "") or "img.jpg").suffix.lower()
-                    if suffix not in _MIME_BY_SUFFIX:
-                        suffix = ".jpg"
-                    out_path = tmp_dir / f"p{p_idx + 1}_{i_idx + 1}{suffix}"
-                    out_path.write_bytes(data)
-                    extracted_images.append(out_path)
+                    try:
+                        imgs = list(getattr(page, "images", []) or [])
+                    except Exception:
+                        imgs = []
+                    for i_idx, img_obj in enumerate(imgs):
+                        if len(extracted_images) >= max_images:
+                            break
+                        data = getattr(img_obj, "data", None)
+                        if not data:
+                            continue
+                        if tmp_dir is None:
+                            tmp_dir = Path(tempfile.mkdtemp(prefix="wims_pdf_img_"))
+                        suffix = Path(getattr(img_obj, "name", "") or "img.jpg").suffix.lower()
+                        if suffix not in _MIME_BY_SUFFIX:
+                            suffix = ".jpg"
+                        out_path = tmp_dir / f"p{p_idx + 1}_{i_idx + 1}{suffix}"
+                        out_path.write_bytes(data)
+                        extracted_images.append(out_path)
         except Exception:
             if tmp_dir is not None:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -1029,7 +1125,7 @@ class VisionService:
                         model_used=safe_model,
                         message=f"Gemini returned HTTP {resp.status_code} while reading PDF.",
                     )
-                raw_content = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                raw_content = _extract_provider_text(resp.json(), "gemini")
             elif selected == "openai":
                 if not openai_key:
                     return VisionAnalysisResponse(
@@ -1061,7 +1157,7 @@ class VisionService:
                         model_used=safe_model,
                         message=f"OpenAI returned HTTP {resp.status_code} while reading PDF.",
                     )
-                raw_content = resp.json()["choices"][0]["message"]["content"]
+                raw_content = _extract_provider_text(resp.json(), "openai")
             else:
                 if not settings.ALLOW_LOCAL_OLLAMA:
                     return VisionAnalysisResponse(
@@ -1091,12 +1187,14 @@ class VisionService:
                         model_used=safe_model,
                         message=f"Local model ({safe_model}) returned HTTP {resp.status_code}{suffix}.",
                     )
-                resp_data = resp.json()
-                raw_content = (resp_data.get("message") or {}).get("content") or resp_data.get("response") or ""
+                raw_content = _extract_provider_text(resp.json(), "local")
 
             parsed = _extract_json_object(raw_content)
             detected = _parse_detected_items(parsed)
             group_name, group_cat = _parse_group_metadata(parsed)
+            msg = f"Extracted {len(detected)} item(s) from PDF ({safe_model})."
+            if parsed.get("_recovered_partial"):
+                msg += _TRUNCATION_NOTICE
             return VisionAnalysisResponse(
                 status="success",
                 items=detected,
@@ -1105,7 +1203,7 @@ class VisionService:
                 has_vision_api=True,
                 provider_used=selected,
                 model_used=safe_model,
-                message=f"Extracted {len(detected)} item(s) from PDF ({safe_model}).",
+                message=msg,
             )
         except BadRequestError:
             raise
@@ -1118,7 +1216,7 @@ class VisionService:
                 provider_used=selected,
                 message=f"Could not reach {selected} AI model ({exc.__class__.__name__}). You can still enter items manually.",
             )
-        except (json.JSONDecodeError, ValueError, KeyError) as exc:
+        except (json.JSONDecodeError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             logger.warning("PDF AI analysis (%s) response parse failed: %s", selected, exc)
             return VisionAnalysisResponse(
                 status="fallback",
@@ -1147,9 +1245,17 @@ class VisionService:
                 message="PDF file could not be read.",
             )
 
-        extracted_text, extracted_images = await anyio.to_thread.run_sync(
-            self._extract_pdf_text_and_images, pdf_path
-        )
+        try:
+            extracted_text, extracted_images = await anyio.to_thread.run_sync(
+                self._extract_pdf_text_and_images, pdf_path
+            )
+        except (PdfReadError, OSError, ValueError) as exc:
+            logger.warning("Failed to read PDF %s: %s", pdf_path.name, exc)
+            return VisionAnalysisResponse(
+                status="fallback",
+                items=[],
+                message="PDF file could not be read or is encrypted.",
+            )
         try:
             if len(extracted_text) >= 40:
                 return await self._analyze_pdf_text(

@@ -137,7 +137,7 @@ def detect_document_quad(img_bgr: np.ndarray) -> tuple[list[list[float]], bool, 
     v_chan = hsv[:, :, 2]
     s_chan = hsv[:, :, 1]
     v_thresh = max(110, int(np.percentile(v_chan, 42)))
-    paper_mask = np.where((v_chan >= v_thresh) & (s_chan <= 95), 255, 0).astype(np.uint8)
+    paper_mask: np.ndarray = np.where((v_chan >= v_thresh) & (s_chan <= 95), 255, 0).astype(np.uint8)
     paper_mask = cv2.morphologyEx(paper_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11)))
     paper_mask = cv2.morphologyEx(paper_mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)))
     candidate_maps.append(paper_mask)
@@ -423,8 +423,8 @@ def white_balance_paper(img_bgr: np.ndarray) -> np.ndarray:
     est_white = np.percentile(bright_pixels, 92, axis=0)
     target = float(np.clip(np.max(est_white), 210.0, 252.0))
     gains = np.clip(target / np.maximum(est_white, 20.0), 0.85, 1.25)
-    balanced = np.clip(img_bgr.astype(np.float32) * gains.reshape(1, 1, 3), 0.0, 255.0)
-    return balanced.astype(np.uint8)
+    balanced: np.ndarray = np.clip(img_bgr.astype(np.float32) * gains.reshape(1, 1, 3), 0.0, 255.0).astype(np.uint8)
+    return balanced
 
 
 def denoise_document(img_bgr: np.ndarray, strength: float = 0.45) -> np.ndarray:

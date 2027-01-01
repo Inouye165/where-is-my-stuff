@@ -5,7 +5,11 @@ from typing import Optional
 from app.core.database import get_db
 from app.core.exceptions import NotFoundError
 from app.core.security import (
+    SESSION_COOKIE_NAME,
     SESSION_SCOPE_UNIT_SETUP,
+    clear_session_cookie,
+    extract_cookie,
+    get_session_token_scope,
     is_auth_enabled,
     is_effective_https,
     resolve_client_ip,
@@ -33,7 +37,7 @@ router = APIRouter(prefix="/unit-setup", tags=["Unit Setup"])
 def create_unit_setup_session(
     request: Request,
     payload: Optional[UnitSetupSessionCreate] = Body(default=None),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupSessionCreateResponse:
     data = unit_setup_service.create_session(
         db=db,
@@ -49,7 +53,7 @@ def create_unit_setup_session(
 @router.get("/active", response_model=UnitSetupActiveSessionResponse)
 def get_active_unit_setup_session(
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupActiveSessionResponse:
     active = unit_setup_service.get_latest_active_session(
         db=db,
@@ -64,7 +68,7 @@ def get_active_unit_setup_session(
 def get_unit_setup_session(
     token: str,
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupSessionStatusResponse:
     return unit_setup_service.get_session_status(
         db=db,
@@ -78,7 +82,7 @@ def get_unit_setup_qr(
     token: str,
     request: Request,
     base_url: Optional[str] = Query(default=None, max_length=300),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Response:
     png_bytes = unit_setup_service.generate_qr_png(
         db=db,
@@ -94,7 +98,7 @@ def connect_unit_setup_phone(
     token: str,
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupSessionStatusResponse:
     status_resp = unit_setup_service.connect_phone(
         db=db,
@@ -110,6 +114,7 @@ def connect_unit_setup_phone(
             is_https=is_effective_https(request.url.scheme, headers, client_host),
             ttl_seconds=ttl,
             scope=SESSION_SCOPE_UNIT_SETUP,
+            setup_token=token,
         )
         auth_session_service.record_session(
             db,
@@ -130,7 +135,7 @@ def connect_unit_setup_phone(
 def create_unit_setup_unit(
     token: str,
     data: UnitSetupCreateUnitRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupSessionStatusResponse:
     return unit_setup_service.create_unit_for_session(db=db, token=token, data=data)
 
@@ -139,6 +144,14 @@ def create_unit_setup_unit(
 def update_unit_setup_progress(
     token: str,
     data: UnitSetupProgressUpdate,
-    db: Session = Depends(get_db),
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db, scope="function"),
 ) -> UnitSetupSessionStatusResponse:
-    return unit_setup_service.update_progress(db=db, token=token, data=data)
+    res = unit_setup_service.update_progress(db=db, token=token, data=data)
+    if data.status == "completed":
+        cookie_val = extract_cookie(request.headers.get("cookie") or "", SESSION_COOKIE_NAME)
+        if cookie_val and get_session_token_scope(cookie_val) == SESSION_SCOPE_UNIT_SETUP:
+            auth_session_service.revoke_session_by_token(db, cookie_val)
+            clear_session_cookie(response)
+    return res

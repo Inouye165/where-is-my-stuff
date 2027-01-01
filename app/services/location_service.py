@@ -236,8 +236,10 @@ class LocationService:
     ) -> None:
         if grid_row is None and grid_col is None:
             return
-        if (grid_row is None) != (grid_col is None):
+        if grid_row is None or grid_col is None:
             raise BadRequestError("Both grid_row and grid_col must be specified together.")
+        if grid_row is None or grid_col is None:
+            return
         if parent is None:
             return
 
@@ -277,11 +279,19 @@ class LocationService:
     def create(cls, db: Session, data: LocationCreate) -> Location:
         if data.parent_id is not None and (data.grid_row is not None or data.grid_col is not None):
             with _GRID_SLOT_LOCK:
-                return cls._create_unlocked(db, data)
+                db.expire_all()
+                loc = cls._create_unlocked(db, data)
+                db.commit()
+                db.refresh(loc)
+                return loc
         return cls._create_unlocked(db, data)
 
     @classmethod
     def _create_unlocked(cls, db: Session, data: LocationCreate) -> Location:
+        if (data.grid_row is None) != (data.grid_col is None):
+            raise BadRequestError("Both grid_row and grid_col must be specified together.")
+        if data.parent_id is None and (data.grid_row is not None or data.grid_col is not None):
+            raise BadRequestError("Grid coordinates require a parent container.")
         parent: Optional[Location] = None
         if data.parent_id is not None:
             parent = location_repository.get_by_id(db, data.parent_id)
@@ -368,9 +378,14 @@ class LocationService:
                 db.expire_all()
                 loc = cls._update_unlocked(db, location_id, data)
                 db.commit()
+                db.refresh(loc)
                 return loc
         with _GRID_SLOT_LOCK:
-            return cls._update_unlocked(db, location_id, data)
+            db.expire_all()
+            loc = cls._update_unlocked(db, location_id, data)
+            db.commit()
+            db.refresh(loc)
+            return loc
 
     @classmethod
     def _update_unlocked(cls, db: Session, location_id: int, data: LocationUpdate) -> Location:
@@ -416,6 +431,10 @@ class LocationService:
                         f"Cannot shrink grid: compartment '{ch.name}' would fall outside {new_rows}x{new_cols}."
                     )
 
+        old_photo_by_field = {
+            "container_photo": loc.container_photo,
+            "context_photo": loc.context_photo,
+        }
         for key, value in update_dict.items():
             if key == "name" and value is not None:
                 setattr(loc, key, value.strip())
@@ -433,22 +452,26 @@ class LocationService:
             if field_name not in update_dict:
                 continue
             new_val = update_dict[field_name]
+            old_val = old_photo_by_field[field_name]
             photo_service.register_pending_reference(db, new_val)
             if new_val is None:
-                matching_rows = list(
-                    db.execute(
-                        select(LocationPhoto).where(
-                            LocationPhoto.location_id == loc.id,
-                            LocationPhoto.photo_type == ptype,
+                if old_val:
+                    matching_rows = list(
+                        db.execute(
+                            select(LocationPhoto).where(
+                                LocationPhoto.location_id == loc.id,
+                                LocationPhoto.photo_type == ptype,
+                                LocationPhoto.photo_path == old_val,
+                            )
                         )
+                        .scalars()
+                        .all()
                     )
-                    .scalars()
-                    .all()
-                )
-                for row in matching_rows:
-                    if row.photo_path:
-                        photo_cleanup_candidates.add(row.photo_path)
-                    db.delete(row)
+                    for row in matching_rows:
+                        if row.photo_path:
+                            photo_cleanup_candidates.add(row.photo_path)
+                        db.delete(row)
+                    photo_cleanup_candidates.add(old_val)
             else:
                 existing_row = db.execute(
                     select(LocationPhoto).where(
@@ -481,6 +504,13 @@ class LocationService:
 
     @classmethod
     def delete(cls, db: Session, location_id: int) -> None:
+        with _REPARENT_LOCK, _GRID_SLOT_LOCK:
+            db.expire_all()
+            cls._delete_unlocked(db, location_id)
+            db.commit()
+
+    @classmethod
+    def _delete_unlocked(cls, db: Session, location_id: int) -> None:
         loc = cls.get_or_404(db, location_id)
         is_space = loc.location_type in ("room", "site")
 
@@ -501,7 +531,7 @@ class LocationService:
             if node.id in visited_ids:
                 return
             visited_ids.add(node.id)
-            if is_space and node.id != loc.id and node.location_type == "container":
+            if is_space and node.id != loc.id and node.location_type in ("container", "box", "kit"):
                 detached_containers.append(node)
                 return
             deleted_nodes.append(node)
@@ -542,7 +572,25 @@ class LocationService:
 
         # Preserve any loose items in deleted nodes in "Needs a home"
         if deleted_node_ids:
-            cls._move_items_with_audit(db, deleted_node_ids, None, "Location deleted; moved to Needs a home")
+            ancestor_ids = location_repository.get_ancestor_ids(db, [loc.id])
+            anc_nodes = {n.id: n for n in location_repository.list_by_ids(db, ancestor_ids)}
+            loc_path_parts = [loc.name]
+            curr_parent_id = loc.parent_id
+            seen_anc: Set[int] = {loc.id}
+            while curr_parent_id is not None and curr_parent_id not in seen_anc:
+                seen_anc.add(curr_parent_id)
+                anc_node = anc_nodes.get(curr_parent_id) or nodes_by_id.get(curr_parent_id)
+                if not anc_node:
+                    break
+                loc_path_parts.append(anc_node.name)
+                curr_parent_id = anc_node.parent_id
+            loc_path_label = " > ".join(reversed(loc_path_parts))
+            cls._move_items_with_audit(
+                db,
+                deleted_node_ids,
+                None,
+                f"Deleted location '{loc_path_label}'; moved to Needs a home",
+            )
             db.execute(sql_delete(LocationPhoto).where(LocationPhoto.location_id.in_(deleted_node_ids)))
             for batch_ids in reversed(delete_levels):
                 db.execute(sql_delete(Location).where(Location.id.in_(batch_ids)))
@@ -652,7 +700,9 @@ class LocationService:
             ch_rs = max(1, ch.grid_row_span or 1)
             ch_cs = max(1, ch.grid_col_span or 1)
             if (
-                ch.grid_row <= data.grid_row <= ch.grid_row + ch_rs - 1
+                ch.grid_row is not None
+                and ch.grid_col is not None
+                and ch.grid_row <= data.grid_row <= ch.grid_row + ch_rs - 1
                 and ch.grid_col <= data.grid_col <= ch.grid_col + ch_cs - 1
             ):
                 return ch, False
@@ -688,6 +738,7 @@ class LocationService:
             name=resolved_name,
             location_type=resolved_type,
             parent_id=container.id,
+            parent=container,
             grid_row=data.grid_row,
             grid_col=data.grid_col,
             grid_row_span=data.grid_row_span,
@@ -711,7 +762,10 @@ class LocationService:
     @classmethod
     def save_grid_layout(cls, db: Session, location_id: int, data: LocationGridSave) -> LocationTree:
         with _GRID_SLOT_LOCK:
-            return cls._save_grid_layout_locked(db, location_id, data)
+            db.expire_all()
+            tree = cls._save_grid_layout_locked(db, location_id, data)
+            db.commit()
+            return tree
 
     @classmethod
     def _save_grid_layout_locked(cls, db: Session, location_id: int, data: LocationGridSave) -> LocationTree:
@@ -736,6 +790,22 @@ class LocationService:
                     occupied.add((r, c))
 
         existing_children: Dict[int, Location] = {ch.id: ch for ch in (container.children or [])}
+        for slot in data.slots:
+            if slot.id is not None and slot.id not in existing_children:
+                raise BadRequestError(
+                    f"Slot ID {slot.id} does not belong to container {location_id}."
+                )
+        originally_unplaced_ids: Set[int] = {
+            cid for cid, ch in existing_children.items()
+            if ch.grid_row is None and ch.grid_col is None
+        }
+        requested_kept_ids: Set[int] = {
+            s.id for s in data.slots if s.id is not None and s.id in existing_children
+        }
+        for slot in data.slots:
+            for mid in slot.merge_from_ids:
+                if mid in requested_kept_ids and mid != slot.id:
+                    raise BadRequestError("Cannot merge a compartment that is also kept in the grid layout.")
         kept_ids: Set[int] = set()
         absorbed_ids: Set[int] = set()
 
@@ -786,17 +856,59 @@ class LocationService:
             if merge_ids:
                 cls._move_items_with_audit(db, merge_ids, target_id, "Compartments merged in grid layout")
                 db.execute(update(Location).where(Location.parent_id.in_(merge_ids)).values(parent_id=target_id))
+                db.execute(
+                    update(LocationPhoto)
+                    .where(LocationPhoto.location_id.in_(merge_ids))
+                    .values(location_id=target_id)
+                )
+                existing_target_paths = set(
+                    db.execute(
+                        select(LocationPhoto.photo_path).where(LocationPhoto.location_id == target_id)
+                    )
+                    .scalars()
+                    .all()
+                )
+                desc_parts: List[str] = []
+                if child.description and child.description.strip():
+                    desc_parts.append(child.description.strip())
+                for mid in merge_ids:
+                    mnode = existing_children[mid]
+                    if mnode.description and mnode.description.strip():
+                        clean_md = mnode.description.strip()
+                        if clean_md not in desc_parts:
+                            desc_parts.append(clean_md)
+                    for field_val, ptype in ((mnode.container_photo, "container"), (mnode.context_photo, "context")):
+                        if not field_val:
+                            continue
+                        if ptype == "container" and not child.container_photo:
+                            child.container_photo = field_val
+                        elif ptype == "context" and not child.context_photo:
+                            child.context_photo = field_val
+                        if field_val not in existing_target_paths:
+                            stem = Path(field_val).stem
+                            thumb_rel = f"/uploads/thumbnails/{stem}_thumb.webp"
+                            db.add(
+                                LocationPhoto(
+                                    location_id=target_id,
+                                    photo_path=field_val,
+                                    thumbnail_path=thumb_rel if field_val.startswith("/uploads/originals/") else None,
+                                    photo_type=ptype,
+                                )
+                            )
+                            existing_target_paths.add(field_val)
+                if desc_parts:
+                    child.description = "\n".join(desc_parts)[:2000]
                 absorbed_ids.update(merge_ids)
 
         # Remove any grid drawers that were absorbed or removed from the grid,
-        # while preserving unplaced Box/Kit subcontainers stored directly inside this container.
+        # while preserving unplaced Box/Kit/Shelf subcontainers stored directly inside this container.
         to_remove_ids = [
             cid
             for cid, ch in existing_children.items()
             if cid not in kept_ids
             and (
                 cid in absorbed_ids
-                or not (ch.location_type in ("box", "kit") and ch.grid_row is None and ch.grid_col is None)
+                or not (ch.location_type in ("box", "kit", "shelf") and cid in originally_unplaced_ids)
             )
         ]
         unmerged_remove_ids = [cid for cid in to_remove_ids if cid not in absorbed_ids]
@@ -827,7 +939,9 @@ class LocationService:
         db.flush()
         db.expire_all()
         for cid in to_remove_ids:
-            db.delete(db.get(Location, cid))
+            rem_loc = db.get(Location, cid)
+            if rem_loc is not None:
+                db.delete(rem_loc)
 
         db.flush()
         for photo_url in removed_photo_urls:
@@ -866,7 +980,10 @@ class LocationService:
         data: GridSlotMoveRequest,
     ) -> LocationTree:
         with _GRID_SLOT_LOCK:
-            return cls._move_grid_slot_locked(db, location_id, data)
+            db.expire_all()
+            tree = cls._move_grid_slot_locked(db, location_id, data)
+            db.commit()
+            return tree
 
     @classmethod
     def _move_grid_slot_locked(
@@ -918,6 +1035,8 @@ class LocationService:
                 raise BadRequestError("Cannot swap drawers of different sizes there (not enough space).")
 
             for other in placed_others:
+                if other.grid_row is None or other.grid_col is None:
+                    continue
                 other_rect = (
                     other.grid_row,
                     other.grid_col,
@@ -942,6 +1061,8 @@ class LocationService:
                 raise BadRequestError("Not enough space to place that drawer there.")
 
             for other in placed_others:
+                if other.grid_row is None or other.grid_col is None:
+                    continue
                 other_rect = (
                     other.grid_row,
                     other.grid_col,
@@ -1143,15 +1264,15 @@ class LocationService:
             db.commit()
             return [photo_service.resolve_safe_upload_path(photo_path)], default_hint
         if photo_id is not None:
-            photo_record = db.execute(
+            found_photo = db.execute(
                 select(LocationPhoto).where(
                     LocationPhoto.id == photo_id,
                     LocationPhoto.location_id == location_id,
                 )
             ).scalar_one_or_none()
-            if not photo_record:
+            if not found_photo:
                 raise NotFoundError("Photo not found.")
-            return [photo_service.resolve_safe_upload_path(photo_record.photo_path)], default_hint
+            return [photo_service.resolve_safe_upload_path(found_photo.photo_path)], default_hint
         if loc.container_photo:
             return [photo_service.resolve_safe_upload_path(loc.container_photo)], default_hint
         return [], default_hint
@@ -1225,22 +1346,27 @@ class LocationService:
                 default_hint = " — ".join(hint_parts) if hint_parts else None
                 meta = photo_service.process_and_save_attachment(file)
                 if meta.get("attachment_type") != "pdf":
-                    saved_p = photo_service.resolve_safe_upload_path(meta["file_path"])
-                    saved_p.unlink(missing_ok=True)
+                    photo_service.delete_upload_url(meta.get("file_path"))
+                    if meta.get("thumbnail_path"):
+                        photo_service.delete_upload_url(meta.get("thumbnail_path"))
                     raise BadRequestError("Please upload a valid PDF file.")
                 return meta, default_hint
 
         meta, default_hint = await anyio.to_thread.run_sync(_prepare_pdf)
         pdf_disk_path = photo_service.resolve_safe_upload_path(meta["file_path"])
         resolved_hint = (context_hint or "").strip() or default_hint
-        result = await vision_service.analyze_pdf(
-            pdf_disk_path,
-            filename=meta.get("filename"),
-            provider=provider,
-            model=model,
-            expected_count=expected_count,
-            context_hint=resolved_hint,
-        )
+        try:
+            result = await vision_service.analyze_pdf(
+                pdf_disk_path,
+                filename=meta.get("filename"),
+                provider=provider,
+                model=model,
+                expected_count=expected_count,
+                context_hint=resolved_hint,
+            )
+        except Exception:
+            photo_service.delete_upload_url(meta.get("file_path"))
+            raise
         result.source_attachment_path = meta["file_path"]
         result.source_attachment_filename = meta["filename"]
         result.source_attachment_size_bytes = meta.get("size_bytes", 0)

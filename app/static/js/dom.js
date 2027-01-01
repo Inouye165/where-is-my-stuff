@@ -60,19 +60,78 @@ export function showToast(msg, type = 'success') {
   const shelf = document.getElementById('toast-shelf');
   if (!shelf) return;
   const toast = document.createElement('div');
-  toast.className = `toast ${type === 'error' ? 'toast-error' : 'toast-success'}`;
+  const variantClass = type === 'error'
+    ? 'toast-error'
+    : (type === 'info' ? 'toast-info' : 'toast-success');
+  toast.className = `toast ${variantClass}`;
   if (typeof toast.setAttribute === 'function') {
     toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
   }
-  toast.textContent = msg;
+
+  let dismissed = false;
+  let timerId = null;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+    if (toast.style) toast.style.opacity = '0';
+    setTimeout(() => toast.remove?.(), 220);
+  };
+
+  if (type === 'error') {
+    const textSpan = document.createElement('span');
+    textSpan.className = 'toast-message';
+    textSpan.textContent = msg;
+    toast.textContent = msg;
+    if (typeof toast.appendChild === 'function') {
+      toast.textContent = '';
+      toast.appendChild(textSpan);
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'toast-dismiss-btn';
+      closeBtn.textContent = '×';
+      closeBtn.setAttribute?.('aria-label', 'Dismiss notification');
+      closeBtn.addEventListener?.('click', dismiss);
+      toast.appendChild(closeBtn);
+    }
+  } else {
+    toast.textContent = msg;
+  }
+
   shelf.appendChild(toast);
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    setTimeout(() => toast.remove(), 220);
-  }, 3000);
+  const durationMs = type === 'error' ? 7000 : 3000;
+  const startTimer = () => {
+    clearTimeout(timerId);
+    timerId = setTimeout(dismiss, durationMs);
+  };
+  const pauseTimer = () => {
+    clearTimeout(timerId);
+    timerId = null;
+  };
+  if (type === 'error' && typeof toast.addEventListener === 'function') {
+    toast.addEventListener('pointerenter', pauseTimer);
+    toast.addEventListener('focusin', pauseTimer);
+    toast.addEventListener('pointerleave', startTimer);
+    toast.addEventListener('focusout', startTimer);
+  }
+  startTimer();
 }
 
 let activeConfirmResolve = null;
+
+export function isDomEventOrNode(val) {
+  if (!val || typeof val !== 'object') return false;
+  return (
+    typeof val.preventDefault === 'function' ||
+    typeof val.stopPropagation === 'function' ||
+    typeof val.nodeType === 'number' ||
+    (typeof Event !== 'undefined' && val instanceof Event) ||
+    (typeof Node !== 'undefined' && val instanceof Node)
+  );
+}
 
 export function resolveConfirmModal(confirmed = false) {
   const modal = document.getElementById('app-confirm-modal');
@@ -80,7 +139,7 @@ export function resolveConfirmModal(confirmed = false) {
   if (activeConfirmResolve) {
     const fn = activeConfirmResolve;
     activeConfirmResolve = null;
-    fn(Boolean(confirmed));
+    fn(confirmed === true);
   }
 }
 
@@ -165,7 +224,7 @@ export function forceCloseModal(id) {
 }
 
 export function closeModal(id, force = false) {
-  if (force) {
+  if (force === true) {
     forceCloseModal(id);
     return;
   }

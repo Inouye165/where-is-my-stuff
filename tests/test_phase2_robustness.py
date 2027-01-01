@@ -137,7 +137,7 @@ def test_rotate_attachment_rolls_back_cleanly_when_thumbnail_fails(client):
     original_save = Image.Image.save
 
     def failing_thumb_save(self, fp, *args, **kwargs):
-        if ".rot.tmp" in str(fp) and str(kwargs.get("format", "")).upper() == "WEBP":
+        if ".rot_" in str(fp) and str(fp).endswith(".tmp") and str(kwargs.get("format", "")).upper() == "WEBP":
             raise OSError("Simulated thumbnail write failure")
         return original_save(self, fp, *args, **kwargs)
 
@@ -149,5 +149,5 @@ def test_rotate_attachment_rolls_back_cleanly_when_thumbnail_fails(client):
 
     assert res.status_code == 400
     assert disk_file.read_bytes() == bytes_before
-    assert not list(settings.ORIGINALS_DIR.glob("*.rot.tmp"))
-    assert not list(settings.THUMBNAILS_DIR.glob("*.rot.tmp"))
+    assert not list(settings.ORIGINALS_DIR.glob(".rot_*.tmp"))
+    assert not list(settings.THUMBNAILS_DIR.glob(".rot_*.tmp"))

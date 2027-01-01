@@ -1,13 +1,15 @@
 /**
  * Unified '+' Action Sheet, Add/Edit Item Modal & Add/Edit Storage Modal
  */
-import { apiDelete, apiPatch, apiPost } from './api.js';
+import { apiDelete, apiGet, apiPatch, apiPost } from './api.js';
 import { findFirstOpenGridCoord, inferUnitChildSlotType } from './compartment-actions.js';
 import {
   closeModal,
   confirmAction,
   escapeHtml,
+  isDomEventOrNode,
   pluralize,
+  registerModalForceCloseHook,
   sanitizePhotoUrl,
   showToast,
   withSubmitLock
@@ -141,6 +143,10 @@ function setItemModalPhotoFile(file) {
   }
 }
 
+registerModalForceCloseHook('add-item-modal', () => {
+  setItemModalPhotoFile(null);
+});
+
 function bindItemModalPaste() {
   if (itemModalPasteBound) return;
   itemModalPasteBound = true;
@@ -169,6 +175,11 @@ export function applyPlacementChip(targetInputId, value, appendMode = false) {
 }
 
 export function openAddItemModal(defaultLocationId = null, existingItem = null, options = {}) {
+  if (isDomEventOrNode(defaultLocationId)) defaultLocationId = null;
+  if (isDomEventOrNode(existingItem) || (existingItem && typeof existingItem === 'object' && !('id' in existingItem))) {
+    existingItem = null;
+  }
+  if (isDomEventOrNode(options) || !options || typeof options !== 'object') options = {};
   bindItemModalPaste();
   populateLocationDropdowns();
   const modal = document.getElementById('add-item-modal');
@@ -307,6 +318,10 @@ export async function handleItemFormSubmit(e) {
       if (uploadedPhotoPath) payload.item_photo = uploadedPhotoPath;
 
       if (editId) {
+        const existingItem = (state.items || []).find((it) => Number(it.id) === Number(editId));
+        if (existingItem?.updated_at) {
+          payload.expected_updated_at = existingItem.updated_at;
+        }
         await apiPatch(`/api/v1/items/${editId}`, payload, 'Could not update item.');
       } else {
         await apiPost('/api/v1/items', payload, 'Could not save item.');
@@ -316,6 +331,20 @@ export async function handleItemFormSubmit(e) {
       showToast(editId ? `Updated "${name}".` : `Saved "${name}".`);
       await loadAllData();
     } catch (err) {
+      if (editId && err && err.status === 409) {
+        const latest = await apiGet(`/api/v1/items/${editId}`, 'Could not refresh latest item.').catch(() => null);
+        if (latest && Array.isArray(state.items)) {
+          const idx = state.items.findIndex((it) => Number(it.id) === Number(editId));
+          if (idx >= 0 && latest.updated_at) {
+            state.items[idx] = { ...state.items[idx], updated_at: latest.updated_at };
+          }
+        }
+        showToast(
+          'This item was updated in another tab or device. Review your fields and click Save changes again to keep your changes.',
+          'error'
+        );
+        return;
+      }
       showToast(err.message, 'error');
     }
   });
@@ -325,6 +354,9 @@ export async function handleItemFormSubmit(e) {
 // 3. ADD / EDIT ROOM, CONTAINER, OR DRAWER MODAL
 // ============================================================================
 export function openAddStorageModal(parentLocationId = null, kind = 'unit', options = {}) {
+  if (isDomEventOrNode(parentLocationId)) parentLocationId = null;
+  if (typeof kind !== 'string' || !kind) kind = 'unit';
+  if (isDomEventOrNode(options) || !options || typeof options !== 'object') options = {};
   const modal = document.getElementById('add-storage-modal');
   document.getElementById('edit-storage-id').value = '';
   document.getElementById('storage-name').value = '';

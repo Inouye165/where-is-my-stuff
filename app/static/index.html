@@ -17,6 +17,9 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%230284c7'><path d='M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z'/></svg>">
 </head>
 <body>
+  <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden>
+    You are offline — changes and photo uploads cannot be saved until Wi-Fi reconnects.
+  </div>
   <a href="#app-workspace" class="skip-link no-print">Skip to main content</a>
 
   <!-- =========================================================================
@@ -48,7 +51,7 @@
       </button>
 
       <nav class="rail-links" aria-label="Primary Navigation">
-        <button id="rail-nav-places" class="rail-link active" data-action="switchAppTab" data-args='["places"]'>
+        <button id="rail-nav-places" class="rail-link active" aria-current="page" data-action="switchAppTab" data-args='["places"]'>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path>
             <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
@@ -114,7 +117,7 @@
 
     <!-- PHONE & TABLET BOTTOM BAR — 2 Clear, Large-Text Buttons -->
     <nav class="mobile-bottom-nav no-print" id="mobile-bottom-nav" aria-label="Bottom Navigation">
-      <button class="mobile-nav-btn active" id="mobile-nav-places" data-action="navToHome">
+      <button class="mobile-nav-btn active" id="mobile-nav-places" aria-current="page" data-action="navToHome">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="8"></circle>
           <path d="m21 21-4.3-4.3"></path>
@@ -136,7 +139,9 @@
       id="home-photo-search-input"
       accept="image/*"
       capture="environment"
-      style="display: none;"
+      class="sr-only"
+      tabindex="-1"
+      aria-label="Search inventory by photo"
       data-change-action="handleHomePhotoSearch"
     >
 
@@ -214,7 +219,7 @@
           </div>
           <div class="form-field">
             <label for="item-name">Item name *</label>
-            <input type="text" id="item-name" placeholder="e.g., Phillips screwdriver, USB-C cable, AA batteries, or M3 screws" required>
+            <input type="text" id="item-name" placeholder="e.g., Phillips screwdriver, USB-C cable, AA batteries, or M3 screws" autofocus required>
           </div>
 
           <div id="item-location-pill-bar" class="rapid-location-pill-bar" style="display: none;">
@@ -258,7 +263,7 @@
                   <circle cx="12" cy="13" r="4"></circle>
                 </svg>
                 <span id="item-photo-input-label">Add photo or paste (Ctrl+V)</span>
-                <input type="file" id="item-photo-input" accept="image/*" capture="environment" style="display: none;" data-change-action="handleItemPhotoPreview">
+                <input type="file" id="item-photo-input" accept="image/*" capture="environment" class="sr-only" data-change-action="handleItemPhotoPreview">
               </label>
             </div>
           </div>
@@ -341,16 +346,16 @@
           <div class="form-field" id="room-emoji-field" style="display: none;">
             <label>Choose an icon</label>
             <div class="emoji-picker-row" id="room-emoji-picker">
-              <button type="button" class="emoji-choice active" data-emoji="🔧" data-action="selectRoomEmoji" data-args='["🔧"]'>🔧</button>
-              <button type="button" class="emoji-choice" data-emoji="💻" data-action="selectRoomEmoji" data-args='["💻"]'>💻</button>
-              <button type="button" class="emoji-choice" data-emoji="🛏️" data-action="selectRoomEmoji" data-args='["🛏️"]'>🛏️</button>
-              <button type="button" class="emoji-choice" data-emoji="🚪" data-action="selectRoomEmoji" data-args='["🚪"]'>🚪</button>
-              <button type="button" class="emoji-choice" data-emoji="🍳" data-action="selectRoomEmoji" data-args='["🍳"]'>🍳</button>
-              <button type="button" class="emoji-choice" data-emoji="🛋️" data-action="selectRoomEmoji" data-args='["🛋️"]'>🛋️</button>
-              <button type="button" class="emoji-choice" data-emoji="🧺" data-action="selectRoomEmoji" data-args='["🧺"]'>🧺</button>
-              <button type="button" class="emoji-choice" data-emoji="🚗" data-action="selectRoomEmoji" data-args='["🚗"]'>🚗</button>
-              <button type="button" class="emoji-choice" data-emoji="🌿" data-action="selectRoomEmoji" data-args='["🌿"]'>🌿</button>
-              <button type="button" class="emoji-choice" data-emoji="📦" data-action="selectRoomEmoji" data-args='["📦"]'>📦</button>
+              <button type="button" class="emoji-choice active" data-emoji="🔧" aria-label="Tools icon" data-action="selectRoomEmoji" data-args='["🔧"]'>🔧</button>
+              <button type="button" class="emoji-choice" data-emoji="💻" aria-label="Office / computer icon" data-action="selectRoomEmoji" data-args='["💻"]'>💻</button>
+              <button type="button" class="emoji-choice" data-emoji="🛏️" aria-label="Bedroom icon" data-action="selectRoomEmoji" data-args='["🛏️"]'>🛏️</button>
+              <button type="button" class="emoji-choice" data-emoji="🚪" aria-label="Closet / door icon" data-action="selectRoomEmoji" data-args='["🚪"]'>🚪</button>
+              <button type="button" class="emoji-choice" data-emoji="🍳" aria-label="Kitchen icon" data-action="selectRoomEmoji" data-args='["🍳"]'>🍳</button>
+              <button type="button" class="emoji-choice" data-emoji="🛋️" aria-label="Living room icon" data-action="selectRoomEmoji" data-args='["🛋️"]'>🛋️</button>
+              <button type="button" class="emoji-choice" data-emoji="🧺" aria-label="Laundry icon" data-action="selectRoomEmoji" data-args='["🧺"]'>🧺</button>
+              <button type="button" class="emoji-choice" data-emoji="🚗" aria-label="Garage / car icon" data-action="selectRoomEmoji" data-args='["🚗"]'>🚗</button>
+              <button type="button" class="emoji-choice" data-emoji="🌿" aria-label="Garden / outdoor icon" data-action="selectRoomEmoji" data-args='["🌿"]'>🌿</button>
+              <button type="button" class="emoji-choice" data-emoji="📦" aria-label="Storage box icon" data-action="selectRoomEmoji" data-args='["📦"]'>📦</button>
             </div>
             <input type="hidden" id="room-emoji-input" value="🔧">
           </div>
@@ -378,7 +383,7 @@
 
           <div class="form-field">
             <label for="storage-name" id="storage-name-label">Container name *</label>
-            <input type="text" id="storage-name" placeholder="e.g., Yellow Parts Organizer, Clear Storage Tote, Mechanics Tool Chest" required>
+            <input type="text" id="storage-name" placeholder="e.g., Yellow Parts Organizer, Clear Storage Tote, Mechanics Tool Chest" autofocus required>
           </div>
 
           <div class="form-field" id="storage-placement-field" style="display: none;">
@@ -401,7 +406,7 @@
               <label for="storage-bin-photo" class="upload-dropzone compact">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
                 <span id="storage-bin-photo-label">Add photo</span>
-                <input type="file" id="storage-bin-photo" accept="image/*" capture="environment" style="display: none;" data-change-action="handleStoragePhotoChange" data-change-args='[{"$ref":"event"},"bin"]'>
+                <input type="file" id="storage-bin-photo" accept="image/*" capture="environment" class="sr-only" data-change-action="handleStoragePhotoChange" data-change-args='[{"$ref":"event"},"bin"]'>
               </label>
             </div>
           </div>
@@ -476,7 +481,7 @@
                   <label for="storage-spot-photo" class="upload-dropzone compact">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
                     <span id="storage-spot-photo-label">Add photo</span>
-                    <input type="file" id="storage-spot-photo" accept="image/*" capture="environment" style="display: none;" data-change-action="handleStoragePhotoChange" data-change-args='[{"$ref":"event"},"spot"]'>
+                    <input type="file" id="storage-spot-photo" accept="image/*" capture="environment" class="sr-only" data-change-action="handleStoragePhotoChange" data-change-args='[{"$ref":"event"},"spot"]'>
                   </label>
                 </div>
               </div>
@@ -507,8 +512,8 @@
         </button>
       </div>
       <div class="modal-body-scroll">
-        <input type="file" id="rapid-photo-input" accept="image/*" multiple style="display: none;" data-change-action="handleRapidPhotoSelected">
-        <input type="file" id="rapid-pdf-input" accept="application/pdf,.pdf" style="display: none;" data-change-action="handleRapidPdfSelected">
+        <input type="file" id="rapid-photo-input" accept="image/*" multiple class="sr-only" tabindex="-1" aria-label="Upload photos to scan" data-change-action="handleRapidPhotoSelected">
+        <input type="file" id="rapid-pdf-input" accept="application/pdf,.pdf" class="sr-only" tabindex="-1" aria-label="Upload PDF to scan" data-change-action="handleRapidPdfSelected">
 
         <div id="rapid-location-pill-bar" class="rapid-location-pill-bar" style="display: none;">
           <span class="rapid-location-pill-text">
@@ -576,7 +581,7 @@
               <span><strong>Step 1.</strong> Copy this prompt and send it with your photo in Gemini or ChatGPT:</span>
               <button type="button" class="btn btn-secondary btn-xs" data-action="copyLlmInventoryPrompt">Copy Prompt</button>
             </div>
-            <textarea id="rapid-llm-prompt-preview" class="rapid-dark-textarea" rows="5" readonly></textarea>
+            <textarea id="rapid-llm-prompt-preview" class="rapid-dark-textarea" rows="5" aria-label="AI prompt preview" readonly></textarea>
           </div>
           <div class="rapid-llm-step">
             <div class="rapid-llm-step-head">
@@ -584,6 +589,7 @@
             </div>
             <textarea
               id="rapid-llm-json-input"
+            aria-label="Paste AI JSON output"
               class="rapid-dark-textarea"
               rows="4"
               placeholder="Paste the reply here..."
@@ -622,6 +628,7 @@
             <input
               type="text"
               id="rapid-add-part-input"
+              aria-label="Add or paste item names"
               placeholder="Add or paste items (e.g., 20x M3 screws, tape measure)..."
               data-keydown-action="handleRapidAddPartKeydown"
               data-paste-action="handleRapidAddPartPaste"
@@ -684,7 +691,7 @@
                   <label for="rapid-assortment-spot-photo" class="upload-dropzone compact" style="margin: 0;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
                     <span id="rapid-assortment-spot-photo-label">Photo of where it sits (optional)</span>
-                    <input type="file" id="rapid-assortment-spot-photo" accept="image/*" capture="environment" style="display: none;" data-change-action="handleRapidSpotPhotoSelected">
+                    <input type="file" id="rapid-assortment-spot-photo" accept="image/*" capture="environment" class="sr-only" data-change-action="handleRapidSpotPhotoSelected">
                   </label>
                 </div>
               </div>
@@ -721,19 +728,20 @@
             <div class="form-field ai-scan-panel">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.45rem;">
                 <label for="rapid-vision-provider" style="margin: 0;">AI Scanner</label>
-                <span id="rapid-vision-status" class="ai-provider-pill">Checking AI scanner…</span>
+                <span id="rapid-vision-status" class="ai-provider-pill" role="status" aria-live="polite">Checking AI scanner…</span>
               </div>
               <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
                 <select id="rapid-vision-provider" style="flex: 1; min-width: 160px;" data-change-action="onVisionProviderChange">
-                  <option value="local">Local AI (Ollama)</option>
-                  <option value="gemini">Paid: Google Gemini</option>
-                  <option value="openai">Paid: OpenAI Vision</option>
+                  <option value="local">Local (Private): Ollama — stays on device</option>
+                  <option value="gemini">Cloud (Paid): Google Gemini — sends photo to Google</option>
+                  <option value="openai">Cloud (Paid): OpenAI — sends photo to OpenAI</option>
                 </select>
-                <input type="text" id="rapid-vision-model" placeholder="Model name (optional)" style="flex: 1; min-width: 130px;">
+                <input type="text" id="rapid-vision-model" aria-label="AI vision model name (optional)" placeholder="Model name (optional)" style="flex: 1; min-width: 130px;">
                 <button type="button" class="btn btn-secondary btn-sm" id="rapid-ai-scan-btn" data-action="runRapidAiScan">
                   Re-scan with AI
                 </button>
               </div>
+              <p id="rapid-vision-privacy-note" class="ai-privacy-note" aria-live="polite" hidden>Cloud AI sends selected photos to Google or OpenAI over the internet. Switch to Local (Ollama) to keep photos strictly on your server.</p>
             </div>
 
             <div class="form-field">
@@ -774,7 +782,7 @@
           <img id="quick-photo-preview" alt="Selected photo preview" style="display: none; max-height: 180px; max-width: 100%; border-radius: 10px; object-fit: contain; margin-bottom: 8px;" />
           <svg id="quick-photo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
           <span id="quick-photo-input-label">Tap to choose, or paste (Ctrl+V)</span>
-          <input type="file" id="quick-photo-input" accept="image/*" capture="environment" style="display: none;" data-change-action="handleQuickPhotoSelected">
+          <input type="file" id="quick-photo-input" accept="image/*" capture="environment" class="sr-only" data-change-action="handleQuickPhotoSelected">
         </label>
         <div id="quick-photo-existing-wrap" style="display: none; margin-top: 0.9rem;">
           <p class="detail-section-title" style="margin-bottom: 0.45rem;">Or use an imported photo</p>
@@ -911,9 +919,25 @@
             <span class="action-choice-arrow" aria-hidden="true">→</span>
           </button>
           <p class="more-help-line" id="more-backup-status">Automatic daily backups enabled</p>
+          <p class="more-help-line" id="more-backup-error" role="alert" style="display: none; color: var(--danger); margin-top: 4px;"></p>
           <p class="more-help-line" style="margin-top: 4px;">
             <a id="more-backup-download-link" href="#" class="settings-link" style="display: none;" download>Download latest backup →</a>
           </p>
+          <p class="more-help-line" style="margin-top: 4px;">To restore a backup: stop WIMS and run <code>python restore_backup.py &lt;archive.zip&gt;</code> (add <code>--verify-only</code> to check integrity first).</p>
+        </div>
+
+        <!-- Security & Session (shown when auth is enabled) -->
+        <div class="more-section" id="more-security-section" style="display: none;">
+          <div class="more-section-label">Security &amp; Session</div>
+          <div class="more-window-actions">
+            <button type="button" id="more-signout-btn" class="btn btn-secondary btn-sm" data-action="signOutCurrentSession">
+              Sign Out
+            </button>
+            <button type="button" id="more-revoke-all-btn" class="btn btn-danger btn-sm" data-action="revokeAllSessions">
+              Sign Out All Devices
+            </button>
+          </div>
+          <p class="more-help-line">Sign out clears this browser session. Signing out all devices revokes every active PIN/account session immediately.</p>
         </div>
 
         <!-- Starter Rooms Reset (if hidden) + Summary -->
@@ -1182,7 +1206,7 @@
         <div class="phone-qr-frame">
           <img id="phone-photo-qr-img" src="" alt="Scan with your phone camera">
         </div>
-        <div id="phone-photo-status" class="phone-qr-status">Generating QR code...</div>
+        <div id="phone-photo-status" class="phone-qr-status" role="status" aria-live="polite">Generating QR code...</div>
         <div id="phone-photo-url-hint" class="phone-qr-url"></div>
         <div id="phone-photo-received-wrap" class="phone-received-wrap" style="display: none;">
           <div id="phone-photo-received-count" class="phone-received-count"></div>
@@ -1417,7 +1441,7 @@
           <h3 id="convert-box-modal-title" class="modal-title">Convert to Box / Container</h3>
           <p class="modal-subtitle">Turn this into an openable container you can stock with photos &amp; items</p>
         </div>
-        <button class="modal-close-btn" data-action="closeModal" data-args='["convert-to-box-modal",true]' aria-label="Close">
+        <button class="modal-close-btn" data-action="closeModal" data-args='["convert-to-box-modal"]' aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
@@ -1440,12 +1464,12 @@
             <input type="text" id="convert-box-placement-input" placeholder="e.g. On the desk, Under the desk, On floor beside dresser" maxlength="200">
           </div>
           <label class="group-box-check-label" style="margin-top: 0.25rem;">
-            <input type="checkbox" id="convert-box-keep-item">
-            <span>Also keep this item inside the new box (uncheck if this was just the box itself)</span>
+            <input type="checkbox" id="convert-box-keep-item" checked>
+            <span>Also keep this item inside the new box (warning: unchecking permanently deletes the original item, its fields, and its audit history)</span>
           </label>
         </div>
         <div class="modal-bottom">
-          <button type="button" class="btn btn-secondary" data-action="closeModal" data-args='["convert-to-box-modal",true]'>Cancel</button>
+          <button type="button" class="btn btn-secondary" data-action="closeModal" data-args='["convert-to-box-modal"]'>Cancel</button>
           <button type="submit" class="btn btn-primary" id="convert-box-submit-btn">Create Box / Container</button>
         </div>
       </form>
@@ -1460,7 +1484,7 @@
           <h3 id="move-box-title" class="modal-title">Move Box / Container</h3>
           <p class="modal-subtitle">Currently in <strong id="move-box-current-path"></strong></p>
         </div>
-        <button class="modal-close-btn" data-action="closeModal" data-args='["move-box-modal",true]' aria-label="Close">
+        <button class="modal-close-btn" data-action="closeModal" data-args='["move-box-modal"]' aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
@@ -1483,7 +1507,7 @@
         </div>
       </div>
       <div class="modal-bottom">
-        <button type="button" class="btn btn-secondary" data-action="closeModal" data-args='["move-box-modal",true]'>Cancel</button>
+        <button type="button" class="btn btn-secondary" data-action="closeModal" data-args='["move-box-modal"]'>Cancel</button>
         <button type="button" class="btn btn-primary" id="move-box-save-btn" data-action="submitMoveBox">Move Box</button>
       </div>
     </div>
@@ -1504,7 +1528,7 @@
         </p>
       </div>
       <div class="modal-bottom">
-        <button type="button" class="btn btn-secondary" data-action="resolveUnsavedPrompt" data-args='["cancel"]'>Keep editing</button>
+        <button type="button" id="unsaved-keep-btn" class="btn btn-secondary" autofocus data-action="resolveUnsavedPrompt" data-args='["cancel"]'>Keep editing</button>
         <button type="button" class="btn btn-danger" data-action="resolveUnsavedPrompt" data-args='["discard"]'>Discard</button>
         <button type="button" class="btn btn-primary" data-action="resolveUnsavedPrompt" data-args='["save"]'>Save</button>
       </div>
@@ -1545,7 +1569,7 @@
         <p id="app-confirm-msg" style="margin: 0; font-size: 0.92rem; color: var(--text-secondary); line-height: 1.5;"></p>
       </div>
       <div class="modal-bottom">
-        <button type="button" id="app-confirm-cancel-btn" class="btn btn-secondary" data-action="resolveConfirmModal" data-args='[false]'>Cancel</button>
+        <button type="button" id="app-confirm-cancel-btn" class="btn btn-secondary" autofocus data-action="resolveConfirmModal" data-args='[false]'>Cancel</button>
         <button type="button" id="app-confirm-ok-btn" class="btn btn-danger" data-action="resolveConfirmModal" data-args='[true]'>Delete</button>
       </div>
     </div>
@@ -1561,8 +1585,8 @@
         </div>
         <div style="display: flex; align-items: center; gap: 0.45rem; flex-shrink: 0;">
           <div class="doc-studio-stage-pills" role="tablist" aria-label="Document workflow step">
-            <button type="button" id="doc-step-capture-btn" class="doc-studio-stage-pill active" role="tab">1. Capture</button>
-            <button type="button" id="doc-step-enhance-btn" class="doc-studio-stage-pill" role="tab" disabled>2. Enhance &amp; Save</button>
+            <button type="button" id="doc-step-capture-btn" class="doc-studio-stage-pill active" role="tab" aria-selected="true" aria-controls="doc-stage-capture">1. Capture</button>
+            <button type="button" id="doc-step-enhance-btn" class="doc-studio-stage-pill" role="tab" aria-selected="false" aria-controls="doc-stage-enhance" disabled>2. Enhance &amp; Save</button>
           </div>
           <button
             type="button"
@@ -1584,28 +1608,28 @@
         </div>
 
         <!-- Stage 1: Dedicated Capture Screen -->
-        <div id="doc-stage-capture" class="doc-studio-stage">
+        <div id="doc-stage-capture" class="doc-studio-stage" role="tabpanel" aria-labelledby="doc-step-capture-btn">
           <div class="doc-studio-sources">
             <div class="doc-studio-source-tabs" role="tablist" aria-label="Document capture source">
-              <button type="button" id="doc-tab-file" class="doc-studio-tab active" role="tab">File / Paste</button>
-              <button type="button" id="doc-tab-scanner" class="doc-studio-tab" role="tab">Scanner</button>
-              <button type="button" id="doc-tab-camera" class="doc-studio-tab" role="tab">Computer Camera</button>
-              <button type="button" id="doc-tab-phone" class="doc-studio-tab" role="tab">Phone (QR)</button>
+              <button type="button" id="doc-tab-file" class="doc-studio-tab active" role="tab" aria-selected="true" aria-controls="doc-panel-file">File / Paste</button>
+              <button type="button" id="doc-tab-scanner" class="doc-studio-tab" role="tab" aria-selected="false" aria-controls="doc-panel-scanner">Scanner</button>
+              <button type="button" id="doc-tab-camera" class="doc-studio-tab" role="tab" aria-selected="false" aria-controls="doc-panel-camera">Computer Camera</button>
+              <button type="button" id="doc-tab-phone" class="doc-studio-tab" role="tab" aria-selected="false" aria-controls="doc-panel-phone">Phone (QR)</button>
               <label class="doc-studio-inline-check" style="margin-left: auto; font-size: 0.8rem; color: var(--text-secondary);">
                 <input type="checkbox" id="doc-multi-page-toggle">
                 <span>Capture multiple pages before enhancing</span>
               </label>
             </div>
 
-            <div id="doc-panel-file" class="doc-studio-source-panel">
-              <label for="doc-file-input" id="doc-file-dropzone" class="doc-studio-dropzone" tabindex="0">
+            <div id="doc-panel-file" class="doc-studio-source-panel" role="tabpanel" aria-labelledby="doc-tab-file">
+              <label for="doc-file-input" id="doc-file-dropzone" class="doc-studio-dropzone">
                 <strong>Drop document photos or files here, click to browse, or press Ctrl+V</strong>
                 <span>Images (JPG, PNG, WEBP, TIFF, BMP) are straightened &amp; enhanced; PDFs and Office docs attach directly.</span>
-                <input type="file" id="doc-file-input" multiple accept="image/*,.tif,.tiff,.pdf,.svg,.csv,.txt,.md,.json,.xlsx,.xls,.doc,.docx,.zip" style="display: none;">
+                <input type="file" id="doc-file-input" multiple accept="image/*,.tif,.tiff,.pdf,.svg,.csv,.txt,.md,.json,.xlsx,.xls,.doc,.docx,.zip" class="sr-only">
               </label>
             </div>
 
-            <div id="doc-panel-scanner" class="doc-studio-source-panel" style="display: none;">
+            <div id="doc-panel-scanner" class="doc-studio-source-panel" role="tabpanel" aria-labelledby="doc-tab-scanner" style="display: none;">
               <div class="doc-studio-scanner-row">
                 <select id="doc-scanner-select" aria-label="Scanner device"></select>
                 <select id="doc-scanner-dpi" aria-label="Scan DPI">
@@ -1625,15 +1649,15 @@
                 <button type="button" id="doc-scanner-refresh-btn" class="btn btn-secondary btn-sm">Refresh</button>
                 <button type="button" id="doc-scanner-scan-btn" class="btn btn-primary btn-sm">Scan Page</button>
               </div>
-              <div id="doc-scanner-status" class="doc-studio-source-status">Click Refresh to detect connected scanners.</div>
+              <div id="doc-scanner-status" class="doc-studio-source-status" role="status" aria-live="polite">Click Refresh to detect connected scanners.</div>
             </div>
 
-            <div id="doc-panel-camera" class="doc-studio-source-panel" style="display: none;">
+            <div id="doc-panel-camera" class="doc-studio-source-panel" role="tabpanel" aria-labelledby="doc-tab-camera" style="display: none;">
               <div class="doc-studio-camera-wrap">
                 <div id="doc-studio-video-box" class="doc-studio-video-box">
                   <video id="doc-studio-video" playsinline muted autoplay></video>
                   <div id="doc-camera-crop-overlay" class="doc-camera-crop-overlay">
-                    <div id="doc-camera-crop-box" class="doc-camera-crop-box" title="Drag to move capture area">
+                    <div id="doc-camera-crop-box" class="doc-camera-crop-box" tabindex="0" role="group" aria-label="Camera crop frame — use Arrow keys to move, Shift plus Arrow keys to resize" title="Drag or use Arrow keys to move capture area">
                       <span class="doc-crop-handle nw" data-handle="nw" title="Resize top-left"></span>
                       <span class="doc-crop-handle ne" data-handle="ne" title="Resize top-right"></span>
                       <span class="doc-crop-handle sw" data-handle="sw" title="Resize bottom-left"></span>
@@ -1660,16 +1684,16 @@
                     <button type="button" id="doc-camera-reset-crop-btn" class="btn btn-secondary btn-sm">Full Frame</button>
                     <button type="button" id="doc-camera-retry-btn" class="btn btn-secondary btn-sm">Retry</button>
                   </div>
-                  <span id="doc-camera-status" class="doc-studio-source-status">Starting camera…</span>
+                  <span id="doc-camera-status" class="doc-studio-source-status" role="status" aria-live="polite">Starting camera…</span>
                 </div>
               </div>
             </div>
 
-            <div id="doc-panel-phone" class="doc-studio-source-panel" style="display: none;">
+            <div id="doc-panel-phone" class="doc-studio-source-panel" role="tabpanel" aria-labelledby="doc-tab-phone" style="display: none;">
               <div class="doc-studio-phone-row">
                 <img id="doc-phone-qr-img" class="doc-studio-qr-img" src="" alt="Scan QR code with phone" style="display: none;">
                 <div class="doc-studio-phone-info">
-                  <div id="doc-phone-qr-status" class="doc-studio-source-status">Generating high-res QR session…</div>
+                  <div id="doc-phone-qr-status" class="doc-studio-source-status" role="status" aria-live="polite">Generating high-res QR session…</div>
                   <div id="doc-phone-qr-url" class="phone-qr-url"></div>
                   <button type="button" id="doc-phone-qr-refresh-btn" class="btn btn-secondary btn-xs" style="margin-top: 0.4rem;">New QR Code</button>
                 </div>
@@ -1679,7 +1703,7 @@
         </div>
 
         <!-- Stage 2: Dedicated Enhance & Export Screen -->
-        <div id="doc-stage-enhance" class="doc-studio-stage" style="display: none;">
+        <div id="doc-stage-enhance" class="doc-studio-stage" role="tabpanel" aria-labelledby="doc-step-enhance-btn" style="display: none;">
           <div class="doc-studio-workspace">
           <div class="doc-studio-preview-pane">
             <div class="doc-studio-view-toolbar">
@@ -1692,13 +1716,13 @@
                 <button type="button" id="doc-view-apply-quad-btn" class="btn btn-primary btn-xs" style="display: none;">Apply Crop &amp; Straighten</button>
               </div>
               <div class="doc-studio-zoom-bar">
-                <button type="button" id="doc-zoom-out-btn" class="btn btn-secondary btn-xs" title="Zoom out">−</button>
+                <button type="button" id="doc-zoom-out-btn" class="btn btn-secondary btn-xs" title="Zoom out" aria-label="Zoom out">−</button>
                 <button type="button" id="doc-zoom-reset-btn" class="btn btn-secondary btn-xs" title="Reset zoom to fit">100%</button>
-                <button type="button" id="doc-zoom-in-btn" class="btn btn-secondary btn-xs" title="Zoom in to inspect fine print">+</button>
+                <button type="button" id="doc-zoom-in-btn" class="btn btn-secondary btn-xs" title="Zoom in to inspect fine print" aria-label="Zoom in">+</button>
                 <button type="button" id="doc-stitch-open-btn" class="btn btn-primary btn-xs" title="Move camera closer to a blurry area and stitch higher-res detail into this page">+ Stitch Close-Up</button>
                 <button type="button" id="doc-stitch-undo-btn" class="btn btn-secondary btn-xs" style="display: none;" title="Undo last stitched close-up">Undo Stitch</button>
               </div>
-              <span id="doc-studio-page-meta" class="doc-studio-page-meta"></span>
+              <span id="doc-studio-page-meta" class="doc-studio-page-meta" role="status" aria-live="polite"></span>
             </div>
             <div id="doc-stitch-panel" class="doc-stitch-panel" style="display: none;">
               <div class="doc-stitch-video-wrap">
@@ -1706,12 +1730,12 @@
               </div>
               <div class="doc-stitch-controls">
                 <div class="doc-stitch-title">Enhance Blurry Area (Close-Up Stitch)</div>
-                <p id="doc-stitch-status" class="doc-studio-source-status" style="margin: 0;">Move your camera closer to the unclear text (include a little surrounding text for alignment) and click Capture &amp; Stitch.</p>
+                <p id="doc-stitch-status" class="doc-studio-source-status" role="status" aria-live="polite" style="margin: 0;">Move your camera closer to the unclear text (include a little surrounding text for alignment) and click Capture &amp; Stitch.</p>
                 <div style="display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center;">
                   <button type="button" id="doc-stitch-capture-btn" class="btn btn-primary btn-sm">Capture &amp; Stitch</button>
                   <label class="btn btn-secondary btn-sm" style="cursor: pointer; margin: 0;">
                     Upload Close-Up
-                    <input type="file" id="doc-stitch-file-input" accept="image/*,.tif,.tiff" style="display: none;">
+                    <input type="file" id="doc-stitch-file-input" accept="image/*,.tif,.tiff" class="sr-only">
                   </label>
                   <button type="button" id="doc-stitch-close-btn" class="btn btn-secondary btn-sm">Close</button>
                 </div>
@@ -1721,7 +1745,18 @@
               <div id="doc-studio-canvas-empty" class="doc-studio-canvas-empty">
                 Capture or drop a document page above to preview straightening &amp; lighting cleanup.
               </div>
-              <canvas id="doc-studio-canvas" style="display: none;"></canvas>
+              <canvas id="doc-studio-canvas" tabindex="0" aria-label="Document preview canvas — use Arrow keys to pan when zoomed or nudge active corner" style="display: none;"></canvas>
+              <div id="doc-compare-slider-bar" class="doc-compare-slider-bar" style="display: none;">
+                <label for="doc-compare-split-range">Before / After split</label>
+                <input type="range" id="doc-compare-split-range" min="5" max="95" value="50" aria-label="Before and after split position">
+              </div>
+              <div id="doc-quad-a11y-bar" class="doc-quad-a11y-bar" role="group" aria-label="Pick corner to adjust" style="display: none;">
+                <button type="button" class="btn btn-secondary btn-sm" data-quad-corner="0" aria-pressed="true">Top-Left</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-quad-corner="1" aria-pressed="false">Top-Right</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-quad-corner="2" aria-pressed="false">Bottom-Right</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-quad-corner="3" aria-pressed="false">Bottom-Left</button>
+                <span class="doc-quad-a11y-hint">Tap canvas or press Arrow keys to move selected corner.</span>
+              </div>
               <iframe id="doc-studio-pdf-preview" class="doc-studio-pdf-preview" src="about:blank" title="Typeset PDF preview" style="display: none;"></iframe>
             </div>
           </div>
@@ -1838,7 +1873,7 @@
       </div>
 
       <div class="modal-body-scroll">
-        <input type="file" id="bundle-files-input" multiple accept="image/*,.pdf,.svg,.csv,.txt,.md,.json,.xlsx,.xls,.doc,.docx,.zip" style="display: none;" data-change-action="handleBundleFilesSelected">
+        <input type="file" id="bundle-files-input" multiple accept="image/*,.pdf,.svg,.csv,.txt,.md,.json,.xlsx,.xls,.doc,.docx,.zip" class="sr-only" tabindex="-1" aria-label="Upload photos or files for smart import" data-change-action="handleBundleFilesSelected">
 
         <!-- Import Mode Selector -->
         <div id="bundle-mode-picker" class="bundle-mode-picker" role="radiogroup" aria-label="Import mode">
@@ -1904,13 +1939,14 @@
 
           <div class="bundle-ai-bar">
             <label for="bundle-vision-provider">AI Model:</label>
-            <select id="bundle-vision-provider" style="max-width: 210px;">
-              <option value="local">Local Model (Ollama)</option>
-              <option value="gemini">Google Gemini</option>
-              <option value="openai">OpenAI</option>
+            <select id="bundle-vision-provider" style="max-width: 280px;">
+              <option value="local">Local (Private): Ollama — stays on device</option>
+              <option value="gemini">Cloud (Paid): Google Gemini — sends photo to Google</option>
+              <option value="openai">Cloud (Paid): OpenAI — sends photo to OpenAI</option>
             </select>
-            <span id="bundle-vision-status" class="ai-provider-pill">Checking...</span>
+            <span id="bundle-vision-status" class="ai-provider-pill" role="status" aria-live="polite">Checking...</span>
           </div>
+          <p id="bundle-vision-privacy-note" class="ai-privacy-note" aria-live="polite" hidden>Cloud AI sends selected photos to Google or OpenAI over the internet. Switch to Local (Ollama) to keep photos strictly on your server.</p>
 
           <div id="bundle-scan-banner" class="rapid-scanning-banner" style="display: none;">
             <span class="app-boot-spinner" style="width: 18px; height: 18px; border-width: 2px;" aria-hidden="true"></span>

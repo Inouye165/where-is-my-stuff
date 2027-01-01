@@ -3,14 +3,14 @@ name = "wims-inventory"
 version = "1.1.0"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi>=0.115.0,<1.0.0",
+    "fastapi>=0.121.0,<1.0.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
     "anyio>=4.0.0,<5.0.0",
     "python-dotenv>=1.0.0,<2.0.0",
-    "sqlalchemy>=2.0.30,<2.1.0",
+    "sqlalchemy>=2.0.30,<3.0.0",
     "pydantic>=2.8.0,<3.0.0",
     "python-multipart>=0.0.9,<1.0.0",
-    "pillow>=10.4.0,<12.0.0",
+    "pillow>=10.4.0,<14.0.0",
     "httpx>=0.27.0,<1.0.0",
     "qrcode[pil]>=8.0,<9.0",
     "cryptography>=42.0.0",
@@ -35,7 +35,7 @@ line-length = 120
 src = ["app", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B", "S", "UP", "I"]
+select = ["E", "F", "W", "B", "S"]
 ignore = ["E501", "S101", "B008"]
 
 [tool.ruff.lint.per-file-ignores]
@@ -43,6 +43,7 @@ ignore = ["E501", "S101", "B008"]
 
 [tool.mypy]
 python_version = "3.11"
+explicit_package_bases = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false

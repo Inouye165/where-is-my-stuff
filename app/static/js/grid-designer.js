@@ -6,7 +6,7 @@
 import { apiPost, apiPut } from './api.js';
 import { renderSlotCarouselHtml, scrollSlotCarousel, syncAllSlotCarousels, syncSlotCarousel } from './carousel.js';
 import { getGridInlineEditState } from './compartment-actions.js';
-import { dataArgsAttr, escapeHtml, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
+import { confirmAction, dataArgsAttr, escapeHtml, pluralize, sanitizePhotoUrl, showToast, withSubmitLock } from './dom.js';
 import { lucideIcon } from './icons.js';
 import { getSubtreeItems, isUnknownPlaceholder, loadAllData, state } from './state.js';
 import { guardNavigation, registerGridUnsavedHooks } from './unsaved-guard.js';
@@ -298,6 +298,7 @@ export function renderContainerGridHtml(unit, options = {}) {
     highlightDrawerId = null,
     compact = false,
     diagram = false,
+    staticDiagram = false,
   } = options;
 
   const rows = Number(unit?.grid_rows) || 0;
@@ -417,6 +418,17 @@ export function renderContainerGridHtml(unit, options = {}) {
 
     if (diagram) {
       const diagTitle = sameAsCoord ? coord : `${d.name} (${coord})`;
+      if (staticDiagram) {
+        return `
+          <div
+            class="cgrid-slot is-diagram ${isHighlighted ? 'is-highlighted' : ''}"
+            style="grid-row: ${startCssR} / ${endCssR}; grid-column: ${startCssC} / ${endCssC};"
+            aria-hidden="true"
+          >
+            ${isHighlighted ? `<span class="cgrid-diagram-coord">${escapeHtml(coord)}</span>` : ''}
+          </div>
+        `;
+      }
       return `
         <button
           type="button"
@@ -546,7 +558,7 @@ export function renderContainerGridHtml(unit, options = {}) {
         >
         <div class="cgrid-inline-form-btns">
           <button type="button" class="btn btn-primary btn-xs" data-action="submitGridCellQuickAdd" ${dataArgsAttr([safeId, { $ref: 'event' }])} data-stop-propagation>Add</button>
-          <button type="button" class="btn btn-secondary btn-xs" title="Scan photo with AI" data-action="cancelGridCellInlineEditAndScan" ${dataArgsAttr([safeId, { $ref: 'event' }])} data-stop-propagation>${lucideIcon('camera', '', 12)}</button>
+          <button type="button" class="btn btn-secondary btn-xs" aria-label="Scan photo with AI" title="Scan photo with AI" data-action="cancelGridCellInlineEditAndScan" ${dataArgsAttr([safeId, { $ref: 'event' }])} data-stop-propagation>${lucideIcon('camera', '', 12)}</button>
           <button type="button" class="btn btn-secondary btn-xs" data-action="cancelGridCellInlineEdit" ${dataArgsAttr([{ $ref: 'event' }])} data-stop-propagation>Cancel</button>
         </div>
       </div>
@@ -578,8 +590,6 @@ export function renderContainerGridHtml(unit, options = {}) {
       }
       return `
         <div
-          role="button"
-          tabindex="0"
           id="drawer-card-${safeId}"
           class="cgrid-slot ${isHighlighted ? 'is-highlighted spotlight-highlight' : ''} ${isEmptySlot ? 'is-empty' : ''} ${isInlineActive ? 'is-inline-editing' : ''}"
           style="grid-row: ${startCssR} / ${endCssR}; grid-column: ${startCssC} / ${endCssC};"
@@ -590,7 +600,9 @@ export function renderContainerGridHtml(unit, options = {}) {
           <div class="cgrid-slot-body">
             <div class="cgrid-slot-info">
               <div class="cgrid-slot-head">
-                <span class="cgrid-slot-coord">${escapeHtml(coord)}</span>
+                ${isInlineActive
+                  ? `<span class="cgrid-slot-coord">${escapeHtml(coord)}</span>`
+                  : `<button type="button" class="cgrid-slot-open-btn" data-action="${clickActionName}" ${dataArgsAttr(clickActionArgs)} data-stop-propagation aria-label="${escapeHtml(slotTooltip)}"><span class="cgrid-slot-coord">${escapeHtml(coord)}</span></button>`}
                 ${quickActionBtnsHtml}
               </div>
               ${isInlineActive ? inlineFormHtml : `
@@ -620,8 +632,6 @@ export function renderContainerGridHtml(unit, options = {}) {
 
     return `
       <div
-        role="button"
-        tabindex="0"
         id="drawer-card-${safeId}"
         class="cgrid-slot ${isHighlighted ? 'is-highlighted spotlight-highlight' : ''} ${isEmptySlot ? 'is-empty' : ''} ${slotPhotos.length > 0 ? 'has-photos' : ''} ${isInlineActive ? 'is-inline-editing' : ''}"
         style="grid-row: ${startCssR} / ${endCssR}; grid-column: ${startCssC} / ${endCssC};"
@@ -631,7 +641,9 @@ export function renderContainerGridHtml(unit, options = {}) {
         title="${escapeHtml(slotTooltip)}"
       >
         <div class="cgrid-slot-head">
-          <span class="cgrid-slot-coord">${escapeHtml(coord)}</span>
+          ${isInlineActive
+            ? `<span class="cgrid-slot-coord">${escapeHtml(coord)}</span>`
+            : `<button type="button" class="cgrid-slot-open-btn" data-action="${clickActionName}" ${dataArgsAttr(clickActionArgs)} data-stop-propagation aria-label="${escapeHtml(slotTooltip)}"><span class="cgrid-slot-coord">${escapeHtml(coord)}</span></button>`}
           <span class="cgrid-slot-head-right">
             ${quickActionBtnsHtml}
             ${rightBadgeHtml}
@@ -857,11 +869,11 @@ export function renderInlineGridDesignerHtml() {
             <div class="gd-dims-group">
               <label class="gd-dim-field">
                 <span>Rows</span>
-                <input type="number" id="gd-rows-input" min="1" max="26" value="${designer.rows}" data-change-action="updateGridDesignerDimensions">
+                <input type="number" id="gd-rows-input" aria-label="Grid rows" min="1" max="26" value="${designer.rows}" data-change-action="updateGridDesignerDimensions">
               </label>
               <label class="gd-dim-field">
                 <span>Cols</span>
-                <input type="number" id="gd-cols-input" min="1" max="26" value="${designer.cols}" data-change-action="updateGridDesignerDimensions">
+                <input type="number" id="gd-cols-input" aria-label="Grid columns" min="1" max="26" value="${designer.cols}" data-change-action="updateGridDesignerDimensions">
               </label>
             </div>
 
@@ -1039,7 +1051,15 @@ export function updateGridDesignerDimensions() {
   renderDesignerCanvas();
 }
 
-export function applyGridPreset(presetName) {
+export async function applyGridPreset(presetName) {
+  const existingDbSlots = designer.slots.filter(s => s.id !== null);
+  if (existingDbSlots.length > 0) {
+    const ok = await confirmAction(
+      `Applying this preset will rearrange, rename, or remove ${pluralize(existingDbSlots.length, 'existing compartment')}. Any removed compartments' items will move to the parent container and their photos will be deleted when saved. Continue?`,
+      { title: 'Apply grid preset?', confirmText: 'Apply Preset' }
+    );
+    if (!ok) return;
+  }
   pushDesignerHistory();
   const existingQueue = designer.slots.filter(s => s.id !== null);
   const takeExisting = (fallbackName) => {
@@ -1225,7 +1245,6 @@ export function combineSelectedDesignerCells() {
     showToast('Select 2 or more adjacent drawers or cells to combine.', 'info');
     return;
   }
-  pushDesignerHistory();
 
   const selectedSlots = [];
   let minR = Infinity;
@@ -1264,6 +1283,8 @@ export function combineSelectedDesignerCells() {
       return;
     }
   }
+
+  pushDesignerHistory();
 
   const rowSpan = maxR - minR + 1;
   const colSpan = maxC - minC + 1;
@@ -1433,6 +1454,7 @@ function renderDesignerCanvas() {
             class="gd-break-btn ${hasBreak ? 'active' : ''}"
             data-action="toggleRowSectionBreak"
             ${dataArgsAttr([band.endRow])}
+            aria-label="${hasBreak ? 'Remove section divider below row ' + escapeHtml(band.label) : 'Add section divider below row ' + escapeHtml(band.label)}"
             title="${hasBreak ? 'Remove section divider below row ' + band.label : 'Add section divider below row ' + band.label}"
           >—</button>
         ` : ''}
@@ -1470,6 +1492,7 @@ function renderDesignerCanvas() {
             data-dragleave-action="handleDesignerDragLeave"
             data-drop-action="handleDesignerDropOnEmpty"
             ${dataArgsAttr([{ $ref: 'event' }, r, c], 'data-drop-args')}
+            aria-label="Select empty cell ${escapeHtml(colToLetter(c))}${r}"
             title="Empty cell ${escapeHtml(colToLetter(c))}${r}"
           >+</button>
         `;
@@ -1554,12 +1577,13 @@ function renderDesignerCanvas() {
             <input
               type="text"
               class="gd-name-input"
+              aria-label="Compartment label"
               value="${escapeHtml(slot.name)}"
               placeholder="Drawer label"
               data-input-action="updateSelectedDesignerSlotField"
               ${dataArgsAttr(['name', { $ref: 'value' }], 'data-input-args')}
             >
-            <select class="gd-type-select" data-change-action="updateSelectedDesignerSlotField" ${dataArgsAttr(['location_type', { $ref: 'value' }], 'data-change-args')}>
+            <select class="gd-type-select" aria-label="Compartment type" data-change-action="updateSelectedDesignerSlotField" ${dataArgsAttr(['location_type', { $ref: 'value' }], 'data-change-args')}>
               <option value="drawer" ${slot.location_type === 'drawer' ? 'selected' : ''}>Drawer</option>
               <option value="bin" ${slot.location_type === 'bin' ? 'selected' : ''}>Bin</option>
               <option value="shelf" ${slot.location_type === 'shelf' ? 'selected' : ''}>Shelf</option>
@@ -1571,15 +1595,22 @@ function renderDesignerCanvas() {
           <div class="gd-inspector-actions">
             <div class="gd-span-ctrl">
               <span>Width</span>
-              <button type="button" class="btn btn-secondary btn-sm" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['col', -1])} ${slot.grid_col_span <= 1 ? 'disabled' : ''}>−</button>
+              <button type="button" class="btn btn-secondary btn-sm" aria-label="Decrease width" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['col', -1])} ${slot.grid_col_span <= 1 ? 'disabled' : ''}>−</button>
               <strong>${slot.grid_col_span}</strong>
-              <button type="button" class="btn btn-secondary btn-sm" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['col', 1])}>+</button>
+              <button type="button" class="btn btn-secondary btn-sm" aria-label="Increase width" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['col', 1])}>+</button>
             </div>
             <div class="gd-span-ctrl">
               <span>Height</span>
-              <button type="button" class="btn btn-secondary btn-sm" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['row', -1])} ${slot.grid_row_span <= 1 ? 'disabled' : ''}>−</button>
+              <button type="button" class="btn btn-secondary btn-sm" aria-label="Decrease height" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['row', -1])} ${slot.grid_row_span <= 1 ? 'disabled' : ''}>−</button>
               <strong>${slot.grid_row_span}</strong>
-              <button type="button" class="btn btn-secondary btn-sm" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['row', 1])}>+</button>
+              <button type="button" class="btn btn-secondary btn-sm" aria-label="Increase height" data-action="resizeSelectedDesignerSlot" ${dataArgsAttr(['row', 1])}>+</button>
+            </div>
+            <div class="gd-span-ctrl" role="group" aria-label="Move or swap compartment">
+              <span>Move</span>
+              <button type="button" class="btn btn-secondary btn-sm" aria-label="Move slot left" data-action="nudgeSelectedDesignerSlot" ${dataArgsAttr([0, -1])}>←</button>
+              <button type="button" class="btn btn-secondary btn-sm" aria-label="Move slot up" data-action="nudgeSelectedDesignerSlot" ${dataArgsAttr([-1, 0])}>↑</button>
+              <button type="button" class="btn btn-secondary btn-sm" aria-label="Move slot down" data-action="nudgeSelectedDesignerSlot" ${dataArgsAttr([1, 0])}>↓</button>
+              <button type="button" class="btn btn-secondary btn-sm" aria-label="Move slot right" data-action="nudgeSelectedDesignerSlot" ${dataArgsAttr([0, 1])}>→</button>
             </div>
             ${isMerged ? `<button type="button" class="btn btn-secondary btn-sm" data-action="splitSelectedDesignerSlot">Split</button>` : ''}
             ${designer.multiSelectMode
@@ -1676,8 +1707,6 @@ export function handleDesignerDropOnSlot(event, targetTempId) {
     return;
   }
 
-  pushDesignerHistory();
-
   for (const other of designer.slots) {
     if (other.tempId === src.tempId || other.tempId === dst.tempId) continue;
     const otherRect = { r: other.grid_row, c: other.grid_col, rs: other.grid_row_span, cs: other.grid_col_span };
@@ -1686,6 +1715,8 @@ export function handleDesignerDropOnSlot(event, targetTempId) {
       return;
     }
   }
+
+  pushDesignerHistory();
 
   src.grid_row = newSrcRect.r;
   src.grid_col = newSrcRect.c;
@@ -1734,8 +1765,106 @@ export function handleDesignerDropOnEmpty(event, targetRow, targetCol) {
   renderDesignerCanvas();
 }
 
+export function nudgeSelectedDesignerSlot(dRow, dCol) {
+  if (designer.selectedKeys.size !== 1) return;
+  const key = Array.from(designer.selectedKeys)[0];
+  if (key.startsWith('empty:')) return;
+  const src = designer.slots.find(s => s.tempId === key);
+  if (!src) return;
+
+  const dr = Number(dRow) || 0;
+  const dc = Number(dCol) || 0;
+  if (dr === 0 && dc === 0) return;
+
+  const newRect = {
+    r: src.grid_row + dr,
+    c: src.grid_col + dc,
+    rs: src.grid_row_span,
+    cs: src.grid_col_span,
+  };
+  if (!fitsBounds(newRect)) {
+    showToast('Already at the grid edge.', 'info');
+    return;
+  }
+
+  const overlapping = designer.slots.filter(other => {
+    if (other.tempId === src.tempId) return false;
+    const otherRect = { r: other.grid_row, c: other.grid_col, rs: other.grid_row_span, cs: other.grid_col_span };
+    return rectsOverlap(newRect, otherRect);
+  });
+
+  if (overlapping.length === 0) {
+    pushDesignerHistory();
+    src.grid_row = newRect.r;
+    src.grid_col = newRect.c;
+    refreshAutoCoordName(src);
+    renderDesignerCanvas();
+    return;
+  }
+
+  if (overlapping.length === 1) {
+    const dst = overlapping[0];
+    const newSrcRect = { r: dst.grid_row, c: dst.grid_col, rs: src.grid_row_span, cs: src.grid_col_span };
+    const newDstRect = { r: src.grid_row, c: src.grid_col, rs: dst.grid_row_span, cs: dst.grid_col_span };
+    if (fitsBounds(newSrcRect) && fitsBounds(newDstRect) && !rectsOverlap(newSrcRect, newDstRect)) {
+      const blocked = designer.slots.some(other => {
+        if (other.tempId === src.tempId || other.tempId === dst.tempId) return false;
+        const otherRect = { r: other.grid_row, c: other.grid_col, rs: other.grid_row_span, cs: other.grid_col_span };
+        return rectsOverlap(newSrcRect, otherRect) || rectsOverlap(newDstRect, otherRect);
+      });
+      if (!blocked) {
+        pushDesignerHistory();
+        src.grid_row = newSrcRect.r;
+        src.grid_col = newSrcRect.c;
+        dst.grid_row = newDstRect.r;
+        dst.grid_col = newDstRect.c;
+        refreshAutoCoordName(src);
+        refreshAutoCoordName(dst);
+        designer.selectedKeys.clear();
+        designer.selectedKeys.add(src.tempId);
+        renderDesignerCanvas();
+        return;
+      }
+    }
+  }
+
+  showToast('Cannot move or swap in that direction (not enough space).', 'info');
+}
+
 export async function saveGridDesigner() {
   if (!designer.unitId) return false;
+  let initialSlots = [];
+  try {
+    const parsedInit = JSON.parse(designer.initialSnapshot || '{}');
+    if (Array.isArray(parsedInit.slots)) initialSlots = parsedInit.slots;
+  } catch {}
+  const keptOrMergedIds = new Set();
+  for (const s of designer.slots) {
+    if (s.id) keptOrMergedIds.add(Number(s.id));
+    if (Array.isArray(s.merge_from_ids)) {
+      for (const mid of s.merge_from_ids) keptOrMergedIds.add(Number(mid));
+    }
+  }
+  const removedSlots = initialSlots.filter(s => s.id && !keptOrMergedIds.has(Number(s.id)));
+  if (removedSlots.length > 0) {
+    const removedIdSet = new Set(removedSlots.map(s => Number(s.id)));
+    const movedItems = (state.items || []).filter(it => removedIdSet.has(Number(it.location_id))).length;
+    let deletedPhotos = 0;
+    for (const rid of removedIdSet) {
+      const loc = state.locationMap.get(rid);
+      if (loc) {
+        deletedPhotos += (Array.isArray(loc.photos) ? loc.photos.length : 0) || (loc.container_photo || loc.context_photo ? 1 : 0);
+      }
+    }
+    const sampleNames = removedSlots.slice(0, 4).map(s => s.name || `#${s.id}`).join(', ');
+    const moreText = removedSlots.length > 4 ? ` (+${removedSlots.length - 4} more)` : '';
+    const msg = `Saving will permanently remove ${pluralize(removedSlots.length, 'compartment')} (${sampleNames}${moreText})`
+      + (deletedPhotos > 0 ? ` and delete ${pluralize(deletedPhotos, 'photo')}` : '')
+      + (movedItems > 0 ? `. ${pluralize(movedItems, 'item')} will move to the parent container.` : '.');
+    const ok = await confirmAction(msg, { title: 'Remove compartments?', confirmText: 'Save & Remove' });
+    if (!ok) return false;
+  }
+
   const result = await withSubmitLock('gd-save-btn', 'Saving...', async () => {
     try {
       const payload = {

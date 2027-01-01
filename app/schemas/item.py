@@ -1,6 +1,6 @@
 from typing import List, Literal, Optional
 from urllib.parse import urlsplit
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.schemas.audit import AuditLogRead
 from app.schemas.common import ItemStatus, UTCDateTime, validate_name, validate_safe_photo_ref
 from app.schemas.location import Breadcrumb, LocationRead
@@ -29,6 +29,14 @@ class ItemBase(BaseModel):
     @classmethod
     def check_item_photo(cls, v: Optional[str]) -> Optional[str]:
         return validate_safe_photo_ref(v)
+
+    @model_validator(mode="after")
+    def reject_explicit_nulls(self) -> "ItemBase":
+        if "name" in self.model_fields_set and self.name is None:
+            raise ValueError("name cannot be null.")
+        if "status" in self.model_fields_set and self.status is None:
+            raise ValueError("status cannot be null.")
+        return self
 
 
 class ItemCreate(ItemBase):
@@ -97,6 +105,7 @@ class ItemUpdate(BaseModel):
     placement: Optional[str] = Field(default=None, max_length=200)
     status: Optional[ItemStatus] = None
     status_note: Optional[str] = Field(default=None, max_length=250)
+    expected_updated_at: Optional[UTCDateTime] = None
 
     @field_validator("name")
     @classmethod
@@ -107,6 +116,14 @@ class ItemUpdate(BaseModel):
     @classmethod
     def check_item_photo(cls, v: Optional[str]) -> Optional[str]:
         return validate_safe_photo_ref(v)
+
+    @model_validator(mode="after")
+    def reject_explicit_nulls(self) -> "ItemUpdate":
+        if "name" in self.model_fields_set and self.name is None:
+            raise ValueError("name cannot be null.")
+        if "status" in self.model_fields_set and self.status is None:
+            raise ValueError("status cannot be null.")
+        return self
 
 
 class LocationPhotos(BaseModel):

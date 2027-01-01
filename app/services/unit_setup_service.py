@@ -1,7 +1,9 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import math
+from pathlib import Path
 import secrets
+import threading
 from typing import Any, List, Optional, cast
 from fastapi import status
 from sqlalchemy import delete, func, select, update
@@ -14,7 +16,7 @@ from app.core.network import (
     resolve_effective_base_url,
     resolve_mobile_camera_base_url,
 )
-from app.models.location import Location
+from app.models.location import Location, LocationPhoto
 from app.models.session import UnitSetupSessionRecord
 from app.repositories.location_repository import location_repository
 from app.schemas.location import LocationPhotoRead, LocationRead
@@ -24,6 +26,7 @@ from app.schemas.unit_setup import (
     UnitSetupProgressUpdate,
     UnitSetupSessionStatusResponse,
 )
+from app.services.auth_session_service import get_auth_engine
 from app.services.location_service import location_service
 
 
@@ -36,6 +39,9 @@ def _db_ts(db: Session, dt: datetime) -> datetime:
     if db.get_bind().dialect.name == "sqlite":
         return utc_dt.replace(tzinfo=None)
     return utc_dt
+
+
+_UNIT_CREATE_LOCK = threading.Lock()
 
 
 @dataclass
@@ -56,7 +62,13 @@ class UnitSetupService:
     """Database-backed coordinator for guided desktop <-> mobile storage unit setup sessions."""
 
     TTL_SECONDS = 1800
+    MAX_LIFETIME_SECONDS = 4 * 3600
     MAX_SESSIONS = 500
+
+    def _clamped_expiry(self, db: Session, created_at: datetime, now: datetime) -> datetime:
+        candidate = now + timedelta(seconds=self.TTL_SECONDS)
+        cap = _as_utc(created_at) + timedelta(seconds=self.MAX_LIFETIME_SECONDS)
+        return _db_ts(db, min(candidate, cap))
 
     @staticmethod
     def _to_snapshot(rec: UnitSetupSessionRecord) -> UnitSetupSession:
@@ -272,7 +284,7 @@ class UnitSetupService:
             raise NotFoundError("Unit setup session not found.")
         if rec.status == "waiting_for_phone":
             rec.status = "capturing_drawers" if rec.unit_id is not None else "creating_unit"
-        rec.expires_at = _db_ts(db, now + timedelta(seconds=self.TTL_SECONDS))
+        rec.expires_at = self._clamped_expiry(db, rec.created_at, now)
         db.flush()
         return self._build_enriched_response(db, self._to_snapshot(rec), host_header=host_header)
 
@@ -315,37 +327,29 @@ class UnitSetupService:
         token: str,
         data: UnitSetupCreateUnitRequest,
     ) -> UnitSetupSessionStatusResponse:
-        self.require_active_session(db, token)
-        reserved = cast(
-            CursorResult[Any],
-            db.execute(
-                update(UnitSetupSessionRecord)
-                .where(
-                    UnitSetupSessionRecord.token == token,
-                    UnitSetupSessionRecord.unit_id.is_(None),
-                    UnitSetupSessionRecord.unit_creating.is_(False),
-                )
-                .values(unit_creating=True)
-            ),
-        )
-        if reserved.rowcount != 1:
-            raise BadRequestError("A storage unit has already been created for this setup session.")
-        db.commit()
-
-        try:
-            return self._create_unit_reserved(db, token, data)
-        except Exception:
-            db.rollback()
-            db.execute(
-                update(UnitSetupSessionRecord)
-                .where(
-                    UnitSetupSessionRecord.token == token,
-                    UnitSetupSessionRecord.unit_id.is_(None),
-                )
-                .values(unit_creating=False)
+        with _UNIT_CREATE_LOCK:
+            db.expire_all()
+            self.require_active_session(db, token)
+            reserved = cast(
+                CursorResult[Any],
+                db.execute(
+                    update(UnitSetupSessionRecord)
+                    .where(
+                        UnitSetupSessionRecord.token == token,
+                        UnitSetupSessionRecord.unit_id.is_(None),
+                        UnitSetupSessionRecord.unit_creating.is_(False),
+                    )
+                    .values(unit_creating=True)
+                ),
             )
-            db.commit()
-            raise
+            if reserved.rowcount != 1:
+                db.rollback()
+                raise BadRequestError("A storage unit has already been created for this setup session.")
+            try:
+                return self._create_unit_reserved(db, token, data)
+            except Exception:
+                db.rollback()
+                raise
 
     def _create_unit_reserved(
         self,
@@ -454,7 +458,7 @@ class UnitSetupService:
         rec.status = "capturing_drawers"
         rec.current_drawer_index = 0
         rec.unit_creating = False
-        rec.expires_at = _db_ts(db, now + timedelta(seconds=self.TTL_SECONDS))
+        rec.expires_at = self._clamped_expiry(db, rec.created_at, now)
         db.commit()
         db.refresh(unit)
 
@@ -475,7 +479,7 @@ class UnitSetupService:
             rec.current_drawer_index = data.current_drawer_index
         if data.status is not None:
             rec.status = data.status
-        rec.expires_at = _db_ts(db, now + timedelta(seconds=self.TTL_SECONDS))
+        rec.expires_at = self._clamped_expiry(db, rec.created_at, now)
         db.flush()
         return self._build_enriched_response(db, self._to_snapshot(rec))
 
@@ -490,6 +494,62 @@ class UnitSetupService:
         effective_base = resolve_mobile_camera_base_url(host_header=host_header, base_url_param=base_url_param)
         mobile_url = f"{effective_base}/setup.html?token={token}"
         return build_qr_png(mobile_url)
+
+    def is_setup_token_authorized_for_request(
+        self,
+        *,
+        setup_token: str,
+        method: str,
+        path: str,
+        location_id: Optional[int],
+    ) -> bool:
+        eng = get_auth_engine()
+        if eng is None:
+            return False
+        with Session(bind=eng) as db:
+            rec = db.get(UnitSetupSessionRecord, setup_token)
+            if rec is None or rec.status in ("completed", "expired"):
+                return False
+            if datetime.now(timezone.utc) > _as_utc(rec.expires_at):
+                return False
+            if rec.unit_id is None:
+                return False
+
+            subtree_ids = location_repository.get_descendant_ids(db, [rec.unit_id])
+            if not subtree_ids:
+                return False
+
+            if location_id is not None:
+                return location_id in subtree_ids
+
+            if method.upper() == "GET" and (
+                path.startswith("/uploads/originals/") or path.startswith("/uploads/thumbnails/")
+            ):
+                allowed_paths: set[str] = set()
+                loc_rows = db.execute(
+                    select(Location.container_photo, Location.context_photo).where(Location.id.in_(subtree_ids))
+                ).all()
+                photo_rows = db.execute(
+                    select(LocationPhoto.photo_path, LocationPhoto.thumbnail_path).where(
+                        LocationPhoto.location_id.in_(subtree_ids)
+                    )
+                ).all()
+                for c_photo, ctx_photo in loc_rows:
+                    for raw in (c_photo, ctx_photo):
+                        if raw:
+                            allowed_paths.add(raw)
+                            if raw.startswith("/uploads/originals/"):
+                                allowed_paths.add(f"/uploads/thumbnails/{Path(raw).stem}_thumb.webp")
+                for p_path, t_path in photo_rows:
+                    if p_path:
+                        allowed_paths.add(p_path)
+                        if p_path.startswith("/uploads/originals/"):
+                            allowed_paths.add(f"/uploads/thumbnails/{Path(p_path).stem}_thumb.webp")
+                    if t_path:
+                        allowed_paths.add(t_path)
+                return path in allowed_paths
+
+            return False
 
 
 unit_setup_service = UnitSetupService()

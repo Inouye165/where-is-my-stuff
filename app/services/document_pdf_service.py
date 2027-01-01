@@ -5,7 +5,7 @@ import threading
 from typing import Optional
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.utils import ImageReader
@@ -13,6 +13,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Image as PlatypusImage, Paragraph, SimpleDocTemplate, Spacer
+from app.core.exceptions import BadRequestError
 from app.core.logging_config import logger
 from app.services.document_enhance_service import bgr_to_pil
 from app.services.document_ocr_service import OcrLineGroup, PageOcrResult, document_ocr_service
@@ -159,7 +160,7 @@ def extract_vector_structures(
     # 1. Detect subtle shaded header/callout boxes (uniform low-variance tinted regions)
     shaded_rects: list[VectorShadedRect] = []
     # Paper is near-white (>242); tinted boxes sit around 175..238
-    tint_mask = np.where((gray >= 165) & (gray <= 238) & (text_mask == 0), 255, 0).astype(np.uint8)
+    tint_mask: np.ndarray = np.where((gray >= 165) & (gray <= 238) & (text_mask == 0), 255, 0).astype(np.uint8)
     tint_mask = cv2.morphologyEx(tint_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (13, 9)))
     tint_mask = cv2.morphologyEx(tint_mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 7)))
     contours, _ = cv2.findContours(tint_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -260,7 +261,7 @@ def extract_non_text_figures(
 
     # Foreground mask based on distance from pure white paper (captures colored fills & diagram strokes)
     dist_white = np.max(255 - img_bgr, axis=2)
-    fg = np.where((dist_white > 22) & (text_mask == 0) & (line_mask == 0), 255, 0).astype(np.uint8)
+    fg: np.ndarray = np.where((dist_white > 22) & (text_mask == 0) & (line_mask == 0), 255, 0).astype(np.uint8)
     fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2)))
     grouped = cv2.dilate(fg, cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11)), iterations=1)
 
@@ -541,15 +542,18 @@ class DocumentPdfService:
         max_px = int(round((pdf_dpi / 72.0) * 860.0))
 
         for path in image_paths:
-            with Image.open(path) as im:
-                rgb = im.convert("RGB")
-                w, h = rgb.size
-                page_w, page_h = _compute_page_size_pt(w, h)
-                if max(w, h) > max_px:
-                    rgb.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
-                c.setPageSize((page_w, page_h))
-                c.drawImage(_pil_to_jpeg_reader(rgb, quality=90), 0, 0, width=page_w, height=page_h)
-                c.showPage()
+            try:
+                with Image.open(path) as im:
+                    rgb = im.convert("RGB")
+            except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
+                raise BadRequestError(f"Could not read image '{path.name}'.") from exc
+            w, h = rgb.size
+            page_w, page_h = _compute_page_size_pt(w, h)
+            if max(w, h) > max_px:
+                rgb.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+            c.setPageSize((page_w, page_h))
+            c.drawImage(_pil_to_jpeg_reader(rgb, quality=90), 0, 0, width=page_w, height=page_h)
+            c.showPage()
 
         c.save()
         return buf.getvalue()
@@ -568,8 +572,11 @@ class DocumentPdfService:
         page_data: list[tuple[np.ndarray, PageOcrResult]] = []
 
         for idx, path in enumerate(image_paths, start=1):
-            with Image.open(path) as im:
-                rgb = np.asarray(im.convert("RGB"), dtype=np.uint8)
+            try:
+                with Image.open(path) as im:
+                    rgb = np.asarray(im.convert("RGB"), dtype=np.uint8)
+            except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
+                raise BadRequestError(f"Could not read image '{path.name}'.") from exc
             img_bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
             ocr = document_ocr_service.extract_page_layout(img_bgr)
             any_ocr_available = any_ocr_available or ocr.ocr_available

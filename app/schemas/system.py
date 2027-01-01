@@ -45,6 +45,7 @@ class HealthResponse(BaseModel):
     database: str
     uploads_writable: bool
     schema_version: int
+    expected_schema_version: Optional[int] = None
     app_version: str = "1.1.0"
 
 
@@ -68,6 +69,11 @@ class BackupStatusResponse(BaseModel):
     retention_count: int
     latest_backup: Optional[BackupSummary] = None
     backups: List[BackupSummary] = Field(default_factory=list)
+    last_attempt_at: Optional[str] = None
+    last_success_at: Optional[str] = None
+    last_error: Optional[str] = None
+    last_error_at: Optional[str] = None
+    consecutive_failures: int = 0
 
 
 class VisionProviderInfo(BaseModel):
@@ -86,6 +92,19 @@ class VisionProvidersResponse(BaseModel):
 class CleanupUnusedCropsResponse(BaseModel):
     dry_run: bool
     unused_crops: int
+
+
+class CleanupOrphanUploadsResponse(BaseModel):
+    dry_run: bool
+    min_age_hours: float
+    scanned_count: int
+    candidate_count: int
+    deleted_count: int
+    bytes_reclaimed: int
+    would_reclaim_bytes: int
+    skipped_referenced_count: int
+    skipped_recent_count: int
+    sample_paths: List[str] = Field(default_factory=list)
 
 
 class FindLocationItemImagesResponse(BaseModel):

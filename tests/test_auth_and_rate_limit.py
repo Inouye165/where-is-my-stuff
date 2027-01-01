@@ -153,7 +153,8 @@ def test_per_ip_sliding_window_rate_limits(client, monkeypatch):
     assert blocked_auth.headers.get("Retry-After") is not None
     assert blocked_auth.json()["error"]["code"] == "rate_limited"
 
-    # System endpoint rate limit
+    # System endpoint rate limit (reset unified auth bucket exhausted by failed logins above)
+    rate_limiter.reset()
     headers = {"Authorization": "Bearer 4829"}
     assert client.post("/api/v1/system/cleanup-unused-crops", headers=headers).status_code == 200
     assert client.post("/api/v1/system/cleanup-unused-crops", headers=headers).status_code == 200

@@ -5,6 +5,7 @@
 import { apiDelete, apiGet, apiPatch, apiUpload } from './api.js';
 import {
   closeModal,
+  confirmAction,
   dataArgsAttr,
   escapeHtml,
   pluralize,
@@ -321,7 +322,7 @@ export function renderMobileCabinetDiagram(unit, activeDrawer = null, options = 
             </div>
             <div class="m-cab-slot-footer">
               <span class="m-cab-item-count">${escapeHtml(pluralize(itemCount, 'item'))}</span>
-              ${firstThumb ? `<img class="m-cab-mini-thumb" src="${escapeHtml(firstThumb)}" alt="">` : ''}
+              ${firstThumb ? `<img class="m-cab-mini-thumb" src="${escapeHtml(firstThumb)}" alt="" loading="lazy">` : ''}
             </div>
           </button>
         `;
@@ -342,7 +343,7 @@ export function renderMobileCabinetDiagram(unit, activeDrawer = null, options = 
               <span class="m-cab-coord">${escapeHtml(coord)}</span>
               <span class="m-cab-name">${escapeHtml(d.name)}</span>
             </div>
-            ${firstThumb ? `<img class="m-cab-mini-thumb" src="${escapeHtml(firstThumb)}" alt="">` : ''}
+            ${firstThumb ? `<img class="m-cab-mini-thumb" src="${escapeHtml(firstThumb)}" alt="" loading="lazy">` : ''}
           </div>
           <span class="m-cab-status ${photos.length > 0 ? 'is-done' : ''}">
             ${photos.length > 0 ? `✓ ${pluralize(photos.length, 'photo')}` : '+ Add photo'}
@@ -425,7 +426,7 @@ function renderFallbackDrawerButton(d, activeId, interactive, compact = false, m
             ${isSelected ? `<span class="m-cab-here-pill">Here</span>` : ''}
             <span class="m-cab-name">${escapeHtml(d.name)}</span>
           </div>
-          ${firstThumb ? `<img class="m-cab-mini-thumb" src="${escapeHtml(firstThumb)}" alt="">` : ''}
+          ${firstThumb ? `<img class="m-cab-mini-thumb" src="${escapeHtml(firstThumb)}" alt="" loading="lazy">` : ''}
         </div>
         <span class="m-cab-item-count">${escapeHtml(pluralize(itemCount, 'item'))}</span>
       </button>
@@ -444,7 +445,7 @@ function renderFallbackDrawerButton(d, activeId, interactive, compact = false, m
         <div class="m-cab-slot-text">
           <span class="m-cab-name">${escapeHtml(d.name)}</span>
         </div>
-        ${firstThumb ? `<img class="m-cab-mini-thumb" src="${escapeHtml(firstThumb)}" alt="">` : ''}
+        ${firstThumb ? `<img class="m-cab-mini-thumb" src="${escapeHtml(firstThumb)}" alt="" loading="lazy">` : ''}
       </div>
       <span class="m-cab-status ${photos.length > 0 ? 'is-done' : ''}">
         ${photos.length > 0 ? `✓ ${pluralize(photos.length, 'photo')}` : '+ Add photo'}
@@ -476,6 +477,7 @@ export function renderMobileFindView() {
             type="text"
             id="mobile-find-input"
             class="m-search-input"
+            aria-label="Search items"
             placeholder="What are you looking for?"
             value="${escapeHtml(q)}"
             autocomplete="off"
@@ -494,7 +496,7 @@ export function renderMobileFindView() {
         </div>
       </div>
 
-      <div id="mobile-find-results"></div>
+      <div id="mobile-find-results" aria-live="polite"></div>
     </div>
   `;
 
@@ -849,7 +851,7 @@ export function renderMobileStorageUnitView(unitId) {
         ${canOverlay
         ? renderCabinetHighlightVisual(unit, highlightedDrawer, { compact: false, interactive: false })
         : `
-            <button type="button" class="m-unit-photo-btn" data-action="openLightbox" ${dataArgsAttr([unitPhoto, toSentenceCase(unit.name)])}>
+            <button type="button" class="m-unit-photo-btn" aria-label="View full-size photo of ${escapeHtml(toSentenceCase(unit.name))}" data-action="openLightbox" ${dataArgsAttr([unitPhoto, toSentenceCase(unit.name)])}>
               <img src="${escapeHtml(unitPhoto)}" alt="${escapeHtml(toSentenceCase(unit.name))}">
             </button>
           `
@@ -1054,12 +1056,19 @@ export function renderMobileDrawerView(drawerId) {
           <div class="m-photo-strip">
             ${photos.map((p, idx) => `
               <div class="m-photo-card">
-                <img
-                  src="${escapeHtml(p.thumb || p.url)}"
-                  alt="${escapeHtml(p.caption || `${drawer.name} photo ${idx + 1}`)}"
+                <button
+                  type="button"
+                  class="img-lightbox-btn"
+                  aria-label="View full-size photo: ${escapeHtml(p.caption || `${drawer.name} photo ${idx + 1}`)}"
                   data-action="openLightbox"
                   ${dataArgsAttr([p.url, p.caption || drawer.name])}
                 >
+                  <img
+                    src="${escapeHtml(p.thumb || p.url)}"
+                    alt="${escapeHtml(p.caption || `${drawer.name} photo ${idx + 1}`)}"
+                    loading="lazy"
+                  >
+                </button>
               </div>
             `).join('')}
           </div>
@@ -1072,10 +1081,11 @@ export function renderMobileDrawerView(drawerId) {
           <button
             type="button"
             class="m-unit-photo-btn"
+            aria-label="View full-size photo of where ${escapeHtml(drawer.name)} sits"
             data-action="openLightbox"
             ${dataArgsAttr([spotPhoto, `${drawer.name} — Where it sits`])}
           >
-            <img src="${escapeHtml(spotPhoto)}" alt="Where ${escapeHtml(drawer.name)} sits">
+            <img src="${escapeHtml(spotPhoto)}" alt="Where ${escapeHtml(drawer.name)} sits" loading="lazy">
           </button>
         </section>
       ` : ''}
@@ -1397,7 +1407,9 @@ export function renderLimitedItemView(itemId) {
         <section class="m-card">
           ${itemPhoto ? `
             <div class="m-item-hero-photo">
-              <img src="${escapeHtml(itemPhoto)}" alt="${escapeHtml(item.name)}" data-action="openLightbox" ${dataArgsAttr([itemPhoto, item.name])}>
+              <button type="button" class="img-lightbox-btn" aria-label="View full-size photo of ${escapeHtml(item.name)}" data-action="openLightbox" ${dataArgsAttr([itemPhoto, item.name])}>
+                <img src="${escapeHtml(itemPhoto)}" alt="${escapeHtml(item.name)}">
+              </button>
             </div>
           ` : ''}
 
@@ -1491,15 +1503,26 @@ function buildTouchCaptureHash() {
   return '#/touch-capture';
 }
 
+function normalizePositiveId(val) {
+  if (val === null || val === undefined || val === '' || typeof val === 'object') {
+    return null;
+  }
+  const num = Number(val);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
 export function navToTouchCapture(roomId = null, unitId = null, drawerId = null, recordHistory = true) {
   const prevDrawerId = touchCaptureState.drawerId;
-  const nextDrawerId = drawerId ? Number(drawerId) : null;
+  const nextRoomId = roomId === 'needs-home' ? 'needs-home' : normalizePositiveId(roomId);
+  const nextUnitId = normalizePositiveId(unitId);
+  const nextDrawerId = normalizePositiveId(drawerId);
+  const shouldRecordHistory = typeof recordHistory === 'boolean' ? recordHistory : true;
   if (prevDrawerId !== nextDrawerId) {
     clearTouchPendingFiles();
   }
 
-  touchCaptureState.roomId = roomId === 'needs-home' ? 'needs-home' : (roomId ? Number(roomId) : null);
-  touchCaptureState.unitId = unitId ? Number(unitId) : null;
+  touchCaptureState.roomId = nextRoomId;
+  touchCaptureState.unitId = nextUnitId;
   touchCaptureState.drawerId = nextDrawerId;
 
   state.activeTab = 'touch-capture';
@@ -1508,7 +1531,7 @@ export function navToTouchCapture(roomId = null, unitId = null, drawerId = null,
   state.spotlightDrawerId = null;
   updatePageTitle('Add Drawer Photos');
 
-  if (recordHistory) {
+  if (shouldRecordHistory) {
     const hash = buildTouchCaptureHash();
     state.historyStack.push({
       tab: 'touch-capture',
@@ -1648,6 +1671,9 @@ export async function saveTouchDrawerPhotos(advance = true) {
 
 export async function deleteTouchDrawerPhoto(drawerId, photoId) {
   if (!drawerId || !photoId) return;
+  if (!(await confirmAction('Remove this saved photo?', { title: 'Remove photo?', confirmText: 'Remove' }))) {
+    return;
+  }
   try {
     await apiDelete(`/api/v1/locations/${drawerId}/photos/${photoId}`, 'Could not delete photo.');
     showToast('Photo removed.');
@@ -1683,7 +1709,7 @@ function renderTouchRoomsStep() {
             <button type="button" class="m-choice-card" data-action="selectTouchRoom" ${dataArgsAttr([safeId])}>
               <div class="m-choice-thumb">
                 ${photo
-        ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(room.name)}">`
+        ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(room.name)}" loading="lazy">`
         : lucideIcon(iconName, '', 28)
       }
               </div>
@@ -1748,7 +1774,7 @@ function renderTouchUnitsStep(room, units) {
             <button type="button" class="m-choice-card" data-action="selectTouchUnit" ${dataArgsAttr([safeId])}>
               <div class="m-choice-thumb">
                 ${photo
-        ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(unit.name)}">`
+        ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(unit.name)}" loading="lazy">`
         : lucideIcon(hasChildren ? 'grid' : 'archive', '', 28)
       }
               </div>
@@ -1805,12 +1831,12 @@ function renderTouchDrawerCapturePanel(unit, drawers, drawer, showMiniDiagram = 
 
       <div class="m-camera-buttons">
         <label class="m-take-photo-btn">
-          <input type="file" accept="image/*" capture="environment" style="display: none;" data-change-action="handleTouchPhotoPicked">
+          <input type="file" accept="image/*" capture="environment" class="sr-only" data-change-action="handleTouchPhotoPicked">
           ${lucideIcon('camera', '', 28)}
           <span>Take Photo</span>
         </label>
         <label class="m-choose-photo-btn">
-          <input type="file" accept="image/*" multiple style="display: none;" data-change-action="handleTouchPhotoPicked">
+          <input type="file" accept="image/*" multiple class="sr-only" data-change-action="handleTouchPhotoPicked">
           ${lucideIcon('upload', '', 22)}
           <span>Choose from Photos</span>
         </label>
@@ -1846,12 +1872,19 @@ function renderTouchDrawerCapturePanel(unit, drawers, drawer, showMiniDiagram = 
           <div class="m-photo-strip">
             ${existingPhotos.map((p, pIdx) => `
               <div class="m-photo-card">
-                <img
-                  src="${escapeHtml(p.thumb || p.url)}"
-                  alt="${escapeHtml(p.caption || `${drawer.name} ${pIdx + 1}`)}"
+                <button
+                  type="button"
+                  class="img-lightbox-btn"
+                  aria-label="View full-size photo: ${escapeHtml(p.caption || `${drawer.name} ${pIdx + 1}`)}"
                   data-action="openLightbox"
                   ${dataArgsAttr([p.url, p.caption || drawer.name])}
                 >
+                  <img
+                    src="${escapeHtml(p.thumb || p.url)}"
+                    alt="${escapeHtml(p.caption || `${drawer.name} ${pIdx + 1}`)}"
+                    loading="lazy"
+                  >
+                </button>
                 ${p.id ? `
                   <button
                     type="button"

@@ -117,6 +117,7 @@ async def test_ssrf_server_addr_fail_closed_and_pre_connect_ip_pinning(monkeypat
                 await pinned_client.get(f"http://rebind.example:{srv.server_port}/")
     finally:
         srv.shutdown()
+        srv.server_close()
 
     # 3. Fail-closed when network_stream exists in extensions but gives no peer info
     opaque_resp = SimpleNamespace(

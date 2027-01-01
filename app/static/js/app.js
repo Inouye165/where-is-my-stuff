@@ -28,6 +28,7 @@ import {
   closeLightbox,
   closeModal,
   closeOnScrim,
+  confirmAction,
   openLightbox,
   resolveConfirmModal,
   showToast
@@ -159,6 +160,7 @@ import {
   handleGridSlotDropOnSlot,
   openInlineGridDesigner,
   removeSelectedDesignerSlot,
+  nudgeSelectedDesignerSlot,
   resizeSelectedDesignerSlot,
   redoGridDesigner,
   saveGridDesigner,
@@ -286,8 +288,10 @@ import {
   setDrawerItemsViewMode,
   setGlobalViewMode,
   startInlineItemRename,
+  stepDrawerPhotoZoom,
   stepGlobalZoom,
   toggleDrawerPhotoMagnify,
+  exitDrawerPhotoZoom,
   toggleDrawerPhotosStrip,
   toggleGenericReviewMode,
   toggleGlobalViewMode,
@@ -468,6 +472,23 @@ function initKeyboardAndRouter() {
         } else {
           closeAllModals();
         }
+        return;
+      }
+      const openMenu = document.querySelector('.unit-more-menu:not([hidden]), .drawer-row-menu:not([hidden])');
+      if (openMenu) {
+        openMenu.hidden = true;
+        const labelledBy = openMenu.getAttribute?.('aria-labelledby');
+        const trigger = (labelledBy ? document.getElementById(labelledBy) : null)
+          || openMenu.closest?.('.drawer-row-more-wrap, .unit-more-wrap')?.querySelector?.('button[aria-haspopup="menu"]');
+        if (trigger) {
+          trigger.setAttribute?.('aria-expanded', 'false');
+          trigger.focus?.();
+        }
+        e.preventDefault();
+        return;
+      }
+      if (exitDrawerPhotoZoom()) {
+        e.preventDefault();
         return;
       }
       if (state.activeTab === 'places' && state.currentView === 'home' && state.homeSearchQuery) {
@@ -785,6 +806,7 @@ function showPinUnlockModal() {
   }
   const overlay = document.createElement('div');
   overlay.id = 'wims-pin-unlock-overlay';
+  overlay.className = 'pin-unlock-overlay';
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-labelledby', 'pin-unlock-title');
@@ -795,10 +817,11 @@ function showPinUnlockModal() {
   ].join(';');
 
   const card = document.createElement('form');
+  card.className = 'pin-unlock-card';
   card.style.cssText = [
     'width:100%', 'max-width:340px', 'padding:20px', 'border-radius:14px',
-    'background:var(--surface-1, #1e293b)', 'color:var(--text-1, #f8fafc)',
-    'border:1px solid rgba(148,163,184,0.25)', 'box-shadow:0 20px 40px rgba(0,0,0,0.45)'
+    'background:var(--surface-card, #131c31)', 'color:var(--text-primary, #f8fafc)',
+    'border:1px solid var(--border-subtle, rgba(148,163,184,0.25))', 'box-shadow:0 20px 40px rgba(0,0,0,0.45)'
   ].join(';');
 
   const title = document.createElement('h2');
@@ -817,27 +840,28 @@ function showPinUnlockModal() {
 
   const input = document.createElement('input');
   input.id = 'pin-unlock-input';
+  input.className = 'pin-unlock-input';
   input.type = 'password';
   input.autocomplete = 'current-password';
   input.placeholder = 'Enter PIN';
   input.required = true;
   input.style.cssText = [
     'width:100%', 'box-sizing:border-box', 'padding:10px 12px', 'border-radius:8px',
-    'border:1px solid rgba(148,163,184,0.35)', 'background:rgba(15,23,42,0.55)',
+    'border:1px solid var(--border-subtle, rgba(148,163,184,0.35))', 'background:var(--surface-input, #0f172a)',
     'color:inherit', 'font-size:1rem', 'margin-bottom:10px'
   ].join(';');
 
   const errEl = document.createElement('div');
   errEl.setAttribute('role', 'alert');
   errEl.setAttribute('aria-live', 'assertive');
-  errEl.style.cssText = 'min-height:18px;font-size:0.82rem;color:#f87171;margin-bottom:10px;';
+  errEl.style.cssText = 'min-height:18px;font-size:0.82rem;color:var(--danger-500, #f87171);margin-bottom:10px;';
 
   const submitBtn = document.createElement('button');
   submitBtn.type = 'submit';
   submitBtn.textContent = 'Unlock';
   submitBtn.style.cssText = [
     'width:100%', 'padding:10px 14px', 'border:0', 'border-radius:8px',
-    'background:#0284c7', 'color:#fff', 'font-weight:600', 'cursor:pointer'
+    'background:var(--accent-primary, #0284c7)', 'color:#fff', 'font-weight:600', 'cursor:pointer'
   ].join(';');
 
   card.addEventListener('submit', async (ev) => {
@@ -845,15 +869,22 @@ function showPinUnlockModal() {
     errEl.textContent = '';
     submitBtn.disabled = true;
     try {
-      const resp = await fetch('/api/v1/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: input.value })
-      });
+      const loginController = new AbortController();
+      const loginTimer = setTimeout(() => loginController.abort(), 15000);
+      let resp;
+      try {
+        resp = await fetch('/api/v1/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin: input.value }),
+          signal: loginController.signal
+        });
+      } finally {
+        clearTimeout(loginTimer);
+      }
       if (!resp.ok) {
         const body = await resp.json().catch(() => null);
         errEl.textContent = body?.error?.message || 'Incorrect PIN. Please try again.';
-        submitBtn.disabled = false;
         input.focus();
         return;
       }
@@ -861,6 +892,7 @@ function showPinUnlockModal() {
       loadAllData();
     } catch {
       errEl.textContent = 'Could not connect. Please try again.';
+    } finally {
       submitBtn.disabled = false;
     }
   });
@@ -871,9 +903,49 @@ function showPinUnlockModal() {
   input.focus();
 }
 
+async function refreshSecurityStatusUi() {
+  if (typeof document === 'undefined') return;
+  const secSection = document.getElementById('more-security-section');
+  if (!secSection) return;
+  try {
+    const auth = await apiGet('/api/v1/auth/status', '');
+    secSection.style.display = auth && auth.auth_enabled ? '' : 'none';
+  } catch {
+    secSection.style.display = 'none';
+  }
+}
+
+async function signOutCurrentSession() {
+  try {
+    await apiPost('/api/v1/auth/logout', undefined, 'Could not sign out.');
+    closeModal('more-modal', true);
+    showToast('Signed out.');
+    showPinUnlockModal();
+  } catch (err) {
+    showToast(err?.message || 'Could not sign out.', 'error');
+  }
+}
+
+async function revokeAllSessions() {
+  const ok = await confirmAction(
+    'Sign out every device and browser session? You will need to enter your PIN or password again.',
+    { title: 'Sign out all devices?', confirmText: 'Sign Out All' }
+  );
+  if (!ok) return;
+  try {
+    await apiPost('/api/v1/auth/sessions/revoke-all', undefined, 'Could not revoke sessions.');
+    closeModal('more-modal', true);
+    showToast('Signed out all devices.');
+    showPinUnlockModal();
+  } catch (err) {
+    showToast(err?.message || 'Could not revoke sessions.', 'error');
+  }
+}
+
 async function refreshBackupStatusUi() {
   if (typeof document === 'undefined') return;
   const statusEl = document.getElementById('more-backup-status');
+  const errEl = document.getElementById('more-backup-error');
   const dlLink = document.getElementById('more-backup-download-link');
   if (!statusEl) return;
 
@@ -895,8 +967,21 @@ async function refreshBackupStatusUi() {
       statusEl.textContent = `${autoText} • No backups yet`;
       if (dlLink) dlLink.style.display = 'none';
     }
+    if (errEl) {
+      if (data.last_error) {
+        const failCount = Number(data.consecutive_failures) || 1;
+        errEl.textContent = `Last backup error (${failCount} failure${failCount === 1 ? '' : 's'}): ${data.last_error}`;
+        errEl.style.display = 'block';
+      } else {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+      }
+    }
   } catch {
-    // Non-fatal if server is temporarily unreachable
+    if (errEl) {
+      errEl.textContent = 'Could not reach server to verify backup status.';
+      errEl.style.display = 'block';
+    }
   }
 }
 
@@ -932,9 +1017,28 @@ function bootstrapApp() {
   bindDesktopPhotoIntercepts();
   initUnsavedGuard();
   if (typeof window !== 'undefined') {
+    const syncOfflineBanner = () => {
+      const banner = document.getElementById('offline-banner');
+      if (!banner) return;
+      banner.hidden = !(typeof navigator !== 'undefined' && navigator.onLine === false);
+    };
+    let wasOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    syncOfflineBanner();
+    window.addEventListener('offline', () => {
+      wasOffline = true;
+      syncOfflineBanner();
+    });
+    window.addEventListener('online', () => {
+      syncOfflineBanner();
+      if (wasOffline) {
+        wasOffline = false;
+        showToast('Back online.');
+      }
+    });
     window.addEventListener('wims:auth-required', showPinUnlockModal);
     window.addEventListener('wims:more-opened', () => {
       void refreshBackupStatusUi();
+      void refreshSecurityStatusUi();
     });
   }
   onCrossTabSync(() => {
@@ -947,6 +1051,8 @@ function bootstrapApp() {
 export const APP_ACTIONS = {
   noop: () => {},
   triggerBackupNow,
+  signOutCurrentSession,
+  revokeAllSessions,
   navToHome: navToHome,
   openAddSheet: openAddSheet,
   chooseAddAction: chooseAddAction,
@@ -1014,6 +1120,7 @@ export const APP_ACTIONS = {
   setDesignerDefaultType: setDesignerDefaultType,
   addDrawerAtEmptyCell: addDrawerAtEmptyCell,
   combineSelectedDesignerCells: combineSelectedDesignerCells,
+  nudgeSelectedDesignerSlot: nudgeSelectedDesignerSlot,
   resizeSelectedDesignerSlot: resizeSelectedDesignerSlot,
   splitSelectedDesignerSlot: splitSelectedDesignerSlot,
   removeSelectedDesignerSlot: removeSelectedDesignerSlot,
@@ -1094,6 +1201,7 @@ export const APP_ACTIONS = {
   selectDrawerShowcasePhoto: selectDrawerShowcasePhoto,
   setDrawerItemsViewMode: setDrawerItemsViewMode,
   startInlineItemRename: startInlineItemRename,
+  stepDrawerPhotoZoom: stepDrawerPhotoZoom,
   toggleDrawerPhotoMagnify: toggleDrawerPhotoMagnify,
   toggleDrawerPhotosStrip: toggleDrawerPhotosStrip,
   openDrawerActivePhotoViewer: openDrawerActivePhotoViewer,
