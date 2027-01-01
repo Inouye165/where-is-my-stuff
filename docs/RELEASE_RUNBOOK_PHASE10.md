@@ -5,7 +5,7 @@
 ## Key Verified Facts
 
 - **Installed production schema (verified read-only via temp copy on 2026-12-31):** **v12** (`012_auth_sessions_and_users`, matching `origin/main` commit `ada16e1ade60efc5ef55a9d6800aaf0dfe878cfe` / service worker `wims-shell-v71`).
-- **Release candidate schema:** **v17** (`017_batch6_trash_search_integrity`, service worker `wims-shell-v80`).
+- **Release candidate schema:** **v17** (`017_batch6_trash_search_integrity`, service worker `wims-shell-v81`).
 - **Actual upgrade path:** **v12 → v13 → v14 → v15 → v16 → v17** (NOT v16 → v17).
 - **Important WAL note:** Production `D:\inventory\data\inventory.db-wal` was **4.12 MB** (uncheckpointed). Always stop WIMS cleanly and take a **full SQLite online backup `.zip`** (which checkpoints/includes committed WAL transactions via SQLite's backup API) before changing code.
 - **Important pre-migration backup scope:** When WIMS upgrades from v12 → v17 on startup, `run_migrations()` automatically creates `data\backups\pre_migration_v12_to_v17_<timestamp>.db`. That file contains the **SQLite database ONLY** — it does **NOT** include `data\uploads\`, `.env`, or `data\certs\`. You **MUST** create a full `.zip` backup + separate copies of `.env` and `data\certs\` before upgrading.

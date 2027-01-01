@@ -100,23 +100,23 @@ def test_perf04_sw_upgrade_v75_to_v76_preserves_unsaved_input(tmp_path: Path):
             assert not overlap, "#sw-update-banner overlaps modal Save button"
             tab1.screenshot(path=str(evidence / "sw_upgrade_banner_dirty_form.png"), full_page=False)
 
-            # 6. User clicks Reload on the update banner -> upgrades to wims-shell-v80
+            # 6. User clicks Reload on the update banner -> upgrades to wims-shell-v81
             with tab1.expect_navigation(wait_until="domcontentloaded", timeout=15000):
                 tab1.locator("#sw-update-banner button", has_text="Reload").click()
             tab1.wait_for_selector("#add-item-modal", state="hidden", timeout=10000)
             tab1.wait_for_selector("#home-search-input", timeout=10000)
             tab1.wait_for_function(
-                "async () => (await caches.keys()).includes('wims-shell-v80')",
+                "async () => (await caches.keys()).includes('wims-shell-v81')",
                 timeout=15000,
             )
             # Tab 2 automatically reloads on controllerchange; wait for it to settle on v79
             tab2.wait_for_selector("#home-search-input", timeout=15000)
             tab1.wait_for_function(
-                "async () => { const k = await caches.keys(); return k.includes('wims-shell-v80') && !k.includes('wims-shell-v75'); }",
+                "async () => { const k = await caches.keys(); return k.includes('wims-shell-v81') && !k.includes('wims-shell-v75'); }",
                 timeout=15000,
             )
             caches_after = tab1.evaluate("async () => await caches.keys()")
-            assert "wims-shell-v80" in caches_after
+            assert "wims-shell-v81" in caches_after
             assert "wims-shell-v75" not in caches_after, f"Old cache should be evicted: {caches_after}"
 
             # 7. Verify data persisted and second tab renders cleanly

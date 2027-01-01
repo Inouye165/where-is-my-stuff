@@ -6823,6 +6823,7 @@ button.detail-photo-thumb {
 
 .drawer-photos-strip-row {
   width: 100%;
+  min-height: 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
