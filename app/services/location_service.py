@@ -6,13 +6,14 @@ import anyio
 from fastapi import UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.core.database import session_scope
+from app.core.database import acquire_write_lock, session_scope
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.core.network import build_qr_png, resolve_effective_base_url, validate_http_url
 from app.models.audit import AuditLog
 from app.models.item import Item
 from app.models.location import Location, LocationPhoto
 from app.repositories.location_repository import location_repository
+from app.schemas.common import _as_utc
 from app.schemas.item import LocationPhotos, VisionAnalysisResponse
 from app.schemas.location import (
     Breadcrumb,
@@ -279,9 +280,10 @@ class LocationService:
     def create(cls, db: Session, data: LocationCreate) -> Location:
         if data.parent_id is not None and (data.grid_row is not None or data.grid_col is not None):
             with _GRID_SLOT_LOCK:
+                acquire_write_lock(db, "wims_location_tree")
                 db.expire_all()
                 loc = cls._create_unlocked(db, data)
-                db.commit()
+                db.flush()
                 db.refresh(loc)
                 return loc
         return cls._create_unlocked(db, data)
@@ -375,15 +377,17 @@ class LocationService:
         if needs_reparent:
             # Serialize reparenting so concurrent moves can't each pass the cycle check and form a loop.
             with _REPARENT_LOCK, _GRID_SLOT_LOCK:
+                acquire_write_lock(db, "wims_location_tree")
                 db.expire_all()
                 loc = cls._update_unlocked(db, location_id, data)
-                db.commit()
+                db.flush()
                 db.refresh(loc)
                 return loc
         with _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             loc = cls._update_unlocked(db, location_id, data)
-            db.commit()
+            db.flush()
             db.refresh(loc)
             return loc
 
@@ -505,9 +509,10 @@ class LocationService:
     @classmethod
     def delete(cls, db: Session, location_id: int) -> None:
         with _REPARENT_LOCK, _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             cls._delete_unlocked(db, location_id)
-            db.commit()
+            db.flush()
 
     @classmethod
     def _delete_unlocked(cls, db: Session, location_id: int) -> None:
@@ -615,11 +620,53 @@ class LocationService:
         return [snapshot.to_read(loc) for loc in snapshot.loc_by_id.values()]
 
     @staticmethod
-    def _assemble_tree_map(snapshot: LocationHierarchySnapshot) -> Tuple[Dict[int, LocationTree], List[LocationTree]]:
+    def _assemble_tree_map(
+        snapshot: LocationHierarchySnapshot,
+        *,
+        include_breadcrumbs: bool = True,
+    ) -> Tuple[Dict[int, LocationTree], List[LocationTree]]:
         node_map: Dict[int, LocationTree] = {}
         for loc in snapshot.loc_by_id.values():
-            read_model = snapshot.to_read(loc)
-            node_map[loc.id] = LocationTree(**read_model.model_dump(), children=[])
+            children_rows = snapshot.children_by_parent.get(loc.id, [])
+            loc_photos = [
+                LocationPhotoRead.model_construct(
+                    id=p.id,
+                    location_id=p.location_id,
+                    photo_path=p.photo_path,
+                    thumbnail_path=p.thumbnail_path,
+                    caption=p.caption,
+                    photo_type=p.photo_type,
+                    created_at=_as_utc(p.created_at),
+                )
+                for p in snapshot.photos_by_location.get(loc.id, [])
+            ]
+            node_map[loc.id] = LocationTree.model_construct(
+                id=loc.id,
+                name=loc.name,
+                label=loc.label,
+                placement=loc.placement,
+                description=loc.description,
+                location_type=loc.location_type,
+                parent_id=loc.parent_id,
+                container_photo=loc.container_photo,
+                context_photo=loc.context_photo,
+                photos=loc_photos,
+                grid_rows=loc.grid_rows,
+                grid_cols=loc.grid_cols,
+                grid_config=loc.grid_config,
+                grid_row=loc.grid_row,
+                grid_col=loc.grid_col,
+                grid_row_span=loc.grid_row_span,
+                grid_col_span=loc.grid_col_span,
+                full_path=snapshot.full_path_for(loc.id) if include_breadcrumbs else "",
+                breadcrumbs=snapshot.breadcrumbs_for(loc.id) if include_breadcrumbs else [],
+                item_count=snapshot.direct_counts.get(loc.id, 0),
+                total_item_count=snapshot.total_items_for(loc.id),
+                child_count=len(children_rows),
+                created_at=_as_utc(loc.created_at),
+                updated_at=_as_utc(loc.updated_at),
+                children=[],
+            )
 
         roots: List[LocationTree] = []
         for loc in snapshot.loc_by_id.values():
@@ -631,9 +678,9 @@ class LocationService:
         return node_map, roots
 
     @classmethod
-    def get_tree(cls, db: Session) -> List[LocationTree]:
+    def get_tree(cls, db: Session, *, include_breadcrumbs: bool = True) -> List[LocationTree]:
         snapshot = cls.build_snapshot(db, include_counts=True)
-        _, roots = cls._assemble_tree_map(snapshot)
+        _, roots = cls._assemble_tree_map(snapshot, include_breadcrumbs=include_breadcrumbs)
         return roots
 
     @classmethod
@@ -666,10 +713,11 @@ class LocationService:
     ) -> Tuple[Location, bool]:
         # Serialize check-then-insert so concurrent requests for one cell can't create overlapping slots.
         with _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             slot, created = cls._ensure_grid_slot_locked(db, container_id, data)
             if created:
-                db.commit()
+                db.flush()
             return slot, created
 
     @classmethod
@@ -762,9 +810,10 @@ class LocationService:
     @classmethod
     def save_grid_layout(cls, db: Session, location_id: int, data: LocationGridSave) -> LocationTree:
         with _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             tree = cls._save_grid_layout_locked(db, location_id, data)
-            db.commit()
+            db.flush()
             return tree
 
     @classmethod
@@ -980,9 +1029,10 @@ class LocationService:
         data: GridSlotMoveRequest,
     ) -> LocationTree:
         with _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             tree = cls._move_grid_slot_locked(db, location_id, data)
-            db.commit()
+            db.flush()
             return tree
 
     @classmethod
@@ -1259,9 +1309,11 @@ class LocationService:
             return [photo_service.resolve_safe_upload_path(by_id[pid].photo_path) for pid in parsed_ids], default_hint
 
         if file and file.filename:
+            # Uploaded photo is intentionally retained inside the worker thread's session_scope
+            # even if the subsequent AI vision call falls back or times out.
             photo_record = cls.add_photo(db=db, location_id=location_id, file=file, photo_type="container")
             photo_path = photo_record.photo_path
-            db.commit()
+            db.flush()
             return [photo_service.resolve_safe_upload_path(photo_path)], default_hint
         if photo_id is not None:
             found_photo = db.execute(

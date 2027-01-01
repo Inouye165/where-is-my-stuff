@@ -1,0 +1,1590 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-31",
+  "branch": "fix/phase10-batch3-integrity-security-perf",
+  "baseline_pr1_head": "a73b9b911be474a4427c229c9cd2e9ff463320f8",
+  "findings": [
+    {
+      "id": "DI-01",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "data-integrity",
+      "description": "`PATCH /locations/{id}` with `container_photo: null` wipes all gallery photos of that type",
+      "disposition": "resolved",
+      "implementation_evidence": "app/services/location_service.py (update only deletes matching old cover row)",
+      "verification_evidence": "Verified in pytest + Batch 1 review fix B1-1",
+      "regression_tests": [
+        "test_audit_remediation.py::test_patch_location_null_cover_preserves_other_gallery_photos",
+        "test_phase10_batch2.py::test_b1_1_location_cover_photo_replacement_cleans_up_old_file"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "DI-02",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "data-integrity",
+      "description": "`get_db()` commits after uvicorn sends the HTTP response",
+      "disposition": "resolved",
+      "implementation_evidence": "app/api/*.py & app/main.py use Depends(get_db, scope=\"function\")",
+      "verification_evidence": "Commit-before-response verified on real error injection test",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_di02_commit_failure_surfaces_server_error_instead_of_201"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "DI-03",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "data-integrity",
+      "description": "No restore tooling or documented restore procedure (O4); backups sit on same disk and default backup omits uploads",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "app/api/system.py default include_uploads=true, restore_backup.py, BackupService.restore_backup(), README/ARCHITECTURE docs",
+      "verification_evidence": "Roundtrip restore & FK check verified",
+      "regression_tests": [
+        "test_audit_remediation.py::test_default_backup_api_creates_full_zip_and_restore_verifies",
+        "test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip"
+      ],
+      "remaining_work": "Manual host task: configure off-disk/off-device backup copy and quarterly restore drill.",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "DOC-01",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "documentation",
+      "description": "No backup restore procedure, drill guide, or restore tooling (re-verifies O4)",
+      "disposition": "resolved",
+      "implementation_evidence": "restore_backup.py, README.md, ARCHITECTURE.md, SECURITY_PUBLIC_LAUNCH.md restore docs",
+      "verification_evidence": "Verified by docs review and restore roundtrip test",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "PERF-01",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "performance",
+      "description": "SPA eagerly fetches the entire inventory on boot and after every mutation (69 callers)",
+      "disposition": "deferred",
+      "implementation_evidence": "Not yet changed (69 loadAllData() callers remain)",
+      "verification_evidence": "Baseline benchmark planned in Batch 3",
+      "regression_tests": [],
+      "remaining_work": "Replace eager loadAllData() with incremental cache updates & server pagination (Batch 4).",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "PERF-02",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "performance",
+      "description": "`GET /api/v1/locations/tree` spends ~478 ms in Python/Pydantic and collapses under 10x concurrency",
+      "disposition": "resolved",
+      "implementation_evidence": "app/services/location_service.py _assemble_tree_map constructs LocationTree/LocationPhotoRead via model_construct with _as_utc() timestamps, eliminating double Pydantic validation.",
+      "verification_evidence": "Measured in audit/benchmarks/baseline_after.json & baseline_after_compact.json (10k items p50 90.68ms -> 81.25ms default / 40.73ms compact) + UTC Z marker verified.",
+      "regression_tests": [
+        "test_phase10_batch3_perf.py::test_perf02_and_perf06_locations_tree_and_items_page_compact_mode"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "PERF-03",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "performance",
+      "description": "Leading-wildcard `ILIKE '%...%'` search causes full table scans and 2.5\u20134.5s tail latency under concurrency",
+      "disposition": "deferred",
+      "implementation_evidence": "Still uses leading-wildcard ILIKE scan",
+      "verification_evidence": "Deferred per Batch 3 scope boundary",
+      "regression_tests": [],
+      "remaining_work": "Implement SQLite FTS5 & Postgres tsvector search (Batch 4).",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "REL-01",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "reliability-ops",
+      "description": "No backup restore tooling/runbook; backups live on the same disk as live data",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "restore_backup.py + BackupService.restore_backup() + README docs; full zip default resets auto-backup timer",
+      "verification_evidence": "Verified by restore roundtrip tests",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip"
+      ],
+      "remaining_work": "Manual host task: copy data/backups/ off-disk/off-device periodically.",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SAF-01",
+      "original_severity": "Critical",
+      "current_severity": "High",
+      "area": "safety",
+      "description": "`clean_and_rebuild_db.py` wipes DB and all photos with no confirmation (O5)",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "clean_and_rebuild_db.py guarded with --yes-wipe-all-data, env var, --force-production, typed confirmation (git-ignored file)",
+      "verification_evidence": "Refusal test passes locally; skipped in CI because file is git-ignored",
+      "regression_tests": [
+        "test_audit_remediation.py::test_clean_and_rebuild_script_refuses_without_guards"
+      ],
+      "remaining_work": "Manual host task: delete clean_and_rebuild_db.py from repo root if no longer needed.",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SAF-02",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "safety",
+      "description": "Hard deletes have no undo/trash, and container delete hides nested-box and photo deletion",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "unit-view.js/drawer-view.js/item-detail-view.js confirmations include nested box/drawer/photo/item counts",
+      "verification_evidence": "Frontend guard tests pass",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "Optional enhancement: soft-delete / 30-day trash (deferred; hard delete remains).",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SAF-03",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "safety",
+      "description": "Grid Designer silently drops drawers, deletes their photos, and remaps IDs on presets",
+      "disposition": "resolved",
+      "implementation_evidence": "grid-designer.js pre-save & preset confirmation dialogs",
+      "verification_evidence": "Verified via frontend guard test",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SAF-04",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "safety",
+      "description": "Unit Setup Wizard \"Scan & Save All\" is the primary action and skips user review",
+      "disposition": "resolved",
+      "implementation_evidence": "unit-setup-wizard.js primary button switched to Scan All (Review First) with confirm before auto-save",
+      "verification_evidence": "Verified via frontend guard test",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SEC-02",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "security-privacy",
+      "description": "4-digit PIN brute-force feasibility doubled by separate `auth` and `auth_header` rate-limit buckets (re-verifies O6)",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Unified auth rate-limit bucket, separated auth_logout, and added startup warning in app/main.py when PIN < 12 chars (advising 16+ char passphrase).",
+      "verification_evidence": "Verified in pytest; startup warning checked in test_sec02_startup_warns_on_short_pin.",
+      "regression_tests": [
+        "test_audit_remediation.py::test_auth_login_and_bearer_header_share_single_rate_limit_bucket",
+        "test_audit_remediation.py::test_logout_does_not_consume_login_rate_limit",
+        "test_phase10_batch3_security.py::test_sec02_startup_warns_on_short_pin"
+      ],
+      "remaining_work": "Manual host task: replace 4-digit WIMS_ACCESS_PIN in .env with a 16+ character passphrase.",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "UX-01",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "usability-a11y",
+      "description": "Drag-only move/swap in Grid Designer and live Container Grid (WCAG 2.5.7, 2.1.1)",
+      "disposition": "resolved",
+      "implementation_evidence": "grid-designer.js keyboard Move/Swap directional buttons",
+      "verification_evidence": "Verified via frontend test",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "UX-02",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "usability-a11y",
+      "description": "No UI for Backup Restore (J11) or Sign Out / Session Revocation (J12)",
+      "disposition": "resolved",
+      "implementation_evidence": "index.html #more-modal Security & Session (Sign Out, Sign Out All Devices) + backup restore instructions",
+      "verification_evidence": "Verified via frontend test",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "UX-03",
+      "original_severity": "High",
+      "current_severity": "High",
+      "area": "usability-a11y",
+      "description": "Unlabeled form controls across modals, wizards, and phone setup (WCAG 1.3.1, 4.1.2)",
+      "disposition": "resolved",
+      "implementation_evidence": "aria-label attributes added across index.html, rapid-entry-modal.js, label-scan.js, mobile-unit-setup.js, unit-setup-wizard.js",
+      "verification_evidence": "Verified via frontend test",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "DI-04",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "data-integrity",
+      "description": "Concurrent `PATCH /items/{id}` silently loses updates",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "app/services/inventory_service.py optional expected_updated_at -> 409 Conflict; wired in item-storage-modals.js",
+      "verification_evidence": "Verified in pytest + Node conflict recovery test",
+      "regression_tests": [
+        "test_audit_remediation.py::test_item_patch_optimistic_concurrency_conflict",
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+      ],
+      "remaining_work": "Optional API enhancement: HTTP ETag/If-Match & atomic quantity delta endpoint for non-UI clients.",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "DI-05",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "data-integrity",
+      "description": "Double-submitted `POST /items/bulk` creates duplicate items",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "compartment-actions.js in-flight double-submit lock",
+      "verification_evidence": "UI lock verified; no server-side Idempotency-Key header yet",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "Optional backend enhancement: server-side Idempotency-Key header for POST /items/bulk.",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "DI-09",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "data-integrity",
+      "description": "Destructive location/item operations silently drop audit history or non-box unplaced children",
+      "disposition": "resolved",
+      "implementation_evidence": "location_service.py records deleted full_path in audit notes and preserves unplaced box/kit/shelf children; convert-to-box defaults keep_item_inside=true with warning",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_audit_remediation.py::test_location_delete_records_path_and_grid_preserves_unplaced_shelf"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "DOC-02",
+      "original_severity": "High",
+      "current_severity": "Medium",
+      "area": "documentation",
+      "description": "Unbounded `requirements.txt` and drifted `pyproject.toml` / `requirements.lock` break reproducible installs (re-verifies O2)",
+      "disposition": "resolved",
+      "implementation_evidence": "pyproject.toml, requirements.txt, requirements.lock (dropped duplicate opencv-python), .github/workflows/ci.yml",
+      "verification_evidence": "PR #1 CI run 52985987582 passed on Ubuntu/Python 3.11/Node 22 using requirements.lock",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "DOC-03",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "documentation",
+      "description": "Clean-checkout `pytest` fails on 2 tests when `.env` changes `PORT`; docs overstate test log isolation",
+      "disposition": "resolved",
+      "implementation_evidence": "tests/conftest.py & tests/test_drawer_contents_capture.py PORT isolation; LOG_DIR env-configurable",
+      "verification_evidence": "PR #1 CI + local pytest pass",
+      "regression_tests": [
+        "test_audit_remediation.py::test_security_logger_propagates_and_follows_log_dir_swap"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "DOC-04",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "documentation",
+      "description": "Missing day-to-day operations runbook and upgrade/rollback procedure",
+      "disposition": "resolved",
+      "implementation_evidence": "Added concise Day-to-Day Operations & Rollback Runbook to README.md covering Task Scheduler auto-start, upgrades, pre-migration backups, rollback via restore_backup.py, orphan cleanup, and credential rotation.",
+      "verification_evidence": "Reviewed in Batch 3.",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "DOC-05",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "documentation",
+      "description": "`ARCHITECTURE.md` is stale against live code (migrations v10 vs v13, missing service/models/endpoints) (re-verifies O3)",
+      "disposition": "resolved",
+      "implementation_evidence": "ARCHITECTURE.md synced to schema v14, 18 services, UserRecord/AuthSessionRecord, Tailscale 127.0.0.1 vs 0.0.0.0 binding, 5s health TTL, SelectiveGZipMiddleware, HSTS, Cache-Control, and all rate-limit buckets.",
+      "verification_evidence": "Verified against live codebase by Reviewer D.",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "DOC-06",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "documentation",
+      "description": "OpenAPI docs (`/openapi.json`) lack descriptions, error schemas, auth schemes, and accurate binary/dict schemas",
+      "disposition": "deferred",
+      "implementation_evidence": "OpenAPI route descriptions/error schemas/securitySchemes not yet added",
+      "verification_evidence": "",
+      "regression_tests": [],
+      "remaining_work": "Add Pydantic response schemas, securitySchemes, and route docstrings (Batch 4).",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "ARCH-01",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "modularity-architecture",
+      "description": "Layer inversion `core` \u2192 `services` \u2192 `app.main` (including hidden `sys.modules` lookup)",
+      "disposition": "deferred",
+      "implementation_evidence": "core.security still imports auth_session_service & unit_setup_service",
+      "verification_evidence": "Deferred per scope boundary",
+      "regression_tests": [],
+      "remaining_work": "Break core -> services -> main inversion (Batch 4).",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "ARCH-02",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "modularity-architecture",
+      "description": "Import-time side effects, frozen derived config paths, and global singletons (including O1 root cause)",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "LOG_DIR env-configurable & wims.security propagates cleanly; import-time side effects & frozen config paths remain",
+      "verification_evidence": "Log isolation verified in pytest",
+      "regression_tests": [
+        "test_audit_remediation.py::test_security_logger_propagates_and_follows_log_dir_swap"
+      ],
+      "remaining_work": "Defer remaining import-time side effects & dynamic derived Settings paths (Batch 4).",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "ARCH-03",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "modularity-architecture",
+      "description": "4\u00d7 duplicated Gemini/OpenAI/Ollama request and response-parsing logic with behavioral drift",
+      "disposition": "deferred",
+      "implementation_evidence": "Duplicated AI provider clients across vision/bundle/label_scan remain",
+      "verification_evidence": "Deferred per Batch 3 scope boundary",
+      "regression_tests": [],
+      "remaining_work": "Consolidate AI provider client (Batch 4).",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "ARCH-04",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "modularity-architecture",
+      "description": "16-module circular import cluster (SCC) in the frontend ES modules",
+      "disposition": "deferred",
+      "implementation_evidence": "16-file JS circular import SCC remains",
+      "verification_evidence": "Deferred per Batch 3 scope boundary",
+      "regression_tests": [],
+      "remaining_work": "Untangle JS circular dependencies (Batch 4).",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "ARCH-05",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "modularity-architecture",
+      "description": "Oversized, multi-responsibility backend services, frontend JS modules, and stylesheet",
+      "disposition": "deferred",
+      "implementation_evidence": "Large backend services, JS views, and app.css remain",
+      "verification_evidence": "Deferred per Batch 3 scope boundary",
+      "regression_tests": [],
+      "remaining_work": "Split oversized modules incrementally (Batch 4).",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "ARCH-06",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "modularity-architecture",
+      "description": "Widespread repository bypass and inconsistent `db.commit()` ownership in `app/services/`",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "db.commit() ownership unified in Batch 3 (DI-06): zero db.commit() calls remain in app/services/ and capture_session_service uses db.begin_nested(); repository-vs-service query convention deferred to Batch 4.",
+      "verification_evidence": "Verified via DI-06 transaction ownership tests and Independent Reviewer A.",
+      "regression_tests": [
+        "test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes"
+      ],
+      "remaining_work": "Decide repository-vs-service query convention in Batch 4.",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "PERF-04",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "performance",
+      "description": "No HTTP compression (`GZipMiddleware`) and no static `Cache-Control`; SW uses network-first for all assets",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "SelectiveGZipMiddleware (compresslevel=6, skips /uploads/, .db, .zip, .pdf, images, /qr, /preview), deterministic asset_version in /api/v1/health, coherent Cache-Control (no-cache on HTML/JS/CSS/SW/webmanifest; public max-age on 200/206/304 /icons/; private max-age on 200/206/304 /uploads/), sw.js wims-shell-v76 with cache: 'no-cache' & SKIP_WAITING, app.js hadController + userApprovedSwReload + non-destructive unsaved-input banner.",
+      "verification_evidence": "Backend gzip/cache/SW-contract verified in pytest & benchmarks (locations_tree wire 1.06 MB -> 29.6 KB default / 18.4 KB compact). Live Chromium SW upgrade test with populated cache was BLOCKED (DevToolsActivePort / 403).",
+      "regression_tests": [
+        "test_phase10_batch3_perf.py::test_perf04_selective_gzip_cache_control_and_asset_version",
+        "test_phase10_batch3_perf.py::test_perf04_sw_and_app_update_banner_preserve_unsaved_input"
+      ],
+      "remaining_work": "Run live Chromium/Playwright SW upgrade test from previous shell cache to v76 with dirty form input once browser automation is available.",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "PERF-05",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "performance",
+      "description": "Items catalog view renders all items synchronously into DOM with no pagination or input debounce",
+      "disposition": "deferred",
+      "implementation_evidence": "catalog-view.js renders all items without pagination/debounce",
+      "verification_evidence": "Deferred with PERF-01",
+      "regression_tests": [],
+      "remaining_work": "Paginate catalog view & debounce search input (Batch 4).",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "PERF-06",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "performance",
+      "description": "Redundant `breadcrumbs` and `full_path` duplicate ~43% of `/locations/tree` and ~40% of `/items/page`",
+      "disposition": "resolved",
+      "implementation_evidence": "Optional ?include_breadcrumbs=false on /api/v1/locations/tree and /api/v1/items/page (default true for backward compatibility); state.js hydrates breadcrumbs, full_path, and inherited location_photos client-side from state.locationMap.",
+      "verification_evidence": "Measured in audit/benchmarks/baseline_after_compact.json (10k initial_load raw bytes 10.43 MB -> 6.67 MB, -36%).",
+      "regression_tests": [
+        "test_phase10_batch3_perf.py::test_perf02_and_perf06_locations_tree_and_items_page_compact_mode"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "PERF-07",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "performance",
+      "description": "List and search UIs load full-resolution original photos instead of generated WebP thumbnails",
+      "disposition": "resolved",
+      "implementation_evidence": "ItemRead exposes item_thumbnail (batched single os.scandir lookup per serialize_many with fallback to item_photo); home-view, drawer-view, box-actions, grid-designer, mobile-views, utility-modals prefer thumbnails on cards while preserving originals for zoom/lightbox.",
+      "verification_evidence": "Verified thumbnail fallback test & 84x smaller thumbnail payload (414 KB orig vs 4.9 KB thumb).",
+      "regression_tests": [
+        "test_phase10_batch3_perf.py::test_perf07_item_thumbnail_exposed_with_safe_fallback"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "REL-02",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "reliability-ops",
+      "description": "Silent scheduled-backup failures and no monitoring/alerting anywhere",
+      "disposition": "resolved",
+      "implementation_evidence": "BackupService records last_error/last_error_at/consecutive_failures; exposed in GET /api/v1/system/backups and #more-modal banner",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_audit_remediation.py::test_hot_backup_cleans_tmp_on_enospc_and_records_status"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "REL-03",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "reliability-ops",
+      "description": "Foreground-only deployment (`inventory.ps1`) with no service wrapper or auto-restart",
+      "disposition": "resolved",
+      "implementation_evidence": "scripts/install_windows_task.ps1 adds optional Task Scheduler logon registration with RestartCount=5, -DryRun, safe WIMS-scoped -Uninstall, and full WindowsIdentity principal.",
+      "verification_evidence": "Verified via PowerShell -DryRun test; NOT executed against production host.",
+      "regression_tests": [
+        "test_phase10_batch3_reliability.py::test_rel03_windows_task_script_dry_run"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "REL-04",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "reliability-ops",
+      "description": "Raw `fetch()` calls bypass `api.js` timeouts (can hang indefinitely on poor Wi-Fi)",
+      "disposition": "resolved",
+      "implementation_evidence": "AbortController timeouts added to raw fetch() calls in capture-page.js, label-capture-page.js, mobile-unit-setup.js, app.js, document-studio.js, home-view.js",
+      "verification_evidence": "Verified in Batch 1/2 code review & JS checks",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "REL-05",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "reliability-ops",
+      "description": "Forward-only migrations with no down-migrations or automatic pre-migration snapshot",
+      "disposition": "resolved",
+      "implementation_evidence": "Automatic pre-migration SQLite hot backup (pre_migration_vX_to_vY_*.db) verified; README.md documents upgrade and rollback via restore_backup.py (forward-only migrations by design).",
+      "verification_evidence": "Verified in Batch 2 pytest and Batch 3 docs review.",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "REL-06",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "reliability-ops",
+      "description": "`wims.security` retains stale `RotatingFileHandler` after `LOG_DIR` changes (pollutes prod `wims.log` & risks Windows rollover lock)",
+      "disposition": "resolved",
+      "implementation_evidence": "app/core/logging_config.py propagates wims.security to wims handler",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_audit_remediation.py::test_security_logger_propagates_and_follows_log_dir_swap"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SAF-05",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "safety",
+      "description": "Unsaved-changes guard covers only 5 of 27 modals; major editing modals discard work on scrim click",
+      "disposition": "resolved",
+      "implementation_evidence": "unsaved-guard.js expanded to document-studio, photo-editor, label-scan, unit-setup, and box/move modals (with Batch 2 live fix B2-LIVE-1..3)",
+      "verification_evidence": "Verified in Node tests",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "SAF-06",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "safety",
+      "description": "Unbounded AI item list writes hundreds of crop files and unvalidated quantities",
+      "disposition": "resolved",
+      "implementation_evidence": "vision_service.py caps detected items at 200, qty at 1..1_000_000, crops at 100",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_audit_remediation.py::test_vision_parse_caps_items_qty_and_validates_schema"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SAF-08",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "safety",
+      "description": "Convert-to-Box defaults to deleting the item record without confirmation or metadata-loss warning",
+      "disposition": "resolved",
+      "implementation_evidence": "box-actions.js defaults keep_item_inside=true with metadata/audit loss warning",
+      "verification_evidence": "Verified in frontend guard test",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SAF-10",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "safety",
+      "description": "Unit Setup Wizard silently deletes previously saved boxes/items when unchecked or blanked",
+      "disposition": "resolved",
+      "implementation_evidence": "unit-setup-wizard.js confirmAction before deleting previously saved boxes/items",
+      "verification_evidence": "Verified in frontend guard test",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SEC-01",
+      "original_severity": "High",
+      "current_severity": "Medium",
+      "area": "security-privacy",
+      "description": "Broad NTFS ACL on `logs/wims.log` exposing 11,072 historical unredacted session URL tokens",
+      "disposition": "open_manual_host",
+      "implementation_evidence": "App already redacts /sessions/<token> since Nov 30; NTFS ACL & pre-Nov-30 log cleanup require host owner",
+      "verification_evidence": "Confirmed read-only in Phase 2/3 audit",
+      "regression_tests": [],
+      "remaining_work": "Manual host task: restrict NTFS ACL on logs/ to Administrators/SYSTEM/owner and archive/delete pre-Nov-30 logs/wims.log.",
+      "assigned_batch": "host-manual"
+    },
+    {
+      "id": "SEC-05",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "security-privacy",
+      "description": "QR capability sessions allow indefinite sliding TTL extension and unbounded `capture_sessions` uploads",
+      "disposition": "resolved",
+      "implementation_evidence": "CaptureSessionService MAX_PHOTOS_PER_SESSION=30; 4h absolute lifetime cap on UnitSetupService & LabelScanService",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_sec05_session_photo_cap_and_max_lifetime_cap"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "TEST-01",
+      "original_severity": "High",
+      "current_severity": "Medium",
+      "area": "tests",
+      "description": "No legacy-schema upgrade tests for migrations v1\u2192v13",
+      "disposition": "resolved",
+      "implementation_evidence": "test_legacy_populated_pre_v4_db_upgrades_to_v13 seeds populated legacy schema",
+      "verification_evidence": "Verified locally & in PR #1 CI",
+      "regression_tests": [
+        "test_audit_remediation.py::test_legacy_populated_pre_v4_db_upgrades_to_v13"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "TEST-02",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "tests",
+      "description": "Bare `pytest` pollutes production `logs/wims.log` via unswapped `wims.security` handler (O1 confirmed)",
+      "disposition": "resolved",
+      "implementation_evidence": "tests/conftest.py sets isolated DATA_DIR/LOG_DIR pre-import and logging_config.py propagates wims.security",
+      "verification_evidence": "Verified in pytest & prod log SHA-256 unchanged",
+      "regression_tests": [
+        "test_audit_remediation.py::test_security_logger_propagates_and_follows_log_dir_swap"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "TEST-03",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "tests",
+      "description": "No real-browser E2E tests; 8/37 JS modules not directly executed in Node",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Direct Node 22 load/smoke execution added for all 8 previously unexecuted JS modules (photo-compress, theme-init, icons, capture-page, label-capture-page, mobile-unit-setup, document-studio, unit-setup-wizard); vacuous inline-handler check in test_regression.py replaced with strict zero-inline assert.",
+      "verification_evidence": "Node tests pass locally; real Chromium browser E2E was BLOCKED by missing Chrome remote debugging approval (DevToolsActivePort / 403).",
+      "regression_tests": [
+        "test_phase10_batch3_frontend_modules.py::test_test03_photo_compress_theme_init_and_icons_in_node",
+        "test_phase10_batch3_frontend_modules.py::test_test03_standalone_and_wizard_js_modules_load_cleanly_in_node"
+      ],
+      "remaining_work": "Run real Chromium/Playwright E2E walkthrough once Chrome remote debugging or Playwright is available.",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "TEST-04",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "tests",
+      "description": "CI installs unpinned `requirements.txt`, skips lockfile/`mypy`/Node setup, and drifts from `pyproject.toml` (O2 confirmed)",
+      "disposition": "resolved",
+      "implementation_evidence": ".github/workflows/ci.yml installs requirements.lock, runs ruff, mypy, Node 22 checks, pytest, pip-audit",
+      "verification_evidence": "Confirmed green in PR #1 CI run 52985987582 (368 passed, 1 skipped)",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "TEST-05",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "tests",
+      "description": "Operational runtime paths untested (`_auto_backup_loop`, restore-and-boot, `get_db`, `tls.py`, `run.py`)",
+      "disposition": "resolved",
+      "implementation_evidence": "Added tests for get_db() commit/rollback, tls.py cert gen/reuse/SAN regen, end-to-end restore-and-boot create_app(), _auto_backup_loop lifespan execution (with threading.Event), and run.py busy-port pre-bind check.",
+      "verification_evidence": "All 5 operational runtime tests pass.",
+      "regression_tests": [
+        "test_phase10_batch3_reliability.py::test_test05_get_db_commits_and_rolls_back_on_error",
+        "test_phase10_batch3_reliability.py::test_test05_tls_cert_generation_reuse_and_san_regeneration",
+        "test_phase10_batch3_reliability.py::test_test05_restore_and_boot_create_app",
+        "test_phase10_batch3_reliability.py::test_test05_auto_backup_loop_invoked_on_lifespan",
+        "test_phase10_batch3_reliability.py::test_test05_run_prebind_check_detects_busy_port"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "TEST-06",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "tests",
+      "description": "Lower coverage in scanner, bundle, vision, label-scan OCR, and scanned-PDF services (54%\u201383%)",
+      "disposition": "resolved",
+      "implementation_evidence": "Added mocked tests for RapidOCR crop/tiled, vision PDF Gemini 500 fallback, item_bundle Gemini/OpenAI 500 errors, and document_workflow scanned-PDF typesetting (enhance_first=False and True).",
+      "verification_evidence": "All branch tests pass.",
+      "regression_tests": [
+        "test_phase10_batch3_reliability.py::test_test06_label_scan_rapidocr_crop_and_tiled",
+        "test_phase10_batch3_reliability.py::test_test06_vision_pdf_and_bundle_cloud_error_branches",
+        "test_phase10_batch3_reliability.py::test_test06_document_workflow_scanned_pdf_typeset"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "UX-04",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "usability-a11y",
+      "description": "Status pills in `capture.html` and `label-capture.html` fail WCAG AA contrast (WCAG 1.4.3)",
+      "disposition": "resolved",
+      "implementation_evidence": "capture.html & label-capture.html status pill colors upgraded to WCAG AA contrast",
+      "verification_evidence": "Verified in PR/Batch 1 a11y checks",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "UX-05",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "usability-a11y",
+      "description": "Interactive controls smaller than 24\u00d724 CSS px (WCAG 2.5.8)",
+      "disposition": "needs_verification",
+      "implementation_evidence": "app.css enlarged hit targets >=24x24px (>=28-32px coarse pointer)",
+      "verification_evidence": "Static/Node verified in Batch 2; awaiting Chromium runtime measurement",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+      ],
+      "remaining_work": "Verify rendered bounding-box dimensions in Chromium (Batch 3).",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "UX-06",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "usability-a11y",
+      "description": "`label-capture.html` lacks `prefers-reduced-motion` and `:focus-visible` rules (WCAG 2.3.3, 2.4.7)",
+      "disposition": "resolved",
+      "implementation_evidence": "label-capture.html added :focus-visible and prefers-reduced-motion rules",
+      "verification_evidence": "Verified in frontend a11y check",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "UX-07",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "usability-a11y",
+      "description": "Pointer-drag-only crop, split compare, pan, and quad handles in Document Studio (WCAG 2.5.7, 2.1.1)",
+      "disposition": "needs_verification",
+      "implementation_evidence": "document-studio.js Arrow/Shift+Arrow crop, compare slider, Arrow pan, 4-tap/Arrow quad controls",
+      "verification_evidence": "Node verified in Batch 2; awaiting Chromium keyboard walkthrough",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+      ],
+      "remaining_work": "Verify Document Studio keyboard controls in Chromium (Batch 3).",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "UX-08",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "usability-a11y",
+      "description": "Invalid `role=\"tablist\"` pagination in Home view and incomplete arrow-key nav on menus/tabs (WCAG 4.1.2, 2.1.1)",
+      "disposition": "needs_verification",
+      "implementation_evidence": "home-view.js <nav> pagination with aria-current; a11y.js Arrow/Home/End/Escape menu & tablist nav",
+      "verification_evidence": "Node verified in Batch 2; awaiting Chromium keyboard walkthrough",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+      ],
+      "remaining_work": "Verify pagination semantics and menu/tab arrow-key nav in Chromium (Batch 3).",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "UX-09",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "usability-a11y",
+      "description": "Missing `<h1>` / skipped heading levels on desktop Home and Catalog views (WCAG 1.3.1)",
+      "disposition": "needs_verification",
+      "implementation_evidence": "home-view.js & catalog-view.js <h1 class=\"sr-only\"> and fixed heading levels",
+      "verification_evidence": "Node verified in Batch 2; awaiting Chromium heading tree check",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+      ],
+      "remaining_work": "Verify accessible heading hierarchy in Chromium (Batch 3).",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "UX-10",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "usability-a11y",
+      "description": "Modals lack `autofocus` (focus lands on `\u00d7` close) and nested modal close jumps to `focusables[0]` (WCAG 2.4.3)",
+      "disposition": "resolved",
+      "implementation_evidence": "index.html autofocus safe targets & a11y.js nested modal opener focus restoration",
+      "verification_evidence": "Verified in frontend a11y check",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "UX-11",
+      "original_severity": "Medium",
+      "current_severity": "Medium",
+      "area": "usability-a11y",
+      "description": "Error toasts auto-dismiss after 7s with no pause on hover or focus (WCAG 2.2.1)",
+      "disposition": "resolved",
+      "implementation_evidence": "dom.js pauses error toast auto-dismiss timer on pointerenter/focusin",
+      "verification_evidence": "Verified in frontend a11y check",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "DI-06",
+      "original_severity": "Medium",
+      "current_severity": "Low",
+      "area": "data-integrity",
+      "description": "Service-layer `db.commit()` calls break transaction boundaries and cause partial commits",
+      "disposition": "resolved",
+      "implementation_evidence": "Zero db.commit() calls remain in app/services/ and capture_session_service uses db.begin_nested(); location_service, label_scan_service, auth_session_service, unit_setup_service flush and leave commit to caller.",
+      "verification_evidence": "Verified via TDD tests, fault-injection rollback, and Independent Reviewer A (no remaining commit/rollback leaks).",
+      "regression_tests": [
+        "test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes",
+        "test_phase10_batch3_data_integrity.py::test_di06_fault_injection_rollback_preserves_consistency",
+        "test_phase10_batch3_data_integrity.py::test_di06_register_user_locked_isolated_from_caller_tx"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "DI-07",
+      "original_severity": "Medium",
+      "current_severity": "Low",
+      "area": "data-integrity",
+      "description": "Process-local locks and anchor-only unique index allow overlapping grid slots across processes",
+      "disposition": "resolved",
+      "implementation_evidence": "app/core/database.py acquire_write_lock() uses BEGIN IMMEDIATE on file-backed SQLite (translating sqlite3.OperationalError to SQLAlchemy OperationalError for HTTP 503) and unified hashtextextended('wims_location_tree', 0) advisory lock on PostgreSQL; supports Session(bind=conn).",
+      "verification_evidence": "Verified by 2-process overlapping-slot race test and busy-timeout translation test.",
+      "regression_tests": [
+        "test_phase10_batch3_data_integrity.py::test_di07_cross_process_overlapping_grid_slots_blocked",
+        "test_phase10_batch3_data_integrity.py::test_di07_acquire_write_lock_supports_connection_bind_and_translates_busy"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "DI-08",
+      "original_severity": "Medium",
+      "current_severity": "Low",
+      "area": "data-integrity",
+      "description": "Migration v7 silently skips creating `uq_locations_parent_grid_pos` if legacy duplicates exist",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "app/db/migrations.py logs WARNING when uq_locations_parent_grid_pos is skipped or missing",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening"
+      ],
+      "remaining_work": "Optional enhancement: surface missing-index flag in /api/v1/health.",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "DI-10",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "data-integrity",
+      "description": "Session tables lack foreign keys to `locations`, leaving dangling IDs after deletion",
+      "disposition": "resolved",
+      "implementation_evidence": "app/models/session.py adds FKs to locations (SET NULL / CASCADE); migration v14 rebuilds tables on SQLite with dangling-row cleanup/logging and idempotently adds missing FKs on PostgreSQL.",
+      "verification_evidence": "Verified on fresh DB and upgraded populated v13 DB with dangling refs.",
+      "regression_tests": [
+        "test_phase10_batch3_data_integrity.py::test_di10_session_tables_enforce_foreign_keys_fresh_and_v13_upgrade"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "DI-11",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "data-integrity",
+      "description": "SQLite drops non-UTC timezone offsets on write and mixes ISO `+00:00` with space-separated naive timestamps",
+      "disposition": "resolved",
+      "implementation_evidence": "app/core/database.py UTCDateTimeType normalizes aware datetimes to canonical naive UTC on SQLite and tz-aware on PostgreSQL; migration v14 normalizes all non-canonical timestamp strings (including negative offsets and missing microseconds) via NOT GLOB.",
+      "verification_evidence": "Verified for +05:30, -08:00, Z, and missing fractional seconds in SQLite sorting & reads.",
+      "regression_tests": [
+        "test_phase10_batch3_data_integrity.py::test_di11_utc_datetime_normalizes_non_utc_offsets_and_sorts_canonically",
+        "test_phase10_batch3_data_integrity.py::test_di11_v14_normalizes_negative_offsets_and_missing_microseconds"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "DI-12",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "data-integrity",
+      "description": "No DB-level `CHECK` constraints, plus minor API validation gaps",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Unpaired grid coords rejected even with parent_id=None; foreign slot.id rejected in save_grid_layout",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening"
+      ],
+      "remaining_work": "Optional DB hardening: SQLite CHECK constraints via batch rebuild (Batch 4).",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "DOC-07",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "documentation",
+      "description": "`AGENTS.md` has stale counts, missing files, and binding rules contradicting Tailscale hardening",
+      "disposition": "resolved",
+      "implementation_evidence": "AGENTS.md synced (18 services, no hardcoded stale test count, HOST=127.0.0.1 behind Tailscale, synchronous Depends(get_db, scope='function'), UUID filenames).",
+      "verification_evidence": "Verified against live codebase by Reviewer D.",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "DOC-08",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "documentation",
+      "description": "`CODE_AUDIT.md`, `SECURITY_PUBLIC_LAUNCH.md`, and `TODO.md` contain inaccurate or drifted claims",
+      "disposition": "resolved",
+      "implementation_evidence": "CODE_AUDIT.md marked as dated historical snapshot; SECURITY_PUBLIC_LAUNCH.md updated to reflect auth-gated /uploads/ and full CI checks.",
+      "verification_evidence": "Verified in Batch 3.",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "DOC-09",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "documentation",
+      "description": "`README.md` omits newer config options, Linux/macOS commands, and default `HTTPS_ENABLED=true`; `inventory.ps1` hardcodes port `8000`",
+      "disposition": "resolved",
+      "implementation_evidence": "README.md updated with Linux/macOS bash Quick Start, requirements.lock, HTTPS_ENABLED=true default, full config key references, ruff restore_backup.py, and mypy app.",
+      "verification_evidence": "Verified in Batch 3.",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "DOC-10",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "documentation",
+      "description": "`run.py` startup banner prints LAN IP URLs even when bound strictly to `127.0.0.1`",
+      "disposition": "resolved",
+      "implementation_evidence": "run.py prints accurate loopback-only banner when bound to 127.0.0.1",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_rel09_and_doc10_runner_port_precheck_and_loopback_banner"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "ARCH-07",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "modularity-architecture",
+      "description": "Cross-module private (`_*`) imports and duplicated small Python helpers",
+      "disposition": "deferred",
+      "implementation_evidence": "Cross-module _* imports and duplicated _as_utc/_db_ts helpers remain",
+      "verification_evidence": "",
+      "regression_tests": [],
+      "remaining_work": "Consolidate helpers in Batch 4.",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "ARCH-08",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "modularity-architecture",
+      "description": "Duplicated companion JS utilities, raw `fetch()` calls, and parallel mobile/desktop view code",
+      "disposition": "deferred",
+      "implementation_evidence": "Duplicated companion JS utilities remain",
+      "verification_evidence": "",
+      "regression_tests": [],
+      "remaining_work": "Share utilities across handoff pages in Batch 4.",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "ARCH-09",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "modularity-architecture",
+      "description": "`window` namespace pollution (350 globals exposed by `app.js`)",
+      "disposition": "deferred",
+      "implementation_evidence": "window namespace still exposes APP_ACTIONS",
+      "verification_evidence": "",
+      "regression_tests": [],
+      "remaining_work": "Remove unnecessary window globals in Batch 4.",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "ARCH-10",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "modularity-architecture",
+      "description": "Minor dead code across Python, JS, and CSS",
+      "disposition": "deferred",
+      "implementation_evidence": "Minor unused helpers/exports/CSS remain",
+      "verification_evidence": "",
+      "regression_tests": [],
+      "remaining_work": "Prune verified dead code in Batch 4.",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "PERF-08",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "performance",
+      "description": "Query/index hygiene: redundant and unused indexes, per-page `COUNT(*)`, missing sort composite indexes",
+      "disposition": "deferred",
+      "implementation_evidence": "Redundant indexes, per-page COUNT(*), OR cursor scan remain",
+      "verification_evidence": "",
+      "regression_tests": [],
+      "remaining_work": "Index hygiene & row-value cursor seek in Batch 4.",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "PERF-09",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "performance",
+      "description": "Unnecessary threadpool hops on auth middleware and aggressive polling intervals",
+      "disposition": "deferred",
+      "implementation_evidence": "Unnecessary to_thread hops on PIN middleware & fast poll intervals remain",
+      "verification_evidence": "",
+      "regression_tests": [],
+      "remaining_work": "Optimize PIN middleware & polling backoff in Batch 4.",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "REL-07",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "reliability-ops",
+      "description": "`run.py` omits `timeout_graceful_shutdown`",
+      "disposition": "resolved",
+      "implementation_evidence": "run.py passes timeout_graceful_shutdown=15",
+      "verification_evidence": "Verified in code",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_rel09_and_doc10_runner_port_precheck_and_loopback_banner"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "REL-08",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "reliability-ops",
+      "description": "`/api/v1/health` only probes `UPLOAD_DIR` root and accepts `schema_ver >= 1`; 10s positive cache delays failure detection",
+      "disposition": "resolved",
+      "implementation_evidence": "app/api/system.py /health checks LATEST_SCHEMA_VERSION & all upload subdirs with 5s TTL",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_rel08_health_checks_latest_schema_version_and_upload_subdirs"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "REL-09",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "reliability-ops",
+      "description": "Startup runs migrations and logs \"startup complete / clean exit\" before port bind fails",
+      "disposition": "resolved",
+      "implementation_evidence": "run.py TCP pre-bind check runs before lifespan migrations",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_rel09_and_doc10_runner_port_precheck_and_loopback_banner"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "REL-10",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "reliability-ops",
+      "description": "`_cross_process_migration_lock` conflates wait timeout with stale-lock eviction",
+      "disposition": "resolved",
+      "implementation_evidence": "migrations.py dead-PID eviction & separate stale_lock_seconds=300.0",
+      "verification_evidence": "Verified locally & in PR #1 CI (after sys.platform mypy fix)",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_rel10_migration_lock_preserves_live_pid_and_evicts_dead_pid"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "REL-11",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "reliability-ops",
+      "description": "No HTTP retry/backoff on transient outbound errors; `search/photo` masks Ollama 500/timeout as `has_vision_api: false`",
+      "disposition": "resolved",
+      "implementation_evidence": "search/photo surfaces vision_error via ContextVar + toast; image_lookup_service retries 502/503/504/TransportError",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_rel11_photo_search_surfaces_vision_error_and_lookup_retries"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "SAF-07",
+      "original_severity": "Medium",
+      "current_severity": "Low",
+      "area": "safety",
+      "description": "Hot backup leaks `.tmp` file on `ENOSPC`; photo upload reports disk-full as HTTP 400",
+      "disposition": "resolved",
+      "implementation_evidence": "backup.py unlinks .tmp on ENOSPC; all 5 photo_service writers return HTTP 507 on ENOSPC",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_audit_remediation.py::test_hot_backup_cleans_tmp_on_enospc_and_records_status",
+        "test_audit_remediation.py::test_photo_upload_returns_507_on_enospc",
+        "test_phase10_batch2.py::test_b1_3_enospc_returns_507_across_all_photo_service_writers"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SAF-09",
+      "original_severity": "Medium",
+      "current_severity": "Low",
+      "area": "safety",
+      "description": "No privacy disclosure that photos/PDFs leave the host when cloud AI is used",
+      "disposition": "resolved",
+      "implementation_evidence": "Explicit cloud AI off-host upload privacy labels & notes across all 3 modals",
+      "verification_evidence": "Verified in Node test",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "SAF-11",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "safety",
+      "description": "Malformed/wrong-schema and truncated Ollama responses reported as `status=\"success\"`",
+      "disposition": "resolved",
+      "implementation_evidence": "vision_service validates raw_items list, reuses _extract_provider_text, and warns on partial JSON truncation",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_audit_remediation.py::test_vision_parse_caps_items_qty_and_validates_schema",
+        "test_phase10_batch2.py::test_di08_di12_rel05_and_saf11_hardening"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "SAF-12",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "safety",
+      "description": "Backup pruning applies `max_keep` separately to `.db` and `.zip`; full zip not re-verified",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "backup.py verifies written zip via zipfile.testzip() before atomic replace",
+      "verification_evidence": "Verified in backup roundtrip test",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_b1_2_populated_full_backup_and_restore_roundtrip"
+      ],
+      "remaining_work": "Optional: clarify or unify per-type (.db vs .zip) retention pruning.",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SAF-13",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "safety",
+      "description": "Phone handoff expiry & error-recovery edge cases",
+      "disposition": "resolved",
+      "implementation_evidence": "Removed cross-workflow redirect from label-capture-page.js; Retry buttons & 404/410 session-expiry handling",
+      "verification_evidence": "Verified in Batch 2 frontend tests",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "SAF-14",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "safety",
+      "description": "Service worker offline shell has no stale/offline indicator and activates immediately",
+      "disposition": "resolved",
+      "implementation_evidence": "Accessible #offline-banner added across all 4 HTML pages",
+      "verification_evidence": "Verified in Batch 2 frontend tests; SW upgrade coherence improved further in Batch 3 (PERF-04)",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "SEC-03",
+      "original_severity": "Medium",
+      "current_severity": "Low",
+      "area": "security-privacy",
+      "description": "Loopback proxy header trust allows rate-limit spoofing from loopback and mixes XFP/XFF hop semantics",
+      "disposition": "resolved",
+      "implementation_evidence": "app/core/security.py validates proxy IPs via ipaddress (rejects %zone, unwraps IPv4-mapped IPv6), parses multi-line XFF/XFP via getlist() taking last hop, adds x-real-ip to _PROXY_FORWARD_HEADERS, and does not fall through from invalid XFF to X-Real-IP.",
+      "verification_evidence": "Verified by security unit tests and Independent Reviewer B.",
+      "regression_tests": [
+        "test_phase10_batch3_security.py::test_sec03_proxy_ip_validation_and_xfp_last_hop"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "SEC-04",
+      "original_severity": "Medium",
+      "current_severity": "Low",
+      "area": "security-privacy",
+      "description": "Non-ASCII PIN triggers unhandled HTTP 500 in `verify_pin`",
+      "disposition": "resolved",
+      "implementation_evidence": "security.py encodes PIN candidates as UTF-8 bytes before compare_digest()",
+      "verification_evidence": "Verified in pytest",
+      "regression_tests": [
+        "test_audit_remediation.py::test_non_ascii_pin_returns_401_not_500"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SEC-06",
+      "original_severity": "Medium",
+      "current_severity": "Low",
+      "area": "security-privacy",
+      "description": "Accounts mode has no per-user ownership or write RBAC (TB8)",
+      "disposition": "deferred",
+      "implementation_evidence": "Multi-tenant per-user ownership & write RBAC (dormant in PIN mode)",
+      "verification_evidence": "Intentionally deferred until public SaaS launch",
+      "regression_tests": [],
+      "remaining_work": "Multi-tenant SaaS ownership/RBAC explicitly deferred.",
+      "assigned_batch": "saas-deferred"
+    },
+    {
+      "id": "SEC-07",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "security-privacy",
+      "description": "CSRF guard allows missing `Origin`+`Sec-Fetch-Site` and `Sec-Fetch-Site: same-site` without `Origin`",
+      "disposition": "resolved",
+      "implementation_evidence": "app/core/security.py rejects cookie-authenticated mutations without Origin unless Sec-Fetch-Site == 'same-origin' (blocks missing headers, same-site, and none).",
+      "verification_evidence": "Verified across CSRF unit tests and full auth/unit-setup regression suite.",
+      "regression_tests": [
+        "test_phase10_batch3_security.py::test_sec07_csrf_cookie_mutation_requires_origin_or_same_origin"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "SEC-08",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "security-privacy",
+      "description": "Rate-limit gaps (44/86 ops uncovered) and `logout` shares the `auth` brute-force bucket",
+      "disposition": "resolved",
+      "implementation_evidence": "Tiered rate limits in app/core/config.py & rate_limit.py (backup_download=20, auth_session=30, qr=240, preview=120, api_write=300, api_read=600, health exempt) plus LRU-style capacity eviction.",
+      "verification_evidence": "Verified 85/86 OpenAPI operations covered (only /api/v1/health exempt) plus 429/Retry-After recovery.",
+      "regression_tests": [
+        "test_audit_remediation.py::test_logout_does_not_consume_login_rate_limit",
+        "test_phase10_batch3_security.py::test_sec08_all_openapi_ops_covered_except_health_and_enforcement"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "SEC-09",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "security-privacy",
+      "description": "Missing CSP on `/docs`/`/redoc`, no HSTS, `Host` exemption on `network-info`, broad `*.ts.net` trust",
+      "disposition": "resolved",
+      "implementation_evidence": "CSP added on /docs & /redoc, HSTS (max-age=31536000) emitted on effective HTTPS, Host exemption removed from /api/v1/locations/network-info, and *.ts.net pinned whenever PUBLIC_BASE_URL is configured.",
+      "verification_evidence": "Verified by pytest security suite and Independent Reviewer B.",
+      "regression_tests": [
+        "test_phase10_batch3_security.py::test_sec09_docs_csp_hsts_network_info_host_and_tsnet_pinning"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "TEST-07",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "tests",
+      "description": "Blanket `DeprecationWarning` filter masks 4 Starlette `cookies=` warnings; SSRF test leaks a socket",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Leaked HTTP server socket closed in test_tier2_security_hardening.py.",
+      "verification_evidence": "Socket warning cleared; blanket ignore::DeprecationWarning remains in pytest.ini (flagged by Reviewer D).",
+      "regression_tests": [],
+      "remaining_work": "Remove blanket ignore::DeprecationWarning in pytest.ini and migrate remaining per-request cookies= calls in tests.",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "TEST-08",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "tests",
+      "description": "Suite maintainability & speed: 5,115-line `test_regression.py`, duplicated `node --check`, sparse concurrency tests",
+      "disposition": "partially_resolved",
+      "implementation_evidence": "Registered @pytest.mark.slow in pytest.ini, added consolidated JS syntax check over all 37 JS modules + sw.js, and added threaded WAL concurrent session revocation + item update test with state assertions.",
+      "verification_evidence": "Tests pass; splitting 5,100-line test_regression.py and removing duplicated node --check loops in older test files deferred to Batch 4.",
+      "regression_tests": [
+        "test_phase10_batch3_reliability.py::test_test08_all_js_modules_pass_node_syntax_check",
+        "test_phase10_batch3_reliability.py::test_test08_wal_concurrent_session_revocation_and_item_updates"
+      ],
+      "remaining_work": "Split test_regression.py by domain and remove redundant node --check loops in older test files (Batch 4).",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "UX-12",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "usability-a11y",
+      "description": "Undo stack polluted when Grid Designer combine/swap fails validation",
+      "disposition": "resolved",
+      "implementation_evidence": "grid-designer.js moved pushDesignerHistory() below validation checks",
+      "verification_evidence": "Verified in frontend guard test",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "UX-13",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "usability-a11y",
+      "description": "Icon-only Grid Designer scan button uses `title` only, no `aria-label` (WCAG 4.1.2)",
+      "disposition": "resolved",
+      "implementation_evidence": "grid-designer.js scan button added aria-label=\"Scan photo with AI\"",
+      "verification_evidence": "Verified in frontend guard test",
+      "regression_tests": [
+        "test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-1"
+    },
+    {
+      "id": "UX-14",
+      "original_severity": "Low",
+      "current_severity": "Low",
+      "area": "usability-a11y",
+      "description": "Clipboard copy fallback uses native `window.prompt()`",
+      "disposition": "resolved",
+      "implementation_evidence": "rapid-entry-modal.js replaced window.prompt() clipboard fallback with select + toast",
+      "verification_evidence": "Verified in Node test",
+      "regression_tests": [
+        "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-2"
+    },
+    {
+      "id": "DI-13",
+      "original_severity": "Info",
+      "current_severity": "Info",
+      "area": "data-integrity",
+      "description": "`_migration_001_initial_schema` uses live ORM metadata instead of frozen DDL",
+      "disposition": "informational",
+      "implementation_evidence": "_migration_001_initial_schema uses Base.metadata.create_all; authentic populated legacy upgrade fixtures (pre-v4 and v13) cover real schema upgrades.",
+      "verification_evidence": "Reviewed in Batch 3; no rewrite needed.",
+      "regression_tests": [
+        "test_audit_remediation.py::test_legacy_populated_pre_v4_db_upgrades_to_v13",
+        "test_phase10_batch3_data_integrity.py::test_di10_session_tables_enforce_foreign_keys_fresh_and_v13_upgrade"
+      ],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "DOC-11",
+      "original_severity": "Info",
+      "current_severity": "Info",
+      "area": "documentation",
+      "description": "Sparse docstrings in large backend/frontend modules despite good inline comment signal",
+      "disposition": "informational",
+      "implementation_evidence": "Sparse docstrings in large modules despite strong inline comments",
+      "verification_evidence": "Informational maintainability observation",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "ARCH-11",
+      "original_severity": "Info",
+      "current_severity": "Info",
+      "area": "modularity-architecture",
+      "description": "Compatibility barrel modules (`views.js`, `modals.js`) used only by `app.js`",
+      "disposition": "informational",
+      "implementation_evidence": "Compatibility barrel modules views.js and modals.js used only by app.js",
+      "verification_evidence": "Informational architecture note",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-4"
+    },
+    {
+      "id": "PERF-10",
+      "original_severity": "Info",
+      "current_severity": "Info",
+      "area": "performance",
+      "description": "Memory footprint (RSS) and SQLite WAL lock behavior under 10x load",
+      "disposition": "informational",
+      "implementation_evidence": "Bounded RSS & SQLite WAL concurrency verified in Phase 2 audit; benchmark harness committed in scripts/benchmark_wims.py (100/1k/10k).",
+      "verification_evidence": "Re-benchmarked in audit/benchmarks/baseline_{before,after,after_compact}.json.",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "REL-12",
+      "original_severity": "Info",
+      "current_severity": "Info",
+      "area": "reliability-ops",
+      "description": "Positive reliability behaviors confirmed",
+      "disposition": "informational",
+      "implementation_evidence": "Positive reliability behaviors verified (crash recovery, boot retry, circuit breaker, bounded limiter)",
+      "verification_evidence": "Confirmed in Phase 2 audit",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "baseline"
+    },
+    {
+      "id": "SAF-15",
+      "original_severity": "Info",
+      "current_severity": "Info",
+      "area": "safety",
+      "description": "Orphan cleanup endpoints have safe defaults but no UI surface",
+      "disposition": "informational",
+      "implementation_evidence": "Orphan cleanup endpoints (dry_run=true default, empty-DB refusal, active-session protection) documented in README.md ops runbook.",
+      "verification_evidence": "Reviewed in Batch 3.",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "SEC-10",
+      "original_severity": "Info",
+      "current_severity": "Info",
+      "area": "security-privacy",
+      "description": "`pillow 13.0.0` flagged for `CVE-2026-137940` (no fix version yet; `ImageMath` unused)",
+      "disposition": "informational",
+      "implementation_evidence": "pillow 13.0.0 pinned in requirements.lock; CVE-2026-137940 (ImageMath DIV_I/MOD_I) verified unreachable across app/, scripts/, and runtime dependencies.",
+      "verification_evidence": "PyPI checked 2026-12-31: latest published pillow is still 13.0.0 (13.1.0 not yet released); CI pip-audit ignores only CVE-2026-137940.",
+      "regression_tests": [],
+      "remaining_work": "Upgrade pillow once >=13.1.0 is published on PyPI.",
+      "assigned_batch": "batch-3"
+    },
+    {
+      "id": "TEST-09",
+      "original_severity": "Info",
+      "current_severity": "Info",
+      "area": "tests",
+      "description": "Hardcoded test-file count drift in `AGENTS.md`; untracked PR 5A/5B tests",
+      "disposition": "informational",
+      "implementation_evidence": "Removed stale hardcoded test-file count from AGENTS.md; PR 5A/5B tests are committed.",
+      "verification_evidence": "Verified by Reviewer D.",
+      "regression_tests": [],
+      "remaining_work": "",
+      "assigned_batch": "batch-3"
+    }
+  ],
+  "summary": {
+    "total": 105,
+    "by_disposition": {
+      "resolved": 61,
+      "partially_resolved": 16,
+      "open_engineering": 0,
+      "open_manual_host": 1,
+      "needs_verification": 4,
+      "deferred": 15,
+      "informational": 8
+    },
+    "by_current_severity": {
+      "Critical": 0,
+      "High": 16,
+      "Medium": 43,
+      "Low": 38,
+      "Info": 8
+    },
+    "open_or_pending_by_severity": {
+      "Critical": 0,
+      "High": 7,
+      "Medium": 17,
+      "Low": 12,
+      "Info": 0
+    },
+    "by_batch": {
+      "baseline": 1,
+      "batch-1": 38,
+      "batch-2": 22,
+      "batch-3": 26,
+      "batch-4": 16,
+      "host-manual": 1,
+      "saas-deferred": 1
+    },
+    "by_area": {
+      "data-integrity": 13,
+      "documentation": 11,
+      "modularity-architecture": 11,
+      "performance": 10,
+      "reliability-ops": 12,
+      "safety": 15,
+      "security-privacy": 10,
+      "tests": 9,
+      "usability-a11y": 14
+    }
+  }
+}

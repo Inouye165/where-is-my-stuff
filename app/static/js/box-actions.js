@@ -63,7 +63,7 @@ export function openConvertItemToBoxModal(itemId) {
   if (keepEl) keepEl.checked = true;
 
   if (previewEl) {
-    const thumb = sanitizePhotoUrl(item.item_photo || '');
+    const thumb = sanitizePhotoUrl(item.item_thumbnail || item.item_photo || '');
     const hier = getLocationHierarchy(item.location_id);
     previewEl.innerHTML = `
       ${thumb ? `<img class="convert-box-preview-img" src="${escapeHtml(thumb)}" alt="${escapeHtml(item.name)}">` : ''}

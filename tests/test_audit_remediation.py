@@ -439,11 +439,12 @@ def test_legacy_populated_pre_v4_db_upgrades_to_v13(tmp_path):
     conn.commit()
     conn.close()
 
+    from app.db.migrations import LATEST_SCHEMA_VERSION
     eng = create_engine(f"sqlite:///{legacy_db.as_posix()}")
     ver = run_migrations(eng)
-    assert ver == 13
+    assert ver == LATEST_SCHEMA_VERSION
     # Idempotent re-run
-    assert run_migrations(eng) == 13
+    assert run_migrations(eng) == LATEST_SCHEMA_VERSION
 
     with eng.connect() as c:
         items = c.execute(text("SELECT name, quantity FROM items")).fetchall()

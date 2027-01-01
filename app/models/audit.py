@@ -1,8 +1,8 @@
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from app.core.database import Base, utc_now
+from app.core.database import Base, UTCDateTimeType, utc_now
 
 if TYPE_CHECKING:
     from app.models.item import Item
@@ -22,7 +22,7 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(50), nullable=False)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     recorded_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, nullable=False, index=True
+        UTCDateTimeType(), default=utc_now, nullable=False, index=True
     )
 
     item: Mapped["Item"] = relationship("Item", back_populates="audit_logs")

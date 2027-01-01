@@ -724,7 +724,8 @@ def test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node():
         ("label-capture.html", label_html),
     ):
         assert 'id="offline-banner"' in html, f"{name} missing #offline-banner"
-    assert "wims-shell-v75" in sw_js
+    sw_ver_match = re.search(r"wims-shell-v(\d+)", sw_js)
+    assert sw_ver_match and int(sw_ver_match.group(1)) >= 75
     assert not re.search(r'data-action="closeModal"\s+data-args=\'\[[^\]]*,\s*true\s*\]\'', index_html), (
         "Found closeModal button bypassing unsaved-changes guard with force=true"
     )

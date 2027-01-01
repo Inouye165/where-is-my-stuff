@@ -3,7 +3,7 @@ from pathlib import Path
 import threading
 import time
 import uuid
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -85,7 +85,10 @@ def _check_uploads_writable_cached() -> bool:
 
 
 @router.get("/health", response_model=HealthResponse)
-def health_check(db: Session = Depends(get_db, scope="function")) -> HealthResponse | JSONResponse:
+def health_check(
+    request: Request,
+    db: Session = Depends(get_db, scope="function"),
+) -> HealthResponse | JSONResponse:
     db.execute(text("SELECT 1"))
     bind = db.get_bind()
     schema_ver = get_current_schema_version(bind)
@@ -98,6 +101,7 @@ def health_check(db: Session = Depends(get_db, scope="function")) -> HealthRespo
         uploads_writable=uploads_ok,
         schema_version=schema_ver,
         expected_schema_version=LATEST_SCHEMA_VERSION,
+        asset_version=getattr(request.app.state, "asset_version", None),
     )
     if overall != "healthy":
         return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=payload.model_dump())

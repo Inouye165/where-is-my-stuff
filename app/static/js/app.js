@@ -33,7 +33,7 @@ import {
   resolveConfirmModal,
   showToast
 } from './dom.js';
-import { closeScanAbortOnScrim, initUnsavedGuard, resolveScanAbortPrompt, resolveUnsavedPrompt } from './unsaved-guard.js';
+import { closeScanAbortOnScrim, hasAnyUnsavedChanges, initUnsavedGuard, resolveScanAbortPrompt, resolveUnsavedPrompt } from './unsaved-guard.js';
 import { closeUnitSetupWizard, launchMobileUnitSetup, openExistingUnitCaptureWizard, openUnitSetupWizard } from './unit-setup-wizard.js';
 import { closeLabelScanModal, openLabelScanModal } from './label-scan.js';
 import { openConvertItemToBoxModal, openMoveBoxModal, submitConvertItemToBox, submitMoveBox } from './box-actions.js';
@@ -714,11 +714,74 @@ export function openAppPopupWindow() {
   }
 }
 
+let userApprovedSwReload = false;
+
+function showSwUpdateBanner(waitingWorker) {
+  if (typeof document === 'undefined' || document.getElementById('sw-update-banner')) return;
+  const banner = document.createElement('div');
+  banner.id = 'sw-update-banner';
+  banner.setAttribute('role', 'status');
+  banner.setAttribute('aria-live', 'polite');
+  banner.style.cssText = 'position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);z-index:9999;background:#1e293b;color:#f8fafc;padding:0.65rem 1rem;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,0.3);display:flex;align-items:center;gap:0.75rem;font-size:0.875rem;max-width:calc(100vw - 2rem);';
+  const msg = document.createElement('span');
+  msg.textContent = 'App update ready — save your changes, then reload.';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-primary btn-xs';
+  btn.textContent = 'Reload';
+  btn.addEventListener('click', () => {
+    userApprovedSwReload = true;
+    if (waitingWorker) {
+      waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+  });
+  banner.appendChild(msg);
+  banner.appendChild(btn);
+  document.body.appendChild(banner);
+}
+
+function handleWaitingServiceWorker(waitingWorker) {
+  if (!waitingWorker) return;
+  if (typeof hasAnyUnsavedChanges === 'function' && hasAnyUnsavedChanges()) {
+    showSwUpdateBanner(waitingWorker);
+    return;
+  }
+  waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+}
+
 function initPwaAndWindowModes() {
   if (typeof window === 'undefined') return;
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(() => { });
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let refreshingForSw = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || refreshingForSw) return;
+      if (!userApprovedSwReload && typeof hasAnyUnsavedChanges === 'function' && hasAnyUnsavedChanges()) {
+        showSwUpdateBanner(null);
+        return;
+      }
+      refreshingForSw = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
+      if (reg && reg.waiting && navigator.serviceWorker.controller) {
+        handleWaitingServiceWorker(reg.waiting);
+      }
+      if (reg && typeof reg.addEventListener === 'function') {
+        reg.addEventListener('updatefound', () => {
+          const installing = reg.installing;
+          if (!installing || typeof installing.addEventListener !== 'function') return;
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              handleWaitingServiceWorker(installing);
+            }
+          });
+        });
+      }
+    }).catch(() => { });
   }
 
   syncStandaloneClass();

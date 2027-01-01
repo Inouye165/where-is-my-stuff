@@ -195,12 +195,13 @@ def test_existing_unit_capture_pin_auth_and_frontend_syntax(client, monkeypatch)
     assert auth_create.status_code == 201
     token = auth_create.json()["token"]
 
-    # QR-scoped endpoints work without PIN
+    # QR-scoped endpoints work without PIN (cookie-authenticated mutation requires same-origin header)
     assert client.post(f"/api/v1/unit-setup/sessions/{token}/connect").status_code == 200
     assert (
         client.patch(
             f"/api/v1/unit-setup/sessions/{token}/progress",
             json={"current_drawer_index": 0, "status": "capturing_drawers"},
+            headers={"Origin": "http://testserver"},
         ).status_code
         == 200
     )

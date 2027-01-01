@@ -1,8 +1,8 @@
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, List, Optional
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from app.core.database import Base, utc_now
+from app.core.database import Base, UTCDateTimeType, utc_now
 
 if TYPE_CHECKING:
     from app.models.item import Item
@@ -32,9 +32,9 @@ class Location(Base):
     grid_row_span: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     grid_col_span: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTimeType(), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+        UTCDateTimeType(), default=utc_now, onupdate=utc_now, nullable=False
     )
 
     parent: Mapped[Optional["Location"]] = relationship(
@@ -86,6 +86,6 @@ class LocationPhoto(Base):
     thumbnail_path: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     caption: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     photo_type: Mapped[str] = mapped_column(String(32), nullable=False, default="container")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTimeType(), default=utc_now, nullable=False)
 
     location: Mapped["Location"] = relationship("Location", back_populates="photos")

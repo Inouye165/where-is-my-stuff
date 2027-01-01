@@ -277,14 +277,10 @@ def test_consumer_ux_navigation_and_jargon_free_markup():
     for phrase in forbidden_html_phrases:
         assert phrase not in html, f"Deprecated jargon '{phrase}' still present in index.html"
 
-    # 4. Every inline handler in index.html must be explicitly exposed in Object.assign(window, {...})
+    # 4. Zero inline on*= handlers remain in index.html (strict script-src 'self' CSP invariant)
     import re
-    window_block_match = re.search(r"Object\.assign\(\s*window\s*,\s*\{([^}]+)\}", js, re.DOTALL)
-    assert window_block_match, "Expected Object.assign(window, {...}) export block in app.js"
-    exported_names = set(re.findall(r"\b([a-zA-Z0-9_]+)\b", window_block_match.group(1)))
-    html_handlers = set(re.findall(r'on\w+=\s*["\x27](?:return\s+)?([a-zA-Z0-9_]+)\s*\(', html))
-    missing_window = html_handlers - exported_names
-    assert not missing_window, f"Inline handlers in index.html not exposed on window: {missing_window}"
+    html_handlers = re.findall(r'\bon[a-z]+\s*=\s*["\x27]', html, re.IGNORECASE)
+    assert html_handlers == [], f"Unexpected inline event handlers in index.html: {html_handlers}"
 
 
 def test_landing_page_v2_ux_invariants():
@@ -3161,7 +3157,7 @@ def test_whitespace_only_names_rejected(client):
 
 def test_malformed_host_header_port_does_not_crash(client):
     resp = client.get("/api/v1/locations/network-info", headers={"Host": "foo:abc"})
-    assert resp.status_code == 200
+    assert resp.status_code == 400
 
 
 def test_concurrent_grid_slot_requests_create_single_slot(client):
@@ -4451,12 +4447,13 @@ def test_regression_revocation_cache_wipe_and_logout_rate_limit(client, monkeypa
     victim_cookie = login_resp.cookies.get("wims_session")
     assert victim_cookie
 
-    assert client.post("/api/v1/auth/logout", cookies={"wims_session": victim_cookie}).status_code == 200
+    origin_hdr = {"Origin": "http://testserver"}
+    assert client.post("/api/v1/auth/logout", cookies={"wims_session": victim_cookie}, headers=origin_hdr).status_code == 200
     assert client.get("/api/v1/items", cookies={"wims_session": victim_cookie}).status_code == 401
 
     # Unauthenticated logout spam with dummy cookies must NOT evict real revocations
     for i in range(12):
-        res = client.post("/api/v1/auth/logout", cookies={"wims_session": f"dummy-token-{i}"})
+        res = client.post("/api/v1/auth/logout", cookies={"wims_session": f"dummy-token-{i}"}, headers=origin_hdr)
         assert res.status_code == 200
 
     assert client.get("/api/v1/items", cookies={"wims_session": victim_cookie}).status_code == 401
@@ -4470,7 +4467,7 @@ def test_regression_revocation_cache_wipe_and_logout_rate_limit(client, monkeypa
         assert r.status_code == 200
         ck = r.cookies.get("wims_session")
         assert ck
-        assert client.post("/api/v1/auth/logout", cookies={"wims_session": ck}).status_code == 200
+        assert client.post("/api/v1/auth/logout", cookies={"wims_session": ck}, headers=origin_hdr).status_code == 200
         revoked_cookies.append(ck)
 
     for ck in revoked_cookies:
@@ -4557,10 +4554,12 @@ def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeyp
     assert setup_cookie
 
     # Allowed on unit_a / drawer_a
+    origin_hdr = {"Origin": "http://testserver"}
     up_a = client.post(
         f"/api/v1/locations/{drawer_a['id']}/photos",
         files={"file": ("a.jpg", _jpeg(), "image/jpeg")},
         cookies={"wims_session": setup_cookie},
+        headers=origin_hdr,
     )
     assert up_a.status_code == 201
     photo_a_id = up_a.json()["id"]
@@ -4571,6 +4570,7 @@ def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeyp
             f"/api/v1/locations/{drawer_a['id']}",
             json={"name": "Drawer A1 Renamed"},
             cookies={"wims_session": setup_cookie},
+            headers=origin_hdr,
         ).status_code
         == 200
     )
@@ -4581,6 +4581,7 @@ def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeyp
             f"/api/v1/locations/{drawer_a['id']}",
             json={"parent_id": unit_b["id"]},
             cookies={"wims_session": setup_cookie},
+            headers=origin_hdr,
         ).status_code
         == 403
     )
@@ -4593,6 +4594,7 @@ def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeyp
             f"/api/v1/locations/{drawer_b['id']}/photos",
             files={"file": ("evil.jpg", _jpeg(), "image/jpeg")},
             cookies={"wims_session": setup_cookie},
+            headers=origin_hdr,
         ).status_code
         == 401
     )
@@ -4600,6 +4602,7 @@ def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeyp
         client.delete(
             f"/api/v1/locations/{drawer_b['id']}/photos/{photo_b_id}",
             cookies={"wims_session": setup_cookie},
+            headers=origin_hdr,
         ).status_code
         == 401
     )
@@ -4608,6 +4611,7 @@ def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeyp
             f"/api/v1/locations/{drawer_b['id']}",
             json={"name": "Hijacked"},
             cookies={"wims_session": setup_cookie},
+            headers=origin_hdr,
         ).status_code
         == 401
     )
@@ -4617,6 +4621,7 @@ def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeyp
         client.delete(
             f"/api/v1/locations/{drawer_a['id']}/photos/{photo_a_id}",
             cookies={"wims_session": setup_cookie},
+            headers=origin_hdr,
         ).status_code
         == 204
     )
@@ -4626,6 +4631,7 @@ def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeyp
         f"/api/v1/unit-setup/sessions/{token}/progress",
         json={"status": "completed"},
         cookies={"wims_session": setup_cookie},
+        headers=origin_hdr,
     )
     assert comp.status_code == 200
     assert (
@@ -4633,6 +4639,7 @@ def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeyp
             f"/api/v1/locations/{drawer_a['id']}",
             json={"name": "After Complete"},
             cookies={"wims_session": setup_cookie},
+            headers=origin_hdr,
         ).status_code
         == 401
     )
@@ -4641,8 +4648,8 @@ def test_regression_unit_setup_scope_and_completion_invalidation(client, monkeyp
     # Connect endpoint is rate-limited
     rate_limiter.reset()
     for _ in range(3):
-        client.post(f"/api/v1/unit-setup/sessions/{token}/connect")
-    assert client.post(f"/api/v1/unit-setup/sessions/{token}/connect").status_code == 429
+        client.post(f"/api/v1/unit-setup/sessions/{token}/connect", headers=origin_hdr)
+    assert client.post(f"/api/v1/unit-setup/sessions/{token}/connect", headers=origin_hdr).status_code == 429
 
 
 def test_regression_shared_attachment_cleanup_and_cow_rotate(client):
@@ -5053,7 +5060,7 @@ def test_regression_grid_slot_lock_commits_and_unplaced_box_preservation(client,
     # unplaced_box was never placed on the grid -> preserved
     assert client.get(f"/api/v1/locations/{unplaced_box['id']}").status_code == 200
 
-    # 2. Grid-locked service methods commit inside _GRID_SLOT_LOCK so an independent session sees them immediately
+    # 2. Per DI-06, grid-locked service methods flush and caller owns commit()
     bind = db_session.get_bind()
     created_slot = location_service.create(
         db_session,
@@ -5065,6 +5072,7 @@ def test_regression_grid_slot_lock_commits_and_unplaced_box_preservation(client,
             grid_col=2,
         ),
     )
+    db_session.commit()
     with Session(bind=bind) as reader:
         row = reader.get(Location, created_slot.id)
         assert row is not None and row.grid_row == 1 and row.grid_col == 2
@@ -5074,6 +5082,7 @@ def test_regression_grid_slot_lock_commits_and_unplaced_box_preservation(client,
         created_slot.id,
         LocationUpdate(grid_row=2, grid_col=2),
     )
+    db_session.commit()
     with Session(bind=bind) as reader:
         row = reader.get(Location, created_slot.id)
         assert row is not None and row.grid_row == 2 and row.grid_col == 2
@@ -5083,6 +5092,7 @@ def test_regression_grid_slot_lock_commits_and_unplaced_box_preservation(client,
         cabinet["id"],
         GridSlotMoveRequest(source_id=created_slot.id, target_row=1, target_col=2),
     )
+    db_session.commit()
     with Session(bind=bind) as reader:
         row = reader.get(Location, created_slot.id)
         assert row is not None and row.grid_row == 1 and row.grid_col == 2
@@ -5104,6 +5114,7 @@ def test_regression_grid_slot_lock_commits_and_unplaced_box_preservation(client,
             ],
         ),
     )
+    db_session.commit()
     with Session(bind=bind) as reader:
         row = reader.get(Location, created_slot.id)
         assert row is not None and row.name == "Direct Slot Saved"

@@ -25,6 +25,8 @@ _QR_GET_RE = re.compile(
 _ITEM_ATTACHMENT_PREVIEW_RE = re.compile(r"^/api/v1/items/\d+/attachments/\d+/preview$")
 _LABEL_SCAN_UPLOAD_RE = re.compile(r"^/api/v1/label-scan/sessions/[A-Za-z0-9_\-]+/upload$")
 _LABEL_SCAN_ANALYZE_RE = re.compile(r"^/api/v1/label-scan/sessions/[A-Za-z0-9_\-]+/analyze$")
+_BACKUP_DOWNLOAD_RE = re.compile(r"^/api/v1/system/backups/[^/]+$")
+_AUTH_SESSION_DELETE_RE = re.compile(r"^/api/v1/auth/sessions/\d+$")
 
 
 class SlidingWindowRateLimiter:
@@ -99,9 +101,10 @@ class SlidingWindowRateLimiter:
         for k in stale_keys:
             del self._hits[k]
         if len(self._hits) >= self.MAX_KEYS:
-            # Drop oldest entries if still over capacity under heavy distinct-IP churn.
+            # Evict least-recently-active entries so actively blocked attackers stay limited.
             drop_count = len(self._hits) - (self.MAX_KEYS // 2)
-            for k in list(self._hits.keys())[:drop_count]:
+            oldest = sorted(self._hits.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0)[:drop_count]
+            for k, _ in oldest:
                 del self._hits[k]
 
     def reset(self) -> None:
@@ -111,17 +114,37 @@ class SlidingWindowRateLimiter:
 
 def match_rate_limit_bucket(method: str, path: str) -> Optional[Tuple[str, int]]:
     upper = method.upper()
+    if path == "/api/v1/health":
+        return None
     if upper == "GET":
         if path == "/api/v1/documents/scanners":
             return ("system", settings.RATE_LIMIT_SYSTEM_PER_MIN)
+        if _BACKUP_DOWNLOAD_RE.match(path):
+            return ("backup_download", settings.RATE_LIMIT_BACKUP_DOWNLOAD_PER_MIN)
+        if path in ("/api/v1/auth/status", "/api/v1/auth/me", "/api/v1/auth/sessions"):
+            return ("auth_session", settings.RATE_LIMIT_AUTH_SESSION_PER_MIN)
         if _QR_GET_RE.match(path):
-            return ("qr", settings.RATE_LIMIT_VISION_PER_MIN)
+            return ("qr", settings.RATE_LIMIT_QR_PER_MIN)
         if _ITEM_ATTACHMENT_PREVIEW_RE.match(path):
-            return ("preview", settings.RATE_LIMIT_VISION_PER_MIN)
+            return ("preview", settings.RATE_LIMIT_PREVIEW_PER_MIN)
+        if path.startswith("/api/v1/"):
+            return ("api_read", settings.RATE_LIMIT_API_READ_PER_MIN)
         return None
     if upper == "PATCH":
         if _UNIT_SETUP_PROGRESS_RE.match(path):
             return ("upload", settings.RATE_LIMIT_UPLOAD_PER_MIN)
+        if path.startswith("/api/v1/"):
+            return ("api_write", settings.RATE_LIMIT_API_WRITE_PER_MIN)
+        return None
+    if upper == "DELETE":
+        if _AUTH_SESSION_DELETE_RE.match(path):
+            return ("auth_session", settings.RATE_LIMIT_AUTH_SESSION_PER_MIN)
+        if path.startswith("/api/v1/"):
+            return ("api_write", settings.RATE_LIMIT_API_WRITE_PER_MIN)
+        return None
+    if upper == "PUT":
+        if path.startswith("/api/v1/"):
+            return ("api_write", settings.RATE_LIMIT_API_WRITE_PER_MIN)
         return None
     if upper != "POST":
         return None
@@ -129,6 +152,8 @@ def match_rate_limit_bucket(method: str, path: str) -> Optional[Tuple[str, int]]
         return ("auth", settings.RATE_LIMIT_AUTH_PER_MIN)
     if path == "/api/v1/auth/logout":
         return ("auth_logout", settings.RATE_LIMIT_AUTH_PER_MIN)
+    if path == "/api/v1/auth/sessions/revoke-all":
+        return ("auth_session", settings.RATE_LIMIT_AUTH_SESSION_PER_MIN)
     if _UNIT_SETUP_CONNECT_RE.match(path):
         return ("unit_setup_connect", settings.RATE_LIMIT_AUTH_PER_MIN)
     if (
@@ -164,6 +189,8 @@ def match_rate_limit_bucket(method: str, path: str) -> Optional[Tuple[str, int]]
         or _ITEM_ATTACHMENT_TYPESET_RE.match(path)
     ):
         return ("upload", settings.RATE_LIMIT_UPLOAD_PER_MIN)
+    if path.startswith("/api/v1/"):
+        return ("api_write", settings.RATE_LIMIT_API_WRITE_PER_MIN)
     return None
 
 

@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, inspect, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from app.core.config import settings
+from app.core.database import acquire_write_lock
 from app.core.exceptions import AppError, BadRequestError, ConflictError, NotFoundError
 from app.models.session import AuthSessionRecord, UserRecord
 
@@ -210,6 +211,7 @@ class AuthSessionService:
         auth_enabled: bool,
     ) -> UserRecord:
         with _REGISTER_LOCK:
+            acquire_write_lock(db, "auth_register")
             db.expire_all()
             total_users = self.count_users(db)
             if accounts_mode and total_users > 0 and not allow_self_registration and not caller_is_admin:
@@ -230,7 +232,7 @@ class AuthSessionService:
                 password=password,
                 role=desired_role,
             )
-            db.commit()
+            db.flush()
             db.refresh(user)
             return user
 

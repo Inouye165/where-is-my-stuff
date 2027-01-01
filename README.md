@@ -5,10 +5,18 @@ WhereIsMyStuff is a self-hosted, LAN-ready physical inventory tracker built on F
 ## Quick Start (Under 2 Minutes)
 
 ### 1. Create the virtual environment and install dependencies
+Windows (PowerShell):
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\pip.exe install -r requirements.txt
+.\.venv\Scripts\pip.exe install -r requirements.lock
 Copy-Item .env.example .env  # Optional: adjust ports, LAN base URL, PIN lock, or AI models
+```
+
+Linux / macOS (Bash):
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.lock
+cp .env.example .env
 ```
 
 ### 2. Start the server
@@ -25,7 +33,7 @@ Or launch directly with Python:
 .\.venv\Scripts\python.exe run.py
 ```
 
-By default, WIMS binds to `0.0.0.0:8000` (HTTP) and—when `HTTPS_ENABLED=true`—starts a local HTTPS listener on `0.0.0.0:8443` using an auto-generated self-signed LAN certificate so phone browsers allow `getUserMedia` camera access over Wi-Fi:
+By default in `.env.example`, WIMS binds to `0.0.0.0:8000` (HTTP) and `HTTPS_ENABLED` defaults to `true` (starts a local HTTPS listener on `0.0.0.0:8443` using an auto-generated self-signed LAN certificate so phone browsers allow `getUserMedia` camera access over Wi-Fi). When fronted by Tailscale Serve or a reverse proxy, set `HOST=127.0.0.1` and `HTTPS_ENABLED=false` (see [SECURITY_PUBLIC_LAUNCH.md](SECURITY_PUBLIC_LAUNCH.md)):
 - Desktop browser: `http://localhost:8000`
 - Phone / tablet on the same Wi-Fi: `http://<your-lan-ip>:8000` (or `https://<your-lan-ip>:8443` for live camera flows)
 - OpenAPI / Swagger UI: `http://localhost:8000/docs`
@@ -52,16 +60,24 @@ By default, WIMS binds to `0.0.0.0:8000` (HTTP) and—when `HTTPS_ENABLED=true`�
    ```
 4. Copy `data/backups/` periodically to an external drive, NAS, or encrypted cloud folder for off-disk protection.
 
+## Day-to-Day Operations & Rollback Runbook
+
+- **Auto-start / restart on Windows (optional):** Preview with `.\scripts\install_windows_task.ps1 -DryRun`; run without `-DryRun` to register a logon Scheduled Task with automatic restart on failure (`RestartCount = 5`, interval `1 min`). Use `-Uninstall` to remove it.
+- **Upgrading:** Back up first (`POST /api/v1/system/backup`), pull code, update dependencies (`pip install -r requirements.lock`), and restart. Schema migrations (`v1..v14`) are forward-only; WIMS automatically writes `data/backups/pre_migration_vX_to_vY_<ts>.db` before applying pending migrations.
+- **Rolling back a bad upgrade:** Stop WIMS, check out the previous commit, and restore the `pre_migration_*.db` snapshot (or latest full `.zip` archive) using `restore_backup.py`.
+- **Orphan media cleanup (safe preview first):** `POST /api/v1/system/cleanup-unused-crops` and `POST /api/v1/system/cleanup-orphan-uploads` both default to `dry_run=true`, refuse to run against an empty database, and preserve active session references. Review counts before calling with `?dry_run=false`.
+- **Rotating credentials:** Update `WIMS_ACCESS_PIN` (use a 16+ character passphrase) or `WIMS_SESSION_SECRET` in `.env` and restart, or call `POST /api/v1/auth/sessions/revoke-all` to sign out all devices immediately.
+
 ## Configuration
 
 See [.env.example](.env.example) for all supported settings, including:
-- Server & LAN binding (`HOST`, `PORT`, `HTTPS_ENABLED`, `HTTPS_PORT`, `PUBLIC_BASE_URL`, `CORS_ALLOWED_ORIGINS`)
-- Optional PIN auth & rate limits (`WIMS_ACCESS_PIN`, `WIMS_AUTH_BYPASS_LOCALHOST`, `WIMS_SESSION_SECRET`, `WIMS_SESSION_TTL_SECONDS`, `RATE_LIMIT_*`)
-- Image/upload bounds (`MAX_IMAGE_UPLOAD_SIZE_MB`, `MAX_IMAGE_DIMENSION`, `MAX_LABEL_SCAN_DIMENSION`, `THUMBNAIL_MAX_DIMENSION`, `MAX_IMAGE_PIXELS`)
+- Server & LAN/proxy binding (`HOST`, `PORT`, `HTTPS_ENABLED`, `HTTPS_PORT`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `TRUST_LOCAL_PROXY_HEADERS`)
+- Auth & rate limits (`WIMS_AUTH_MODE`, `ALLOW_SELF_REGISTRATION`, `WIMS_ACCESS_PIN`, `WIMS_AUTH_BYPASS_LOCALHOST`, `WIMS_SESSION_SECRET`, `WIMS_SESSION_TTL_SECONDS`, `RATE_LIMIT_*`)
+- Image/upload bounds & hardware toggles (`MAX_IMAGE_UPLOAD_SIZE_MB`, `MAX_TOTAL_UPLOADS_MB`, `MAX_IMAGE_DIMENSION`, `MAX_LABEL_SCAN_DIMENSION`, `THUMBNAIL_MAX_DIMENSION`, `MAX_IMAGE_PIXELS`, `SCANNER_ENABLED`, `ALLOW_LOCAL_OLLAMA`)
 - Vision providers (`VISION_PROVIDER`, `OLLAMA_BASE_URL`, `OLLAMA_VISION_MODEL`, `OLLAMA_NUM_CTX`, `OLLAMA_THINK`, `OLLAMA_SINGLE_IMAGE_MAX_DIM`, `OLLAMA_MULTI_IMAGE_MAX_DIM`, `GEMINI_API_KEY`, `OPENAI_API_KEY`)
-- Logging & hot backups (`LOG_LEVEL`, `BACKUP_RETENTION_COUNT`, `AUTO_BACKUP_ENABLED`, `AUTO_BACKUP_INTERVAL_HOURS`)
+- Logging, paths & hot backups (`DATA_DIR`, `DATABASE_URL`, `LOG_DIR`, `LOG_LEVEL`, `BACKUP_RETENTION_COUNT`, `AUTO_BACKUP_ENABLED`, `AUTO_BACKUP_INTERVAL_HOURS`)
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries, schema migrations, query/performance invariants, and security controls.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries, schema migrations, query/performance invariants, and security controls, and [SECURITY_PUBLIC_LAUNCH.md](SECURITY_PUBLIC_LAUNCH.md) for remote/public deployment hardening.
 
 ## Testing & Linting
 
@@ -69,5 +85,6 @@ Tests always run against isolated in-memory/temporary SQLite databases and tempo
 
 ```powershell
 .\.venv\Scripts\pytest.exe -v
-ruff check app run.py
+ruff check app run.py restore_backup.py
+mypy app
 ```

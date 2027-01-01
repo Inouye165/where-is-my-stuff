@@ -15,6 +15,7 @@ from app.core.security import (
     has_pin_header_credentials,
     is_allowed_request_host,
     is_auth_enabled,
+    is_effective_https,
     is_public_or_qr_scoped_path,
     is_request_authenticated,
     is_request_authorized,
@@ -48,10 +49,7 @@ class SecurityAndRateLimitMiddleware:
         upper_method = method.upper()
 
         if (
-            (
-                path.startswith("/api/")
-                and not (upper_method == "GET" and path == "/api/v1/locations/network-info")
-            )
+            path.startswith("/api/")
             or path.startswith("/uploads/")
             or upper_method in ("POST", "PUT", "PATCH", "DELETE")
         ):
@@ -191,6 +189,10 @@ class RequestContextMiddleware:
         raw_path = str(scope.get("path", ""))
         lower_path = raw_path.lower()
         status_code = 500
+        client_tuple = scope.get("client")
+        client_ip = str(client_tuple[0]) if client_tuple and client_tuple[0] else "unknown"
+        scheme = str(scope.get("scheme", "http"))
+        effective_https = is_effective_https(scheme, headers, client_ip)
 
         async def send_wrapper(message: Message) -> None:
             nonlocal status_code
@@ -228,8 +230,27 @@ class RequestContextMiddleware:
                         "frame-src 'self' blob:; connect-src 'self'; object-src 'none'; "
                         "base-uri 'self'; frame-ancestors 'none'"
                     )
-                if lower_path == "/sw.js":
+                elif lower_path in ("/docs", "/redoc", "/docs/oauth2-redirect"):
+                    resp_headers["Content-Security-Policy"] = (
+                        "default-src 'self'; "
+                        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                        "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+                        "font-src 'self' https://fonts.gstatic.com data:; "
+                        "img-src 'self' https://fastapi.tiangolo.com https://cdn.jsdelivr.net data:; "
+                        "worker-src 'self' blob:; "
+                        "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+                    )
+                if effective_https:
+                    resp_headers["Strict-Transport-Security"] = "max-age=31536000"
+                if (
+                    lower_path in ("/", "/sw.js")
+                    or lower_path.endswith((".html", ".js", ".css", ".webmanifest"))
+                ):
                     resp_headers["Cache-Control"] = "no-cache"
+                elif lower_path.startswith("/icons/") and status_code in (200, 206, 304):
+                    resp_headers.setdefault("Cache-Control", "public, max-age=86400")
+                elif lower_path.startswith("/uploads/") and status_code in (200, 206, 304):
+                    resp_headers.setdefault("Cache-Control", "private, max-age=86400")
                 if lower_path.startswith("/uploads/attachments/") and lower_path.endswith(
                     _DOWNLOAD_ONLY_ATTACHMENT_EXTS
                 ):

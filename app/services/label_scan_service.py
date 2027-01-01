@@ -18,7 +18,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.database import session_scope
+from app.core.database import acquire_write_lock, session_scope
 from app.core.exceptions import AppError, BadRequestError, NotFoundError
 from app.core.logging_config import logger
 from app.core.network import build_qr_png, resolve_effective_base_url
@@ -1457,9 +1457,10 @@ class LabelScanService:
         req: LabelScanApplyRequest,
     ) -> LabelScanApplyResponse:
         with _GRID_SLOT_LOCK:
+            acquire_write_lock(db, "wims_location_tree")
             db.expire_all()
             res = self._apply_labels_locked(db=db, token=token, req=req)
-            db.commit()
+            db.flush()
             return res
 
     def _apply_labels_locked(

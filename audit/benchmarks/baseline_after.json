@@ -1,0 +1,373 @@
+{
+  "timestamp_utc": "2026-12-31T15:20:05.284864+00:00",
+  "environment": {
+    "os": "Windows-10-10.0.26300-SP0",
+    "python": "3.11.5",
+    "cpu_count": 32,
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel"
+  },
+  "compact_mode": false,
+  "scales": {
+    "100": {
+      "scale_items": 100,
+      "locations": 26,
+      "compact_mode": false,
+      "cold_startup_ms": 40.47,
+      "warm_startup_ms": 18.96,
+      "rss_idle_mb": null,
+      "rss_after_mb": null,
+      "initial_load": {
+        "samples": 5,
+        "p50_ms": 13.69,
+        "p95_ms": 14.63,
+        "min_ms": 12.03,
+        "max_ms": 14.63,
+        "raw_bytes": 117611,
+        "wire_bytes": 0,
+        "gzip_bytes": 0,
+        "sql_queries": 7,
+        "http_requests": 2
+      },
+      "locations_tree": {
+        "samples": 15,
+        "p50_ms": 5.0,
+        "p95_ms": 5.83,
+        "min_ms": 3.99,
+        "max_ms": 34.71,
+        "raw_bytes": 22285,
+        "wire_bytes": 1192,
+        "gzip_bytes": 1192,
+        "sql_queries": 3
+      },
+      "items_page_200": {
+        "samples": 15,
+        "p50_ms": 6.47,
+        "p95_ms": 7.63,
+        "min_ms": 5.84,
+        "max_ms": 7.77,
+        "raw_bytes": 95326,
+        "wire_bytes": 3076,
+        "gzip_bytes": 3076,
+        "sql_queries": 4
+      },
+      "search_common": {
+        "samples": 15,
+        "p50_ms": 6.74,
+        "p95_ms": 7.78,
+        "min_ms": 5.84,
+        "max_ms": 7.91,
+        "raw_bytes": 47616,
+        "wire_bytes": 1977,
+        "gzip_bytes": 1977,
+        "sql_queries": 4
+      },
+      "search_rare": {
+        "samples": 15,
+        "p50_ms": 4.88,
+        "p95_ms": 5.42,
+        "min_ms": 4.1,
+        "max_ms": 5.99,
+        "raw_bytes": 1065,
+        "wire_bytes": 483,
+        "gzip_bytes": 483,
+        "sql_queries": 4
+      },
+      "search_miss": {
+        "samples": 15,
+        "p50_ms": 3.94,
+        "p95_ms": 4.68,
+        "min_ms": 2.75,
+        "max_ms": 4.93,
+        "raw_bytes": 49,
+        "wire_bytes": 49,
+        "gzip_bytes": 69,
+        "sql_queries": 2
+      },
+      "item_create": {
+        "samples": 15,
+        "p50_ms": 4.37,
+        "p95_ms": 5.25,
+        "min_ms": 3.79,
+        "max_ms": 12.22,
+        "raw_bytes": 0,
+        "wire_bytes": 0,
+        "gzip_bytes": 0,
+        "sql_queries": 0
+      },
+      "item_edit": {
+        "samples": 15,
+        "p50_ms": 4.16,
+        "p95_ms": 5.76,
+        "min_ms": 3.51,
+        "max_ms": 5.82,
+        "raw_bytes": 0,
+        "wire_bytes": 0,
+        "gzip_bytes": 0,
+        "sql_queries": 0
+      },
+      "original_photo": {
+        "samples": 15,
+        "p50_ms": 3.62,
+        "p95_ms": 3.98,
+        "min_ms": 3.37,
+        "max_ms": 4.14,
+        "raw_bytes": 414284,
+        "wire_bytes": 414284,
+        "gzip_bytes": 414284,
+        "sql_queries": 0
+      },
+      "thumbnail_photo": {
+        "samples": 15,
+        "p50_ms": 2.39,
+        "p95_ms": 3.14,
+        "min_ms": 2.04,
+        "max_ms": 3.45,
+        "raw_bytes": 4912,
+        "wire_bytes": 4912,
+        "gzip_bytes": 4912,
+        "sql_queries": 0
+      }
+    },
+    "1000": {
+      "scale_items": 1000,
+      "locations": 180,
+      "compact_mode": false,
+      "cold_startup_ms": 28.38,
+      "warm_startup_ms": 55.82,
+      "rss_idle_mb": null,
+      "rss_after_mb": null,
+      "initial_load": {
+        "samples": 5,
+        "p50_ms": 107.64,
+        "p95_ms": 128.8,
+        "min_ms": 99.76,
+        "max_ms": 128.8,
+        "raw_bytes": 1112073,
+        "wire_bytes": 0,
+        "gzip_bytes": 0,
+        "sql_queries": 23,
+        "http_requests": 6
+      },
+      "locations_tree": {
+        "samples": 15,
+        "p50_ms": 10.18,
+        "p95_ms": 13.09,
+        "min_ms": 8.98,
+        "max_ms": 22.43,
+        "raw_bytes": 152650,
+        "wire_bytes": 5576,
+        "gzip_bytes": 5576,
+        "sql_queries": 3
+      },
+      "items_page_200": {
+        "samples": 15,
+        "p50_ms": 13.56,
+        "p95_ms": 19.01,
+        "min_ms": 12.1,
+        "max_ms": 43.3,
+        "raw_bytes": 191882,
+        "wire_bytes": 7313,
+        "gzip_bytes": 7313,
+        "sql_queries": 4
+      },
+      "search_common": {
+        "samples": 15,
+        "p50_ms": 16.76,
+        "p95_ms": 19.6,
+        "min_ms": 14.44,
+        "max_ms": 43.05,
+        "raw_bytes": 47916,
+        "wire_bytes": 2317,
+        "gzip_bytes": 2317,
+        "sql_queries": 4
+      },
+      "search_rare": {
+        "samples": 15,
+        "p50_ms": 5.52,
+        "p95_ms": 7.03,
+        "min_ms": 4.84,
+        "max_ms": 9.06,
+        "raw_bytes": 1066,
+        "wire_bytes": 484,
+        "gzip_bytes": 484,
+        "sql_queries": 4
+      },
+      "search_miss": {
+        "samples": 15,
+        "p50_ms": 4.23,
+        "p95_ms": 5.16,
+        "min_ms": 3.68,
+        "max_ms": 5.2,
+        "raw_bytes": 49,
+        "wire_bytes": 49,
+        "gzip_bytes": 69,
+        "sql_queries": 2
+      },
+      "item_create": {
+        "samples": 15,
+        "p50_ms": 4.47,
+        "p95_ms": 5.25,
+        "min_ms": 3.85,
+        "max_ms": 8.62,
+        "raw_bytes": 0,
+        "wire_bytes": 0,
+        "gzip_bytes": 0,
+        "sql_queries": 0
+      },
+      "item_edit": {
+        "samples": 15,
+        "p50_ms": 4.5,
+        "p95_ms": 5.08,
+        "min_ms": 3.61,
+        "max_ms": 5.52,
+        "raw_bytes": 0,
+        "wire_bytes": 0,
+        "gzip_bytes": 0,
+        "sql_queries": 0
+      },
+      "original_photo": {
+        "samples": 15,
+        "p50_ms": 3.63,
+        "p95_ms": 14.84,
+        "min_ms": 3.02,
+        "max_ms": 17.6,
+        "raw_bytes": 414284,
+        "wire_bytes": 414284,
+        "gzip_bytes": 414284,
+        "sql_queries": 0
+      },
+      "thumbnail_photo": {
+        "samples": 15,
+        "p50_ms": 2.34,
+        "p95_ms": 2.92,
+        "min_ms": 2.1,
+        "max_ms": 3.69,
+        "raw_bytes": 4912,
+        "wire_bytes": 4912,
+        "gzip_bytes": 4912,
+        "sql_queries": 0
+      }
+    },
+    "10000": {
+      "scale_items": 10000,
+      "locations": 1254,
+      "compact_mode": false,
+      "cold_startup_ms": 22.75,
+      "warm_startup_ms": 16.71,
+      "rss_idle_mb": null,
+      "rss_after_mb": null,
+      "initial_load": {
+        "samples": 5,
+        "p50_ms": 1039.34,
+        "p95_ms": 1148.12,
+        "min_ms": 1016.94,
+        "max_ms": 1148.12,
+        "raw_bytes": 10741062,
+        "wire_bytes": 0,
+        "gzip_bytes": 0,
+        "sql_queries": 203,
+        "http_requests": 51
+      },
+      "locations_tree": {
+        "samples": 15,
+        "p50_ms": 51.49,
+        "p95_ms": 86.71,
+        "min_ms": 48.63,
+        "max_ms": 87.6,
+        "raw_bytes": 1064369,
+        "wire_bytes": 33488,
+        "gzip_bytes": 33488,
+        "sql_queries": 3
+      },
+      "items_page_200": {
+        "samples": 15,
+        "p50_ms": 13.78,
+        "p95_ms": 27.28,
+        "min_ms": 12.33,
+        "max_ms": 45.51,
+        "raw_bytes": 193588,
+        "wire_bytes": 7249,
+        "gzip_bytes": 7249,
+        "sql_queries": 4
+      },
+      "search_common": {
+        "samples": 15,
+        "p50_ms": 26.18,
+        "p95_ms": 61.99,
+        "min_ms": 24.61,
+        "max_ms": 67.8,
+        "raw_bytes": 48398,
+        "wire_bytes": 2303,
+        "gzip_bytes": 2303,
+        "sql_queries": 4
+      },
+      "search_rare": {
+        "samples": 15,
+        "p50_ms": 16.26,
+        "p95_ms": 18.53,
+        "min_ms": 15.58,
+        "max_ms": 19.16,
+        "raw_bytes": 1074,
+        "wire_bytes": 484,
+        "gzip_bytes": 484,
+        "sql_queries": 4
+      },
+      "search_miss": {
+        "samples": 15,
+        "p50_ms": 15.61,
+        "p95_ms": 16.54,
+        "min_ms": 15.06,
+        "max_ms": 17.23,
+        "raw_bytes": 49,
+        "wire_bytes": 49,
+        "gzip_bytes": 69,
+        "sql_queries": 2
+      },
+      "item_create": {
+        "samples": 15,
+        "p50_ms": 4.83,
+        "p95_ms": 6.35,
+        "min_ms": 3.72,
+        "max_ms": 13.33,
+        "raw_bytes": 0,
+        "wire_bytes": 0,
+        "gzip_bytes": 0,
+        "sql_queries": 0
+      },
+      "item_edit": {
+        "samples": 15,
+        "p50_ms": 4.22,
+        "p95_ms": 5.54,
+        "min_ms": 3.48,
+        "max_ms": 5.77,
+        "raw_bytes": 0,
+        "wire_bytes": 0,
+        "gzip_bytes": 0,
+        "sql_queries": 0
+      },
+      "original_photo": {
+        "samples": 15,
+        "p50_ms": 5.59,
+        "p95_ms": 6.04,
+        "min_ms": 4.14,
+        "max_ms": 6.14,
+        "raw_bytes": 414284,
+        "wire_bytes": 414284,
+        "gzip_bytes": 414284,
+        "sql_queries": 0
+      },
+      "thumbnail_photo": {
+        "samples": 15,
+        "p50_ms": 3.49,
+        "p95_ms": 3.88,
+        "min_ms": 2.47,
+        "max_ms": 3.94,
+        "raw_bytes": 4912,
+        "wire_bytes": 4912,
+        "gzip_bytes": 4912,
+        "sql_queries": 0
+      }
+    }
+  }
+}

@@ -1,13 +1,17 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
+import hashlib
 import mimetypes
+from pathlib import Path
 from typing import AsyncIterator, Optional
 import anyio
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
+from starlette.types import ASGIApp, Receive, Scope, Send
 from app.api import auth, documents, items, label_scan, locations, photos, search, system, unit_setup
 from app.core.config import settings
 from app.core.database import engine, get_db
@@ -20,6 +24,64 @@ from app.db.backup import backup_service
 from app.db.migrations import run_migrations
 from app.services.auth_session_service import load_revocations_from_engine
 from app.services.unit_setup_service import unit_setup_service
+
+
+_SKIP_GZIP_EXTS = (
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".gif",
+    ".avif",
+    ".zip",
+    ".db",
+    ".pdf",
+    ".gz",
+    ".woff2",
+    ".mp4",
+)
+
+
+class SelectiveGZipMiddleware:
+    """Apply GZip compression to text/JSON/JS/CSS while skipping already-compressed/binary media."""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 1000, compresslevel: int = 6) -> None:
+        self._app = app
+        self._gzip = GZipMiddleware(app, minimum_size=minimum_size, compresslevel=compresslevel)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            path = str(scope.get("path", "")).lower()
+            if (
+                path.startswith("/uploads/")
+                or path.endswith(_SKIP_GZIP_EXTS)
+                or path.endswith(("/preview", "/preview-typeset", "/qr"))
+            ):
+                await self._app(scope, receive, send)
+                return
+            raw_headers = dict(scope.get("headers") or [])
+            accept_enc = raw_headers.get(b"accept-encoding", b"").decode("latin-1").lower()
+            if "gzip" not in accept_enc:
+                await self._app(scope, receive, send)
+                return
+        await self._gzip(scope, receive, send)
+
+
+def compute_static_asset_version(static_dir: Path) -> str:
+    hasher = hashlib.sha256()
+    if not static_dir.exists():
+        return "unknown"
+    candidates: list[Path] = []
+    for p in sorted(static_dir.rglob("*")):
+        if p.is_file() and p.suffix.lower() in (".html", ".js", ".css", ".webmanifest"):
+            candidates.append(p)
+    for p in candidates:
+        rel = p.relative_to(static_dir).as_posix()
+        hasher.update(rel.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(p.read_bytes())
+        hasher.update(b"\0")
+    return hasher.hexdigest()[:12]
 
 
 class SafeUploadsStaticFiles(StaticFiles):
@@ -68,6 +130,18 @@ def create_app() -> FastAPI:
         uploads_mount.all_directories = [str(settings.UPLOAD_DIR)]
         version = run_migrations(engine)
         load_revocations_from_engine(engine)
+        if is_auth_enabled() and (settings.WIMS_AUTH_MODE or "pin").strip().lower() != "accounts":
+            pin_val = (settings.WIMS_ACCESS_PIN or "").strip()
+            if len(pin_val) < 12:
+                logger.warning(
+                    "WIMS_ACCESS_PIN is short (%d chars). Use a 16+ character passphrase for stronger protection.",
+                    len(pin_val),
+                )
+        elif not is_auth_enabled() and (settings.HOST or "").strip().lower() not in ("127.0.0.1", "::1", "localhost"):
+            logger.warning(
+                "Authentication is disabled while HOST=%s (reachable beyond loopback).",
+                settings.HOST,
+            )
         logger.info(
             "WIMS startup complete (schema_version=%d, host=%s, port=%d)",
             version,
@@ -136,6 +210,7 @@ def create_app() -> FastAPI:
     # so 401/429 responses still receive X-Request-ID, security headers, and timing logs.
     application.add_middleware(SecurityAndRateLimitMiddleware)
     application.add_middleware(RequestContextMiddleware)
+    application.add_middleware(SelectiveGZipMiddleware, minimum_size=1000)
 
     if settings.CORS_ALLOWED_ORIGINS:
         application.add_middleware(
@@ -182,6 +257,7 @@ def create_app() -> FastAPI:
     static_dir.mkdir(parents=True, exist_ok=True)
     application.mount("/", FrontendStaticFiles(directory=str(static_dir), html=True), name="static")
 
+    application.state.asset_version = compute_static_asset_version(static_dir)
     application.state.uploads_static = uploads_mount
     return application
 

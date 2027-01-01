@@ -35,6 +35,7 @@ def is_allowed_local_host(hostname: str) -> bool:
         return True
 
     public_override = os.environ.get("PUBLIC_BASE_URL") or settings.PUBLIC_BASE_URL
+    pub_host = ""
     if public_override:
         raw_pub = public_override.strip()
         pub_parsed = urlsplit(raw_pub if "://" in raw_pub else f"//{raw_pub}")
@@ -58,6 +59,9 @@ def is_allowed_local_host(hostname: str) -> bool:
     except ValueError:
         pass
 
+    # When PUBLIC_BASE_URL is explicitly configured, reject unrelated *.ts.net hostnames.
+    if host.endswith(".ts.net") and pub_host:
+        return False
     return any(host.endswith(sfx) for sfx in _LOCAL_HOST_SUFFIXES) or bool(_SINGLE_LABEL_HOST_RE.match(host))
 
 

@@ -37,16 +37,20 @@ def create_location(data: LocationCreate, db: Session = Depends(get_db, scope="f
 @router.get("", response_model=Union[List[LocationTree], List[LocationRead]])
 def list_locations(
     tree: bool = Query(default=False, description="Return nested hierarchy tree"),
+    include_breadcrumbs: bool = Query(default=True, description="Include repeated breadcrumb chains"),
     db: Session = Depends(get_db, scope="function"),
 ) -> Union[List[LocationTree], List[LocationRead]]:
     if tree:
-        return location_service.get_tree(db)
+        return location_service.get_tree(db, include_breadcrumbs=include_breadcrumbs)
     return location_service.get_all(db)
 
 
 @router.get("/tree", response_model=List[LocationTree])
-def get_locations_tree(db: Session = Depends(get_db, scope="function")) -> List[LocationTree]:
-    return location_service.get_tree(db)
+def get_locations_tree(
+    include_breadcrumbs: bool = Query(default=True, description="Include repeated breadcrumb chains"),
+    db: Session = Depends(get_db, scope="function"),
+) -> List[LocationTree]:
+    return location_service.get_tree(db, include_breadcrumbs=include_breadcrumbs)
 
 
 @router.get("/network-info", response_model=NetworkInfoResponse)

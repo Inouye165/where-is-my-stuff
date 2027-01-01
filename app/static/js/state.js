@@ -93,8 +93,22 @@ export function indexLocations() {
   const rawRooms = [];
   const rawContainers = [];
 
-  function walk(node, parentNode = null) {
+  function walk(node, parentNode = null, ancestorCrumbs = []) {
     state.locationMap.set(node.id, node);
+    const crumb = {
+      id: node.id,
+      name: node.name,
+      label: node.label || null,
+      placement: node.placement || null,
+      location_type: node.location_type || 'other',
+    };
+    const nextCrumbs = [...ancestorCrumbs, crumb];
+    if (!Array.isArray(node.breadcrumbs) || node.breadcrumbs.length === 0) {
+      node.breadcrumbs = nextCrumbs;
+    }
+    if (!node.full_path) {
+      node.full_path = nextCrumbs.map((c) => c.name).join(' > ');
+    }
     const ltype = getLocType(node);
     const parentType = parentNode ? getLocType(parentNode) : null;
     const isTopOrRoomChild = !parentNode
@@ -121,7 +135,7 @@ export function indexLocations() {
 
     if (node.children && node.children.length > 0) {
       for (const child of node.children) {
-        walk(child, node);
+        walk(child, node, nextCrumbs);
       }
     }
   }
@@ -684,8 +698,8 @@ async function loadAllItemsPaginated(reqSeq) {
 
   for (let pageIdx = 0; pageIdx < 200; pageIdx++) {
     const qs = cursor
-      ? `/api/v1/items/page?limit=200&cursor=${encodeURIComponent(cursor)}`
-      : '/api/v1/items/page?limit=200';
+      ? `/api/v1/items/page?limit=200&include_breadcrumbs=false&cursor=${encodeURIComponent(cursor)}`
+      : '/api/v1/items/page?limit=200&include_breadcrumbs=false';
     const page = await apiGet(qs, 'Could not load items.');
     if (reqSeq !== loadAllDataSeq) return null;
 
@@ -713,7 +727,7 @@ export async function loadAllData() {
   try {
     const [itemPage, locations] = await Promise.all([
       loadAllItemsPaginated(reqSeq),
-      apiGet('/api/v1/locations/tree', 'Could not load spaces and containers.')
+      apiGet('/api/v1/locations/tree?include_breadcrumbs=false', 'Could not load spaces and containers.')
     ]);
     if (reqSeq !== loadAllDataSeq || !itemPage) return;
 
@@ -724,6 +738,34 @@ export async function loadAllData() {
     state.locations = locations;
 
     indexLocations();
+    for (const it of state.items) {
+      if (it.location_id != null) {
+        const locNode = state.locationMap.get(it.location_id);
+        if (locNode) {
+          if (!Array.isArray(it.location_breadcrumbs) || it.location_breadcrumbs.length === 0) {
+            if (Array.isArray(locNode.breadcrumbs)) it.location_breadcrumbs = locNode.breadcrumbs;
+          }
+          if (!it.location_full_path && locNode.full_path) it.location_full_path = locNode.full_path;
+          if (!it.location_photos) {
+            let inheritedContainer = null;
+            let inheritedContext = null;
+            let cur = locNode;
+            const seen = new Set();
+            while (cur && !seen.has(cur.id)) {
+              seen.add(cur.id);
+              if (!inheritedContainer && cur.container_photo) inheritedContainer = cur.container_photo;
+              if (!inheritedContext && cur.context_photo) inheritedContext = cur.context_photo;
+              if (inheritedContainer && inheritedContext) break;
+              cur = cur.parent_id != null ? state.locationMap.get(cur.parent_id) : null;
+            }
+            it.location_photos = {
+              container_photo: inheritedContainer,
+              context_photo: inheritedContext,
+            };
+          }
+        }
+      }
+    }
     extractCategories();
     populateLocationDropdowns();
     updateNavStateAndCounts();
