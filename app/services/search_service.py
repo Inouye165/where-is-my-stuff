@@ -33,7 +33,7 @@ _FIELD_WEIGHTS = (
 _SYNONYM_FACTOR = 0.3
 _LOCATION_MATCH_SCORE = 3.0
 _ALL_PRIMARY_BONUS = 5.0
-_CANDIDATE_POOL = 2000
+_CANDIDATE_POOL = 400
 
 
 def _relevance(
@@ -85,7 +85,7 @@ class SearchService:
             return []
         descendant_loc_ids = location_repository.search_matching_and_descendant_ids(db, tokens)
         candidates = item_repository.search_items(
-            db, tokens=tokens, descendant_location_ids=descendant_loc_ids, limit=max(limit, _CANDIDATE_POOL)
+            db, tokens=tokens, descendant_location_ids=descendant_loc_ids, limit=max(limit * 4, _CANDIDATE_POOL)
         )
         synonym_patterns = [re.compile(rf"(?<![a-z0-9]){re.escape(tok)}") for tok in synonyms]
         # Candidates arrive newest-first; sorted() is stable, so ties keep that order.

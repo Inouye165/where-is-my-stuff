@@ -154,9 +154,12 @@ def test_orphan_photo_cleanup_on_item_and_location_delete(client):
     assert not orig1.exists() and not thumb1.exists()
     assert orig2.exists()
 
-    # Deleting the item cleans up p2 automatically
+    # Soft-deleting preserves p2 on disk; permanent delete cleans up p2 automatically
     del_resp = client.delete(f"/api/v1/items/{item['id']}")
     assert del_resp.status_code == 204
+    assert orig2.exists()
+    perm_resp = client.delete(f"/api/v1/items/{item['id']}?permanent=true")
+    assert perm_resp.status_code == 204
     assert not orig2.exists()
 
     # Subtree delete cleans child location photos while preserving shared photos

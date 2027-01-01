@@ -47,7 +47,7 @@ const LAST_SCROLL_KEY = 'wims_last_scroll';
 export function saveLastRoute(hash) {
   try {
     if (hash) localStorage.setItem(LAST_ROUTE_KEY, hash);
-  } catch {}
+  } catch { }
 }
 
 export function getSavedLastRoute() {
@@ -61,7 +61,7 @@ export function getSavedLastRoute() {
 export function saveLastScroll(scrollTop) {
   try {
     localStorage.setItem(LAST_SCROLL_KEY, String(Math.max(0, Math.round(scrollTop || 0))));
-  } catch {}
+  } catch { }
 }
 
 export function restoreLastScroll() {
@@ -73,7 +73,7 @@ export function restoreLastScroll() {
       const scroller = document.getElementById('unit-scroll-region') || document.getElementById('app-workspace');
       if (scroller) scroller.scrollTop = val;
     });
-  } catch {}
+  } catch { }
 }
 
 export function updateHash(hash) {
@@ -172,7 +172,7 @@ export function navToNeedsHome(recordHistory = true) {
     if (unknownLoc) {
       void ensureSubtreeItemsLoaded(unknownLoc.id).then(() => {
         if (state.currentView === 'needs-home') renderNeedsHomeView();
-      }).catch(() => {});
+      }).catch(() => { });
     }
   });
 }
@@ -198,7 +198,7 @@ export function navToRoom(roomId, recordHistory = true) {
       if (state.currentView === 'room' && Number(state.currentLocationId) === Number(roomId)) {
         renderRoomView(roomId);
       }
-    }).catch(() => {});
+    }).catch(() => { });
   });
 }
 
@@ -224,7 +224,7 @@ export function navToStorageUnit(unitId, recordHistory = true, spotlightDrawerId
       if (state.currentView === 'unit' && Number(state.currentLocationId) === Number(unitId)) {
         renderStorageUnitView(unitId);
       }
-    }).catch(() => {});
+    }).catch(() => { });
   });
 }
 
@@ -249,7 +249,7 @@ export function navToDrawer(drawerId, recordHistory = true) {
       if (state.currentView === 'drawer' && Number(state.currentLocationId) === Number(drawerId)) {
         renderDrawerView(drawerId);
       }
-    }).catch(() => {});
+    }).catch(() => { });
   });
 }
 
@@ -276,7 +276,7 @@ export function navToItem(itemId, recordHistory = true) {
           updatePageTitle(loaded.name || 'Item');
           renderItemView(itemId);
         }
-      }).catch(() => {});
+      }).catch(() => { });
     }
   });
 }
@@ -350,7 +350,7 @@ export function handleGlobalBack() {
       const prev = state.historyStack[state.historyStack.length - 1];
       const prevHash = prev.view === 'needs-home' ? '#/needs-home'
         : (prev.id && ['room', 'unit', 'drawer', 'item'].includes(prev.view)) ? `#/${prev.view}/${prev.id}`
-        : (prev.view === 'touch-capture' ? null : (prev.tab === 'items' ? '#/items' : '#/'));
+          : (prev.view === 'touch-capture' ? null : (prev.tab === 'items' ? '#/items' : '#/'));
       if (prevHash) updateHash(prevHash);
       if (prev.view === 'needs-home') {
         navToNeedsHome(false);

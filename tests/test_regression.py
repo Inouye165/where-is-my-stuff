@@ -436,7 +436,7 @@ def test_rollback_preserves_files_and_cascade_deletes_clean_orphans(client, db_s
     extra_img_disk = settings.ORIGINALS_DIR / extra_img_att["file_path"].split("/")[-1]
     assert pdf_disk.exists() and extra_img_disk.exists()
 
-    assert client.delete(f"/api/v1/items/{item['id']}").status_code == 204
+    assert client.delete(f"/api/v1/items/{item['id']}?permanent=true").status_code == 204
     assert not pdf_disk.exists(), "PDF attachment leaked on item delete"
     assert not extra_img_disk.exists(), "Image attachment leaked on item delete"
     assert not orig_file.exists(), "Item photo leaked on item delete"
@@ -4691,9 +4691,9 @@ def test_regression_shared_attachment_cleanup_and_cow_rotate(client):
     item1_id, item2_id = items[0]["id"], items[1]["id"]
 
     # Delete seed_item and item1 -> shared PDF must STILL exist on disk for item2
-    assert client.delete(f"/api/v1/items/{seed_item['id']}").status_code == 204
+    assert client.delete(f"/api/v1/items/{seed_item['id']}?permanent=true").status_code == 204
     assert shared_disk.exists()
-    assert client.delete(f"/api/v1/items/{item1_id}").status_code == 204
+    assert client.delete(f"/api/v1/items/{item1_id}?permanent=true").status_code == 204
     assert shared_disk.exists()
 
     # Re-share via another bulk item so we can test copy-on-write rotation
@@ -4739,10 +4739,10 @@ def test_regression_shared_attachment_cleanup_and_cow_rotate(client):
     assert photo_service.resolve_safe_upload_path(rotated2_url).exists()
 
     # Deleting remaining items removes the files from disk
-    assert client.delete(f"/api/v1/items/{item2_id}").status_code == 204
+    assert client.delete(f"/api/v1/items/{item2_id}?permanent=true").status_code == 204
     assert not photo_service.resolve_safe_upload_path(rotated2_url).exists()
     assert shared_disk.exists()
-    assert client.delete(f"/api/v1/items/{item3_id}").status_code == 204
+    assert client.delete(f"/api/v1/items/{item3_id}?permanent=true").status_code == 204
     assert not shared_disk.exists()
 
 

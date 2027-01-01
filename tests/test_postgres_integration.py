@@ -111,6 +111,26 @@ def test_postgres_utc_datetime_and_advisory_lock_and_fk_enforcement():
             assert rebuilt["engine"] == "postgresql_tsvector_gin"
             assert rebuilt["rebuilt"] is True
 
+        # Verify v16 soft-delete and restore on PostgreSQL
+        from app.services.inventory_service import inventory_service
+
+        with SessionCls() as s:
+            target = s.query(Item).filter(Item.name == "ESP32-S3 DevKit").one()
+            inventory_service.delete(s, target.id, permanent=False)
+            s.commit()
+            tid = target.id
+
+        with SessionCls() as s:
+            assert item_repository.get_by_id(s, tid) is None
+            assert not any(h.id == tid for h in item_repository.search_items(s, ["esp32-s3"], set(), limit=10))
+            assert any(h.id == tid for h in inventory_service.list_trash(s))
+            inventory_service.restore_item(s, tid)
+            s.commit()
+
+        with SessionCls() as s:
+            assert item_repository.get_by_id(s, tid) is not None
+            assert any(h.id == tid for h in item_repository.search_items(s, ["esp32-s3"], set(), limit=10))
+
         # Invalid FK on label_scan_sessions must be rejected by PostgreSQL (SQLSTATE 23503)
         with SessionCls() as s:
             s.add(

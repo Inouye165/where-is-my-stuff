@@ -48,6 +48,7 @@ class HealthResponse(BaseModel):
     expected_schema_version: Optional[int] = None
     app_version: str = "1.1.0"
     asset_version: Optional[str] = None
+    grid_unique_index_present: Optional[bool] = None
 
 
 class BackupResponse(BaseModel):

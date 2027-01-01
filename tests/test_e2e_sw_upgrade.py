@@ -3,7 +3,7 @@
 Uses a persistent disposable Chromium profile on a fixed ephemeral localhost port:
 1. Start isolated server serving previous wims-shell-v75 static assets.
 2. Populate SW cache, create synthetic inventory, open 2 tabs, dirty unsaved input in Tab 1.
-3. Restart server on the same origin with current wims-shell-v77 static assets.
+3. Restart server on the same origin with current wims-shell-v78 static assets.
 4. Verify update banner appears WITHOUT discarding unsaved input, Reload upgrades cleanly,
    no stale module/export errors, persistence after refresh, offline fallback, and interrupted 503 resilience.
 """
@@ -77,7 +77,7 @@ def test_perf04_sw_upgrade_v75_to_v76_preserves_unsaved_input(tmp_path: Path):
             tab1.locator("button.action-choice-card", has_text="Add Item Manually").click()
             tab1.locator("#item-name").fill("Unsaved Upgrade Draft")
 
-            # 5. Upgrade server on the same port to current wims-shell-v77
+            # 5. Upgrade server on the same port to current wims-shell-v78
             server_v75.stop()
             server_v75 = None
             server_v76, _ = start_isolated_server(iso_env, port=port)
@@ -100,23 +100,23 @@ def test_perf04_sw_upgrade_v75_to_v76_preserves_unsaved_input(tmp_path: Path):
             assert not overlap, "#sw-update-banner overlaps modal Save button"
             tab1.screenshot(path=str(evidence / "sw_upgrade_banner_dirty_form.png"), full_page=False)
 
-            # 6. User clicks Reload on the update banner -> upgrades to wims-shell-v77
+            # 6. User clicks Reload on the update banner -> upgrades to wims-shell-v78
             with tab1.expect_navigation(wait_until="domcontentloaded", timeout=15000):
                 tab1.locator("#sw-update-banner button", has_text="Reload").click()
             tab1.wait_for_selector("#add-item-modal", state="hidden", timeout=10000)
             tab1.wait_for_selector("#home-search-input", timeout=10000)
             tab1.wait_for_function(
-                "async () => (await caches.keys()).includes('wims-shell-v77')",
+                "async () => (await caches.keys()).includes('wims-shell-v78')",
                 timeout=15000,
             )
             # Tab 2 automatically reloads on controllerchange; wait for it to settle on v76
             tab2.wait_for_selector("#home-search-input", timeout=15000)
             tab1.wait_for_function(
-                "async () => { const k = await caches.keys(); return k.includes('wims-shell-v77') && !k.includes('wims-shell-v75'); }",
+                "async () => { const k = await caches.keys(); return k.includes('wims-shell-v78') && !k.includes('wims-shell-v75'); }",
                 timeout=15000,
             )
             caches_after = tab1.evaluate("async () => await caches.keys()")
-            assert "wims-shell-v77" in caches_after
+            assert "wims-shell-v78" in caches_after
             assert "wims-shell-v75" not in caches_after, f"Old cache should be evicted: {caches_after}"
 
             # 7. Verify data persisted and second tab renders cleanly

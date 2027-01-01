@@ -515,7 +515,7 @@ export async function deleteContainerFromMenu(unitId) {
   let photoCount = (Array.isArray(unit.photos) ? unit.photos.length : 0) || (unit.container_photo || unit.context_photo ? 1 : 0);
   while (childQueue.length > 0) {
     const pid = childQueue.shift();
-    for (const loc of state.locations || []) {
+    for (const loc of state.locationMap.values()) {
       if (Number(loc.parent_id) !== pid || visited.has(Number(loc.id))) continue;
       visited.add(Number(loc.id));
       childQueue.push(Number(loc.id));
@@ -524,7 +524,9 @@ export async function deleteContainerFromMenu(unitId) {
       photoCount += (Array.isArray(loc.photos) ? loc.photos.length : 0) || (loc.container_photo || loc.context_photo ? 1 : 0);
     }
   }
-  const affectedItems = (state.items || []).filter((it) => visited.has(Number(it.location_id))).length;
+  const affectedItems = typeof unit.total_item_count === 'number'
+    ? unit.total_item_count
+    : (state.items || []).filter((it) => visited.has(Number(it.location_id))).length;
   const details = [];
   if (nestedDrawers > 0) details.push(`${nestedDrawers} drawer${nestedDrawers === 1 ? '' : 's'}`);
   if (nestedBoxes > 0) details.push(`${nestedBoxes} nested box${nestedBoxes === 1 ? '' : 'es'}`);

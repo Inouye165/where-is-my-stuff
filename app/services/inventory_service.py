@@ -594,7 +594,9 @@ class InventoryService:
             raise NotFoundError(f"Parent location {data.parent_location_id} not found.")
 
         unique_ids = list(dict.fromkeys(data.item_ids))
-        items = list(db.execute(select(Item).where(Item.id.in_(unique_ids))).scalars().all())
+        items = list(
+            db.execute(select(Item).where(Item.id.in_(unique_ids), Item.deleted_at.is_(None))).scalars().all()
+        )
         if not items:
             raise BadRequestError("No matching items found to move.")
 
@@ -787,10 +789,25 @@ class InventoryService:
         return item
 
     @classmethod
-    def delete(cls, db: Session, item_id: int) -> None:
-        item = item_repository.get_by_id(db, item_id)
+    def delete(cls, db: Session, item_id: int, *, permanent: bool = False) -> None:
+        item = item_repository.get_by_id(db, item_id, include_deleted=permanent)
         if not item:
             raise NotFoundError("Item not found.")
+        if not permanent:
+            now = datetime.now(timezone.utc)
+            item.deleted_at = now
+            db.add(
+                AuditLog(
+                    item_id=item.id,
+                    location_id=item.location_id,
+                    action="soft_deleted",
+                    notes=f"Moved '{item.name}' to Trash (recoverable).",
+                    recorded_at=now,
+                )
+            )
+            db.flush()
+            return
+
         old_photo = item.item_photo
         attachment_files = list(
             db.execute(
@@ -805,6 +822,34 @@ class InventoryService:
             photo_service.schedule_photo_cleanup(db, old_photo)
         for file_path, thumb_path in attachment_files:
             photo_service.schedule_attachment_cleanup(db, file_path, thumb_path)
+
+    @classmethod
+    def list_trash(cls, db: Session, limit: int = 100) -> List[Item]:
+        return item_repository.list_trash(db, limit=limit)
+
+    @classmethod
+    def restore_item(cls, db: Session, item_id: int) -> Item:
+        item = item_repository.get_by_id(db, item_id, include_deleted=True)
+        if not item:
+            raise NotFoundError("Item not found.")
+        if item.deleted_at is None:
+            return item
+        if item.location_id is not None and not location_repository.get_by_id(db, item.location_id):
+            item.location_id = None
+        now = datetime.now(timezone.utc)
+        item.deleted_at = None
+        item.updated_at = now
+        db.add(
+            AuditLog(
+                item_id=item.id,
+                location_id=item.location_id,
+                action="restored",
+                notes=f"Restored '{item.name}' from Trash.",
+                recorded_at=now,
+            )
+        )
+        db.flush()
+        return item
 
     @classmethod
     def list_attachments(cls, db: Session, item_id: int) -> List[ItemAttachment]:

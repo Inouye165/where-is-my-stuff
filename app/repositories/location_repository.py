@@ -29,7 +29,7 @@ class LocationRepository:
     def get_direct_item_counts(db: Session) -> Dict[int, int]:
         stmt = (
             select(Item.location_id, func.count(Item.id))
-            .where(Item.location_id.is_not(None))
+            .where(Item.location_id.is_not(None), Item.deleted_at.is_(None))
             .group_by(Item.location_id)
         )
         return {int(loc_id): int(cnt) for loc_id, cnt in db.execute(stmt).all() if loc_id is not None}
@@ -41,7 +41,7 @@ class LocationRepository:
             return {}
         stmt = (
             select(Item.location_id, func.count(Item.id))
-            .where(Item.location_id.in_(id_list))
+            .where(Item.location_id.in_(id_list), Item.deleted_at.is_(None))
             .group_by(Item.location_id)
         )
         return {int(loc_id): int(cnt) for loc_id, cnt in db.execute(stmt).all() if loc_id is not None}

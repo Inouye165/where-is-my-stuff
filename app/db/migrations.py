@@ -441,13 +441,15 @@ def sqlite_has_fts5(conn: Connection) -> bool:
         return False
 
 
-def _ensure_sqlite_fts5(conn: Connection) -> bool:
+def _ensure_sqlite_fts5(conn: Connection, *, recreate_triggers: bool = False) -> bool:
     if not sqlite_has_fts5(conn):
         logger.warning("SQLite FTS5 not available; search will use indexed ILIKE fallback.")
         return False
     inspector = inspect(conn)
     if "items" not in inspector.get_table_names():
         return False
+    cols = {c["name"] for c in inspector.get_columns("items")}
+    has_deleted_at = "deleted_at" in cols
 
     conn.execute(
         text(
@@ -466,39 +468,91 @@ def _ensure_sqlite_fts5(conn: Connection) -> bool:
             """
         )
     )
-    conn.execute(
-        text(
-            """
-            CREATE TRIGGER IF NOT EXISTS items_ai AFTER INSERT ON items BEGIN
+    if recreate_triggers:
+        conn.execute(text("DROP TRIGGER IF EXISTS items_ai"))
+        conn.execute(text("DROP TRIGGER IF EXISTS items_ad"))
+        conn.execute(text("DROP TRIGGER IF EXISTS items_au"))
+    if has_deleted_at:
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS items_ai AFTER INSERT ON items WHEN new.deleted_at IS NULL BEGIN
+                    INSERT INTO items_fts(rowid, name, description, category, tags, serial_or_part_number, placement)
+                    VALUES (new.id, new.name, new.description, new.category, new.tags, new.serial_or_part_number, new.placement);
+                END
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS items_ad AFTER DELETE ON items WHEN old.deleted_at IS NULL BEGIN
+                    INSERT INTO items_fts(items_fts, rowid, name, description, category, tags, serial_or_part_number, placement)
+                    VALUES ('delete', old.id, old.name, old.description, old.category, old.tags, old.serial_or_part_number, old.placement);
+                END
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS items_au AFTER UPDATE OF name, description, category, tags, serial_or_part_number, placement, deleted_at ON items BEGIN
+                    INSERT INTO items_fts(items_fts, rowid, name, description, category, tags, serial_or_part_number, placement)
+                    SELECT 'delete', old.id, old.name, old.description, old.category, old.tags, old.serial_or_part_number, old.placement
+                    WHERE old.deleted_at IS NULL;
+                    INSERT INTO items_fts(rowid, name, description, category, tags, serial_or_part_number, placement)
+                    SELECT new.id, new.name, new.description, new.category, new.tags, new.serial_or_part_number, new.placement
+                    WHERE new.deleted_at IS NULL;
+                END
+                """
+            )
+        )
+        # Rebuild only live rows so soft-deleted items are excluded from items_fts.
+        conn.execute(text("INSERT INTO items_fts(items_fts) VALUES('delete-all')"))
+        conn.execute(
+            text(
+                """
                 INSERT INTO items_fts(rowid, name, description, category, tags, serial_or_part_number, placement)
-                VALUES (new.id, new.name, new.description, new.category, new.tags, new.serial_or_part_number, new.placement);
-            END
-            """
+                SELECT id, name, description, category, tags, serial_or_part_number, placement
+                FROM items
+                WHERE deleted_at IS NULL
+                """
+            )
         )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE TRIGGER IF NOT EXISTS items_ad AFTER DELETE ON items BEGIN
-                INSERT INTO items_fts(items_fts, rowid, name, description, category, tags, serial_or_part_number, placement)
-                VALUES ('delete', old.id, old.name, old.description, old.category, old.tags, old.serial_or_part_number, old.placement);
-            END
-            """
+    else:
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS items_ai AFTER INSERT ON items BEGIN
+                    INSERT INTO items_fts(rowid, name, description, category, tags, serial_or_part_number, placement)
+                    VALUES (new.id, new.name, new.description, new.category, new.tags, new.serial_or_part_number, new.placement);
+                END
+                """
+            )
         )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE TRIGGER IF NOT EXISTS items_au AFTER UPDATE OF name, description, category, tags, serial_or_part_number, placement ON items BEGIN
-                INSERT INTO items_fts(items_fts, rowid, name, description, category, tags, serial_or_part_number, placement)
-                VALUES ('delete', old.id, old.name, old.description, old.category, old.tags, old.serial_or_part_number, old.placement);
-                INSERT INTO items_fts(rowid, name, description, category, tags, serial_or_part_number, placement)
-                VALUES (new.id, new.name, new.description, new.category, new.tags, new.serial_or_part_number, new.placement);
-            END
-            """
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS items_ad AFTER DELETE ON items BEGIN
+                    INSERT INTO items_fts(items_fts, rowid, name, description, category, tags, serial_or_part_number, placement)
+                    VALUES ('delete', old.id, old.name, old.description, old.category, old.tags, old.serial_or_part_number, old.placement);
+                END
+                """
+            )
         )
-    )
-    conn.execute(text("INSERT INTO items_fts(items_fts) VALUES('rebuild')"))
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS items_au AFTER UPDATE OF name, description, category, tags, serial_or_part_number, placement ON items BEGIN
+                    INSERT INTO items_fts(items_fts, rowid, name, description, category, tags, serial_or_part_number, placement)
+                    VALUES ('delete', old.id, old.name, old.description, old.category, old.tags, old.serial_or_part_number, old.placement);
+                    INSERT INTO items_fts(rowid, name, description, category, tags, serial_or_part_number, placement)
+                    VALUES (new.id, new.name, new.description, new.category, new.tags, new.serial_or_part_number, new.placement);
+                END
+                """
+            )
+        )
+        conn.execute(text("INSERT INTO items_fts(items_fts) VALUES('rebuild')"))
     return True
 
 
@@ -549,6 +603,102 @@ def _migration_015_search_indexes_and_query_perf(conn: Connection) -> None:
         _ensure_pg_search_gin(conn)
 
 
+def _migration_016_item_soft_delete(conn: Connection) -> None:
+    inspector = inspect(conn)
+    if "items" not in inspector.get_table_names():
+        return
+    cols = {c["name"] for c in inspector.get_columns("items")}
+    if "deleted_at" not in cols:
+        col_type = "TIMESTAMP WITH TIME ZONE" if conn.dialect.name == "postgresql" else "DATETIME"
+        conn.execute(text(f"ALTER TABLE items ADD COLUMN deleted_at {col_type}"))
+    # Replace full ix_items_deleted_at with partial indexes so the planner never
+    # chooses deleted_at for live-row ORDER BY / GROUP BY queries.
+    conn.execute(text("DROP INDEX IF EXISTS ix_items_deleted_at"))
+    conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_items_deleted_at_trash "
+            "ON items (deleted_at) WHERE deleted_at IS NOT NULL"
+        )
+    )
+    cols_after = {c["name"] for c in inspect(conn).get_columns("items")}
+    if {"last_seen_at", "id"}.issubset(cols_after):
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_items_live_last_seen_id "
+                "ON items (last_seen_at DESC, id DESC) WHERE deleted_at IS NULL"
+            )
+        )
+    if {"updated_at", "id"}.issubset(cols_after):
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_items_live_updated_id "
+                "ON items (updated_at DESC, id DESC) WHERE deleted_at IS NULL"
+            )
+        )
+    if "location_id" in cols_after:
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_items_live_location_id "
+                "ON items (location_id) WHERE deleted_at IS NULL"
+            )
+        )
+    if {"category", "id"}.issubset(cols_after):
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_items_live_category_id "
+                "ON items (category, id) WHERE deleted_at IS NULL"
+            )
+        )
+    if {"name", "id"}.issubset(cols_after):
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_items_live_lower_name_id "
+                "ON items (lower(name), id) WHERE deleted_at IS NULL"
+            )
+        )
+    if {"quantity", "id"}.issubset(cols_after):
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_items_live_qty_id "
+                "ON items (coalesce(quantity, 0), id) WHERE deleted_at IS NULL"
+            )
+        )
+    fts_required = {"name", "description", "category", "tags", "serial_or_part_number", "placement"}
+    if conn.dialect.name == "sqlite" and fts_required.issubset(cols_after):
+        _ensure_sqlite_fts5(conn, recreate_triggers=True)
+
+
+def is_grid_unique_index_present(bind: Engine | Connection) -> Optional[bool]:
+    """Return True if uq_locations_parent_grid_pos exists on locations, False if missing, None if unavailable."""
+
+    def _check(conn: Connection) -> Optional[bool]:
+        try:
+            insp = inspect(conn)
+            if "locations" not in insp.get_table_names():
+                return None
+            if conn.dialect.name == "sqlite":
+                rows = conn.execute(text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='locations'")).fetchall()
+                return any(str(r[0]) == "uq_locations_parent_grid_pos" for r in rows)
+            if conn.dialect.name == "postgresql":
+                rows = conn.execute(
+                    text(
+                        "SELECT indexname FROM pg_indexes "
+                        "WHERE schemaname = current_schema() AND tablename='locations' "
+                        "AND indexname='uq_locations_parent_grid_pos'"
+                    )
+                ).fetchall()
+                return len(rows) > 0
+            return None
+        except Exception as exc:
+            logger.debug("Grid unique index health probe failed: %s", exc)
+            return None
+
+    if isinstance(bind, Connection):
+        return _check(bind)
+    with bind.connect() as conn:
+        return _check(conn)
+
+
 class RebuildSearchIndexResult(TypedDict):
     engine: str
     rebuilt: bool
@@ -560,17 +710,17 @@ def rebuild_search_index(bind: Engine | Connection) -> RebuildSearchIndexResult:
 
     def _run(conn: Connection) -> RebuildSearchIndexResult:
         if conn.dialect.name == "sqlite":
-            ok = _ensure_sqlite_fts5(conn)
+            ok = _ensure_sqlite_fts5(conn, recreate_triggers=True)
             if not ok:
                 return {"engine": "sqlite_like_fallback", "rebuilt": False, "indexed_items": 0}
-            count = int(conn.execute(text("SELECT COUNT(*) FROM items")).scalar() or 0)
+            count = int(conn.execute(text("SELECT COUNT(*) FROM items WHERE deleted_at IS NULL")).scalar() or 0)
             return {"engine": "sqlite_fts5", "rebuilt": True, "indexed_items": count}
         if conn.dialect.name == "postgresql":
             ok = _ensure_pg_search_gin(conn)
             if not ok:
                 return {"engine": "postgresql_missing_items", "rebuilt": False, "indexed_items": 0}
             conn.execute(text("REINDEX INDEX ix_items_search_tsv_gin"))
-            count = int(conn.execute(text("SELECT COUNT(*) FROM items")).scalar() or 0)
+            count = int(conn.execute(text("SELECT COUNT(*) FROM items WHERE deleted_at IS NULL")).scalar() or 0)
             return {"engine": "postgresql_tsvector_gin", "rebuilt": True, "indexed_items": count}
         return {"engine": conn.dialect.name, "rebuilt": False, "indexed_items": 0}
 
@@ -596,6 +746,7 @@ MIGRATIONS: List[MigrationStep] = [
     (13, "013_query_perf_indexes", _migration_013_query_perf_indexes),
     (14, "014_session_fks_and_utc_timestamps", _migration_014_session_fks_and_utc_timestamps),
     (15, "015_search_indexes_and_query_perf", _migration_015_search_indexes_and_query_perf),
+    (16, "016_item_soft_delete", _migration_016_item_soft_delete),
 ]
 
 LATEST_SCHEMA_VERSION: int = MIGRATIONS[-1][0]

@@ -155,10 +155,35 @@ def test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard():
             restored = page.evaluate("() => document.activeElement && document.activeElement.getAttribute('aria-label')")
             assert restored == "Add to Inventory", f"Focus not restored to opener (got {restored!r})"
 
-            # 2. Catalog view heading hierarchy & controls
+            # 2. Catalog view heading hierarchy, controls & light/dark contrast
             page.locator("#rail-nav-items").click()
             page.wait_for_timeout(400)
             assert page.locator("h1").count() >= 1, "UX-09: Catalog view must expose an <h1> landmark"
+            cat_contrast_dark = page.evaluate(_CONTRAST_JS)
+            assert not cat_contrast_dark, f"WCAG contrast issues on Catalog (dark): {cat_contrast_dark}"
+            page.evaluate("() => { document.documentElement.dataset.theme = 'light'; }")
+            page.wait_for_timeout(150)
+            cat_contrast_light = page.evaluate(_CONTRAST_JS)
+            assert not cat_contrast_light, f"WCAG contrast issues on Catalog (light): {cat_contrast_light}"
+            page.evaluate("() => { document.documentElement.dataset.theme = 'dark'; }")
+            page.wait_for_timeout(100)
+
+            # 2a. Multi-page Home pagination <nav aria-label='Spaces pages'> (UX-08) & light-mode Home contrast
+            for idx in range(13):
+                page.request.post(
+                    f"{server.base_url}/api/v1/locations",
+                    data={"name": f"A11y Space {idx + 2}", "location_type": "room"},
+                )
+            page.goto(f"{server.base_url}/#/", wait_until="domcontentloaded")
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector("nav.home-page-dots[aria-label='Spaces pages']", timeout=10000)
+            assert page.locator("nav.home-page-dots[aria-label='Spaces pages'] [aria-current='page']").count() == 1
+            page.evaluate("() => { document.documentElement.dataset.theme = 'light'; }")
+            page.wait_for_timeout(150)
+            home_contrast_light = page.evaluate(_CONTRAST_JS)
+            assert not home_contrast_light, f"WCAG contrast issues on Home (light): {home_contrast_light}"
+            page.evaluate("() => { document.documentElement.dataset.theme = 'dark'; }")
+            page.wait_for_timeout(100)
 
             # 2b. UX-07 & UX-08: Verify Document Studio keyboard controls & Escape close on item view
             item_id = page.request.get(f"{server.base_url}/api/v1/items/page?limit=5").json()["items"][0]["id"]

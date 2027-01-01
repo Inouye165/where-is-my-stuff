@@ -21,6 +21,7 @@ import {
   triggerRapidPhotoAndScan
 } from './rapid-entry-modal.js';
 import {
+  ensureSubtreeItemsLoaded,
   formatHumanPath,
   getLocType,
   isUnknownPlaceholder,
@@ -496,7 +497,28 @@ export function openGroupIntoBoxModal(parentLocationId, options = {}) {
   }
 
   const createOnly = Boolean(options.createOnly);
-  const looseItems = state.items.filter(i => i.location_id === parentId);
+  const looseItems = state.items.filter(i => Number(i.location_id) === parentId);
+  if (!createOnly) {
+    void ensureSubtreeItemsLoaded(parentId).then(() => {
+      if (groupBoxModalState.parentId !== parentId || groupBoxModalState.createOnly) return;
+      const modalEl = document.getElementById('group-into-box-modal');
+      if (modalEl && !modalEl.classList.contains('open')) return;
+      const refreshed = state.items.filter(i => Number(i.location_id) === parentId);
+      if (refreshed.length !== looseItems.length) {
+        groupBoxModalState.selectedItemIds = new Set(refreshed.map(i => Number(i.id)));
+        const tEl = document.getElementById('group-box-modal-title');
+        if (tEl && refreshed.length > 0) tEl.textContent = 'Put items in a Box / Kit';
+        const sSec = document.getElementById('group-box-scan-section');
+        if (sSec) sSec.style.display = refreshed.length === 0 ? 'flex' : 'none';
+        const iSec = document.getElementById('group-box-items-section');
+        if (iSec) {
+          iSec.style.display = refreshed.length > 0 ? 'flex' : 'none';
+          if (refreshed.length > 0) renderGroupBoxItemsChecklist(refreshed);
+        }
+        syncGroupBoxModalUI();
+      }
+    }).catch(() => {});
+  }
   const childBoxes = (parentLoc.children || []).filter(c => !isUnknownPlaceholder(c));
   const parentPhotoUrl = sanitizePhotoUrl(
     parentLoc.photos?.[0]?.photo_path || parentLoc.container_photo || ''
