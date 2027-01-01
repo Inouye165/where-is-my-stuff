@@ -620,7 +620,7 @@ function renderMobileFindResults() {
   if (!q) {
     container.innerHTML = `
       <div class="m-search-empty-hint">
-        Search across ${escapeHtml(pluralize(state.items.length, 'item'))} by name, part #, tag, or location.
+        Search across ${escapeHtml(pluralize(Number.isFinite(state.itemsTotal) ? state.itemsTotal : state.items.length, 'item'))} by name, part #, tag, or location.
       </div>
     `;
     return;

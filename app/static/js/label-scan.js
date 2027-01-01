@@ -160,7 +160,7 @@ function startPolling(token, seq) {
       stopPolling();
       return;
     }
-    if (scanState.pollInFlight || scanState.busy) return;
+    if (scanState.pollInFlight || scanState.busy || (typeof document !== 'undefined' && document.hidden)) return;
     scanState.pollInFlight = true;
     try {
       const sess = await apiGet(`/api/v1/label-scan/sessions/${encodeURIComponent(token)}`);

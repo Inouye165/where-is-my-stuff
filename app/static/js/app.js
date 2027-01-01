@@ -211,7 +211,7 @@ import {
   saveLastScroll,
   switchAppTab
 } from './router.js';
-import { loadAllData, state } from './state.js';
+import { clearInventoryState, loadAllData, state } from './state.js';
 import {
   cancelLimitedItemRename,
   clearMobileFind,
@@ -241,7 +241,10 @@ import {
   adjustItemQty,
   applyGlobalViewOptions,
   applyUnitGridZoom,
+  catalogPageNext,
+  catalogPagePrev,
   clearAllCatalogFilters,
+  retryCatalogLoad,
   clearHomeSearch,
   clearUnitQuickSearch,
   closeUnitMoreMenu,
@@ -872,7 +875,7 @@ function startHintRotation() {
   if (prefersReduced) return;
 
   setInterval(() => {
-    if (state.activeTab !== 'places' || state.currentView !== 'home' || state.homeSearchQuery) return;
+    if ((typeof document !== 'undefined' && document.hidden) || state.activeTab !== 'places' || state.currentView !== 'home' || state.homeSearchQuery) return;
     state.homeSearchHintIndex = (state.homeSearchHintIndex + 1) % HOME_SEARCH_HINTS.length;
     const sub = document.getElementById('home-search-subtext');
     if (sub) sub.textContent = HOME_SEARCH_HINTS[state.homeSearchHintIndex];
@@ -997,6 +1000,7 @@ async function refreshSecurityStatusUi() {
 async function signOutCurrentSession() {
   try {
     await apiPost('/api/v1/auth/logout', undefined, 'Could not sign out.');
+    clearInventoryState();
     closeModal('more-modal', true);
     showToast('Signed out.');
     showPinUnlockModal();
@@ -1013,6 +1017,7 @@ async function revokeAllSessions() {
   if (!ok) return;
   try {
     await apiPost('/api/v1/auth/sessions/revoke-all', undefined, 'Could not revoke sessions.');
+    clearInventoryState();
     closeModal('more-modal', true);
     showToast('Signed out all devices.');
     showPinUnlockModal();
@@ -1114,7 +1119,10 @@ function bootstrapApp() {
         showToast('Back online.');
       }
     });
-    window.addEventListener('wims:auth-required', showPinUnlockModal);
+    window.addEventListener('wims:auth-required', () => {
+      clearInventoryState();
+      showPinUnlockModal();
+    });
     window.addEventListener('wims:more-opened', () => {
       void refreshBackupStatusUi();
       void refreshSecurityStatusUi();
@@ -1331,6 +1339,9 @@ export const APP_ACTIONS = {
   selectCategory: selectCategory,
   handleSubFilterChange: handleSubFilterChange,
   clearAllCatalogFilters: clearAllCatalogFilters,
+  catalogPagePrev: catalogPagePrev,
+  catalogPageNext: catalogPageNext,
+  retryCatalogLoad: retryCatalogLoad,
   adjustItemQty: adjustItemQty,
   compressImageFile: compressImageFile,
   closePhonePhotoModal: closePhonePhotoModal,

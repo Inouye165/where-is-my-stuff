@@ -6,6 +6,7 @@ from app.schemas.audit import AuditVerifyRequest
 from app.schemas.common import ItemSortOrder, ItemStatus
 from app.schemas.item import (
     FindItemImageResponse,
+    InventorySummaryResponse,
     ItemAttachmentRead,
     ItemBulkCreate,
     ItemBundleAnalysisResponse,
@@ -106,14 +107,24 @@ def list_items(
     )
 
 
+@router.get("/summary", response_model=InventorySummaryResponse)
+def get_inventory_summary(
+    db: Session = Depends(get_db, scope="function"),
+) -> InventorySummaryResponse:
+    return inventory_service.get_summary(db)
+
+
 @router.get("/page", response_model=ItemPageResponse)
 def list_items_page(
     category: Optional[str] = Query(default=None, max_length=80, description="Filter by category"),
-    location_id: Optional[int] = Query(default=None, ge=1, description="Filter by direct location ID"),
+    location_id: Optional[int] = Query(default=None, ge=1, description="Filter by location ID"),
+    include_descendants: bool = Query(default=False, description="Include items in all descendant locations"),
     item_status: Optional[ItemStatus] = Query(default=None, alias="status", description="Filter by status"),
     sort: ItemSortOrder = Query(default=ItemSortOrder.last_seen_desc, description="Whitelisted sort order"),
     limit: int = Query(default=100, ge=1, le=200),
     cursor: Optional[str] = Query(default=None, max_length=256),
+    q: Optional[str] = Query(default=None, max_length=300, description="Server-side keyword filter"),
+    include_total: bool = Query(default=True, description="Include exact total count (set false on deep pages to skip COUNT(*))"),
     include_breadcrumbs: bool = Query(default=True, description="Include repeated breadcrumb chains and empty location_photos"),
     db: Session = Depends(get_db, scope="function"),
 ) -> ItemPageResponse:
@@ -122,10 +133,13 @@ def list_items_page(
         db,
         category=category,
         location_id=location_id,
+        include_descendants=include_descendants,
         status=status_val,
         sort=sort,
         limit=limit,
         cursor=cursor,
+        q=q,
+        include_total=include_total,
         include_breadcrumbs=include_breadcrumbs,
     )
 

@@ -865,6 +865,11 @@ stateMod.state.locations = Array.from({{ length: 14 }}, (_, i) => ({{
 }}));
 stateMod.indexLocations();
 stateMod.state.items = [{{ id: 1, name: 'SYNTH Item 1', location_id: 1, quantity: 1, unit: 'pcs' }}];
+stateMod.state.itemsTotal = 1;
+stateMod.state.catalogPage.items = stateMod.state.items.slice();
+stateMod.state.catalogPage.total = 1;
+stateMod.state.catalogPage.loaded = true;
+stateMod.state.catalogPage._sig = JSON.stringify(['', '', '', stateMod.state.selectedSort || 'name_asc']);
 home.renderHomePlacesView();
 const homeWs = el('app-workspace').innerHTML;
 if (!homeWs.includes('<h1 class="sr-only">')) throw new Error('Home view missing <h1>');

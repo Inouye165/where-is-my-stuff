@@ -247,7 +247,18 @@ def _seed_synthetic_inventory(
             is_rare = i == item_count // 2
             cat = categories[i % len(categories)]
             orig_i, _ = photo_pairs[i % len(photo_pairs)]
-            name = f"UNIQUE_RARE_WIDGET_{i}" if is_rare else f"Synth {cat[:-1]} Part {i}"
+            if is_rare:
+                name = f"UNIQUE_RARE_WIDGET_{i}"
+                part_no = f"PN-{i:06d}"
+            elif i == 1:
+                name = "ESP32-S3 DevKitC-1"
+                part_no = "ESP32-S3-WROOM"
+            elif i == 2:
+                name = "TP4056 LiPo charger module"
+                part_no = "TP4056-C"
+            else:
+                name = f"Synth {cat[:-1]} Part {i}"
+                part_no = f"PN-{i:06d}"
             it = Item(
                 name=name,
                 description=f"Synthetic benchmark description for item {i} in {cat}",
@@ -255,7 +266,7 @@ def _seed_synthetic_inventory(
                 tags=f"synth,{cat.lower()},common" if not is_rare else "rare,unique",
                 quantity=rng.randint(1, 20),
                 unit="pcs",
-                serial_or_part_number=f"PN-{i:06d}",
+                serial_or_part_number=part_no,
                 item_photo=orig_i if i % 5 == 0 else None,
                 location_id=leaf_ids[i % len(leaf_ids)],
                 status="stored",
@@ -391,11 +402,11 @@ def _benchmark_scale(
                 for _ in range(w):
                     fn()
                 times: list[float] = []
-                last_raw = 0
-                last_wire = 0
-                last_sql = 0
-                last_sql_ms = 0.0
-                last_reqs = 0
+                raw_vals: list[int] = []
+                wire_vals: list[int] = []
+                sql_counts: list[int] = []
+                sql_ms_vals: list[float] = []
+                req_vals: list[int] = []
                 for _ in range(n):
                     sql_stats["count"] = 0
                     sql_stats["ms"] = 0.0
@@ -403,18 +414,19 @@ def _benchmark_scale(
                     ts = time.perf_counter()
                     raw_b, reqs = fn()
                     times.append((time.perf_counter() - ts) * 1000.0)
-                    last_raw = raw_b
-                    last_wire = wire_counter["wire_bytes"]
-                    last_sql = sql_stats["count"]
-                    last_sql_ms = sql_stats["ms"]
-                    last_reqs = reqs
+                    raw_vals.append(raw_b)
+                    wire_vals.append(wire_counter["wire_bytes"])
+                    sql_counts.append(sql_stats["count"])
+                    sql_ms_vals.append(sql_stats["ms"])
+                    req_vals.append(reqs)
+                med_reqs = int(statistics.median(req_vals)) if req_vals else 0
                 return _summarize(
                     times,
-                    raw_bytes=last_raw,
-                    wire_bytes=last_wire,
-                    sql_queries=last_sql,
-                    sql_ms=last_sql_ms,
-                    http_requests=last_reqs if last_reqs != 1 else None,
+                    raw_bytes=int(statistics.median(raw_vals)) if raw_vals else None,
+                    wire_bytes=int(statistics.median(wire_vals)) if wire_vals else None,
+                    sql_queries=int(statistics.median(sql_counts)) if sql_counts else None,
+                    sql_ms=statistics.median(sql_ms_vals) if sql_ms_vals else None,
+                    http_requests=med_reqs if med_reqs != 1 else None,
                 )
 
             def _initial_load() -> tuple[int, int]:
@@ -447,13 +459,49 @@ def _benchmark_scale(
 
                 return _call
 
+            def _scoped_initial_load() -> tuple[int, int]:
+                total_raw = 0
+                tr = client.get(f"/api/v1/locations/tree?{ib_qs}", headers=gzip_headers)
+                assert tr.status_code == 200
+                total_raw += len(tr.content)
+                sm = client.get("/api/v1/items/summary", headers=gzip_headers)
+                assert sm.status_code == 200
+                total_raw += len(sm.content)
+                return total_raw, 2
+
+            def _deep_catalog_page() -> tuple[int, int]:
+                # Fetch page 1, jump 3 pages deep via cursor
+                cursor: Optional[str] = None
+                total_raw = 0
+                reqs = 0
+                for _ in range(4):
+                    url = "/api/v1/items/page?limit=50&sort=name_asc&include_breadcrumbs=false&include_total=false"
+                    if cursor:
+                        url += f"&cursor={cursor}"
+                    pg = client.get(url, headers=gzip_headers)
+                    assert pg.status_code == 200
+                    total_raw += len(pg.content)
+                    reqs += 1
+                    data = pg.json()
+                    cursor = data.get("next_cursor")
+                    if not cursor:
+                        break
+                return total_raw, reqs
+
             n_init = init_samples if init_samples is not None else (5 if item_count >= 10000 else min(15, samples))
             init_res = _measure(_initial_load, n=n_init, w=1)
+            scoped_init_res = _measure(_scoped_initial_load, n=samples, w=warmup)
             tree_res = _measure(_get_json(f"/api/v1/locations/tree?{ib_qs}"), n=samples, w=warmup)
+            summary_res = _measure(_get_json("/api/v1/items/summary"), n=samples, w=warmup)
             page_res = _measure(_get_json(f"/api/v1/items/page?limit=200&{ib_qs}"), n=samples, w=warmup)
+            catalog_50_res = _measure(_get_json("/api/v1/items/page?limit=50&sort=name_asc&include_breadcrumbs=false"), n=samples, w=warmup)
+            deep_page_res = _measure(_deep_catalog_page, n=min(20, samples), w=2)
             search_common = _measure(_get_json("/api/v1/search?q=Part"), n=samples, w=warmup)
             search_rare = _measure(_get_json("/api/v1/search?q=UNIQUE_RARE_WIDGET"), n=samples, w=warmup)
             search_miss = _measure(_get_json("/api/v1/search?q=ZZZ_NO_MATCH_999"), n=samples, w=warmup)
+            search_component = _measure(_get_json("/api/v1/search?q=ESP32-S3"), n=samples, w=warmup)
+            search_partial = _measure(_get_json("/api/v1/search?q=4056"), n=samples, w=warmup)
+            search_barcode = _measure(_get_json("/api/v1/search?q=PN-000005"), n=samples, w=warmup)
             orig_photo = _measure(_get_json(seed_info["orig_url"]), n=samples, w=warmup)
             thumb_photo = _measure(_get_json(seed_info["thumb_url"]), n=samples, w=warmup)
 
@@ -543,11 +591,18 @@ def _benchmark_scale(
             "rss_idle_mb": rss_idle_mb,
             "rss_after_mb": rss_after_mb,
             "initial_load": init_res,
+            "scoped_initial_load": scoped_init_res,
             "locations_tree": tree_res,
+            "items_summary": summary_res,
             "items_page_200": page_res,
+            "catalog_page_50": catalog_50_res,
+            "deep_catalog_page_4x50": deep_page_res,
             "search_common": search_common,
             "search_rare": search_rare,
             "search_miss": search_miss,
+            "search_component": search_component,
+            "search_partial": search_partial,
+            "search_barcode": search_barcode,
             "item_create": _summarize(
                 create_times,
                 raw_bytes=create_raw,

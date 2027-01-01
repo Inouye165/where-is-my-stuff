@@ -1,7 +1,14 @@
 /**
  * Hash Router & View Navigation Engine
  */
-import { isUnknownPlaceholder, state, updateNavStateAndCounts } from './state.js';
+import {
+  ensureItemLoaded,
+  ensureSubtreeItemsLoaded,
+  getUnassignedLocationNode,
+  isUnknownPlaceholder,
+  state,
+  updateNavStateAndCounts
+} from './state.js';
 import { guardNavigation, isGridDirty } from './unsaved-guard.js';
 
 let committedHash = typeof window !== 'undefined' ? (window.location.hash || '') : '';
@@ -161,6 +168,12 @@ export function navToNeedsHome(recordHistory = true) {
 
     updateNavStateAndCounts();
     renderNeedsHomeView();
+    const unknownLoc = getUnassignedLocationNode();
+    if (unknownLoc) {
+      void ensureSubtreeItemsLoaded(unknownLoc.id).then(() => {
+        if (state.currentView === 'needs-home') renderNeedsHomeView();
+      }).catch(() => {});
+    }
   });
 }
 
@@ -181,6 +194,11 @@ export function navToRoom(roomId, recordHistory = true) {
 
     updateNavStateAndCounts();
     renderRoomView(roomId);
+    void ensureSubtreeItemsLoaded(roomId).then(() => {
+      if (state.currentView === 'room' && Number(state.currentLocationId) === Number(roomId)) {
+        renderRoomView(roomId);
+      }
+    }).catch(() => {});
   });
 }
 
@@ -202,6 +220,11 @@ export function navToStorageUnit(unitId, recordHistory = true, spotlightDrawerId
 
     updateNavStateAndCounts();
     renderStorageUnitView(unitId);
+    void ensureSubtreeItemsLoaded(unitId).then(() => {
+      if (state.currentView === 'unit' && Number(state.currentLocationId) === Number(unitId)) {
+        renderStorageUnitView(unitId);
+      }
+    }).catch(() => {});
   });
 }
 
@@ -222,6 +245,11 @@ export function navToDrawer(drawerId, recordHistory = true) {
 
     updateNavStateAndCounts();
     renderDrawerView(drawerId);
+    void ensureSubtreeItemsLoaded(drawerId).then(() => {
+      if (state.currentView === 'drawer' && Number(state.currentLocationId) === Number(drawerId)) {
+        renderDrawerView(drawerId);
+      }
+    }).catch(() => {});
   });
 }
 
@@ -232,7 +260,7 @@ export function navToItem(itemId, recordHistory = true) {
     state.currentView = 'item';
     state.currentLocationId = itemId;
     state.spotlightDrawerId = null;
-    const item = state.items.find(i => i.id === itemId);
+    const item = state.items.find(i => Number(i.id) === Number(itemId));
     updatePageTitle(item ? item.name : 'Item');
 
     if (recordHistory) {
@@ -242,6 +270,14 @@ export function navToItem(itemId, recordHistory = true) {
 
     updateNavStateAndCounts();
     renderItemView(itemId);
+    if (!item) {
+      void ensureItemLoaded(itemId).then((loaded) => {
+        if (loaded && state.currentView === 'item' && Number(state.currentLocationId) === Number(itemId)) {
+          updatePageTitle(loaded.name || 'Item');
+          renderItemView(itemId);
+        }
+      }).catch(() => {});
+    }
   });
 }
 

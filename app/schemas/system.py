@@ -108,6 +108,12 @@ class CleanupOrphanUploadsResponse(BaseModel):
     sample_paths: List[str] = Field(default_factory=list)
 
 
+class RebuildSearchIndexResponse(BaseModel):
+    engine: str
+    rebuilt: bool
+    indexed_items: int
+
+
 class FindLocationItemImagesResponse(BaseModel):
     status: str = "ok"
     checked_count: int

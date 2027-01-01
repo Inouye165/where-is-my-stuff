@@ -133,8 +133,8 @@ export async function apiFetch(url, options = {}) {
   }
 }
 
-export function apiGet(url, fallbackError = 'Could not load data.') {
-  return apiFetch(url, { method: 'GET', fallbackError });
+export function apiGet(url, fallbackError = 'Could not load data.', options = {}) {
+  return apiFetch(url, { method: 'GET', fallbackError, ...options });
 }
 
 export function apiPost(url, payload = undefined, fallbackError = 'Could not save data.', options = {}) {

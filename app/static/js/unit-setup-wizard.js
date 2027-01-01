@@ -258,7 +258,7 @@ function startSessionPolling(tokenForPoll, seq) {
       if (wizardState.pollTimer === timer) wizardState.pollTimer = null;
       return;
     }
-    if (wizardState.pollInFlight) return;
+    if (wizardState.pollInFlight || (typeof document !== 'undefined' && document.hidden)) return;
     wizardState.pollInFlight = true;
     try {
       const data = await apiGet(`/api/v1/unit-setup/sessions/${encodeURIComponent(tokenForPoll)}`);

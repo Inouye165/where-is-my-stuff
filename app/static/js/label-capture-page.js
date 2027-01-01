@@ -122,8 +122,11 @@ function renderZoneBanner(session) {
   }
 }
 
+let statusInFlight = false;
+
 async function fetchStatus() {
-  if (!token) return;
+  if (!token || statusInFlight || (typeof document !== 'undefined' && document.hidden)) return;
+  statusInFlight = true;
   try {
     const res = await fetchWithTimeout(`/api/v1/label-scan/sessions/${encodeURIComponent(token)}`, {}, 15000);
     if (!res.ok) {
@@ -143,6 +146,8 @@ async function fetchStatus() {
     renderZoneBanner(data);
   } catch {
     // Transient Wi-Fi hiccup; keep polling
+  } finally {
+    statusInFlight = false;
   }
 }
 

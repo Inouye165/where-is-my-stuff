@@ -174,7 +174,7 @@ def test_live_regions_touch_hover_fallback_and_no_clickable_imgs():
 
     for js_name, el_id in (
         ("home-view.js", "home-search-panel"),
-        ("catalog-view.js", "items-catalog-results"),
+        ("catalog-view.js", "catalog-status-region"),
         ("unit-view.js", "unit-quick-search-results"),
         ("mobile-views.js", "mobile-find-results"),
     ):
