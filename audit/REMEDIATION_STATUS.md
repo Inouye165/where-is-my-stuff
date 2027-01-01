@@ -5,14 +5,14 @@
 
 **Total original findings reconciled:** `105`  
 **Last updated:** `2026-12-31`  
-**Target branch:** `fix/phase10-batch3b-verification-isolation`  
+**Target branch:** `fix/phase10-batch6-completion-acceptance`  
 
 ## Summary by Disposition
 
 | Disposition | Count | Meaning |
 |---|---:|---|
-| `resolved` | 84 | Complete in code and verified by automated/runtime checks |
-| `partially_resolved` | 10 | Meaningful fix landed, but specific sub-items or host/verification work remain |
+| `resolved` | 87 | Complete in code and verified by automated/runtime checks |
+| `partially_resolved` | 7 | Meaningful fix landed, but specific sub-items or host/verification work remain |
 | `open_engineering` | 0 | Engineering defect/work not yet completed |
 | `open_manual_host` | 1 | Requires host owner action outside the repo (ACL, firewall, credentials, Tailscale, off-disk backup) |
 | `needs_verification` | 0 | Code implemented, pending specific runtime/hardware/CI verification |
@@ -26,7 +26,7 @@
 |---|---:|---:|
 | **Critical** | 0 | 0 |
 | **High** | 16 | 4 |
-| **Medium** | 43 | 8 |
+| **Medium** | 43 | 5 |
 | **Low** | 38 | 1 |
 | **Info** | 8 | 0 |
 
@@ -94,16 +94,16 @@
 | `SEC-05` | Medium | Medium | security-privacy | `resolved` | `batch-2` | `test_phase10_batch2.py::test_sec05_session_photo_cap_and_max_lifetime_cap` | None |
 | `TEST-01` | High | Medium | tests | `resolved` | `batch-1` | `test_audit_remediation.py::test_legacy_populated_pre_v4_db_upgrades_to_v13` | None |
 | `TEST-02` | Medium | Medium | tests | `resolved` | `batch-1` | `test_audit_remediation.py::test_security_logger_propagates_and_follows_log_dir_swap` | None |
-| `TEST-03` | Medium | Medium | tests | `partially_resolved` | `batch-3` | `test_phase10_batch3_frontend_modules.py::test_test03_photo_compress_theme_init_and_icons_in_node`, `test_phase10_batch3_frontend_modules.py::test_test03_standalone_and_wizard_js_modules_load_cleanly_in_node`, `test_e2e_browser.py::test_e2e_full_inventory_workflow_and_persistence`, `test_e2e_browser.py::test_e2e_pin_auth_login_and_logout` | Expand UI delete-confirm & /#/item/999999 flows; perform manual physical iPhone Safari acceptance checklist. |
+| `TEST-03` | Medium | Medium | tests | `partially_resolved` | `batch-3` | `test_phase10_batch3_frontend_modules.py::test_test03_photo_compress_theme_init_and_icons_in_node`, `test_phase10_batch3_frontend_modules.py::test_test03_standalone_and_wizard_js_modules_load_cleanly_in_node`, `test_e2e_browser.py::test_e2e_full_inventory_workflow_and_persistence`, `test_e2e_browser.py::test_e2e_pin_auth_login_and_logout`, `test_e2e_batch6b_webkit_and_ux.py::test_e2e_batch6b_full_workflow_chromium_and_webkit` | Physical-device verification: manual physical iPhone Safari acceptance checklist remains (all automated UI delete-confirm, /#/item/999999, Chromium, and WebKit flows passed in Batch 6B). |
 | `TEST-04` | Medium | Medium | tests | `resolved` | `batch-2` | — | None |
 | `TEST-05` | Medium | Medium | tests | `resolved` | `batch-3` | `test_phase10_batch3_reliability.py::test_test05_get_db_commits_and_rolls_back_on_error`, `test_phase10_batch3_reliability.py::test_test05_tls_cert_generation_reuse_and_san_regeneration`, `test_phase10_batch3_reliability.py::test_test05_restore_and_boot_create_app`, `test_phase10_batch3_reliability.py::test_test05_auto_backup_loop_invoked_on_lifespan`, `test_phase10_batch3_reliability.py::test_test05_run_prebind_check_detects_busy_port` | None |
 | `TEST-06` | Medium | Medium | tests | `resolved` | `batch-3` | `test_phase10_batch3_reliability.py::test_test06_label_scan_rapidocr_crop_and_tiled`, `test_phase10_batch3_reliability.py::test_test06_vision_pdf_and_bundle_cloud_error_branches`, `test_phase10_batch3_reliability.py::test_test06_document_workflow_scanned_pdf_typeset` | None |
 | `UX-04` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
-| `UX-05` | Medium | Medium | usability-a11y | `partially_resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node`, `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard` | Add dedicated Chromium touch-target assertions for Grid Designer, Drawer photo strip, and Document Studio crop handles (Batch 4). |
+| `UX-05` | Medium | Medium | usability-a11y | `resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node`, `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard`, `test_e2e_batch6b_webkit_and_ux.py::test_e2e_batch6b_ux05_ux07_ux08_grid_drawer_doc_studio_tablist` | None |
 | `UX-06` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
-| `UX-07` | Medium | Medium | usability-a11y | `partially_resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node`, `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard` | Add Chromium test uploading a page to exercise Arrow/Shift+Arrow quad, pan, camera crop, and compare-slider keyboard controls (Batch 4). |
-| `UX-08` | Medium | Medium | usability-a11y | `partially_resolved` | `batch-2` | `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard` | Extend Chromium E2E to ArrowUp/Home/End and [role='tablist'] keyboard checks. |
-| `UX-09` | Medium | Medium | usability-a11y | `partially_resolved` | `batch-2` | `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard` | Physical-device verification: manual physical iPhone Safari / VoiceOver acceptance remains (local Playwright WebKit binary webkit-2413 is not installed; emulated 320px/390px/200% zoom verified in Chromium). |
+| `UX-07` | Medium | Medium | usability-a11y | `resolved` | `batch-2` | `test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node`, `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard`, `test_e2e_batch6_trash_and_ux.py::test_e2e_batch6_doc_studio_keyboard_and_ux05_handles`, `test_e2e_batch6b_webkit_and_ux.py::test_e2e_batch6b_ux05_ux07_ux08_grid_drawer_doc_studio_tablist` | None |
+| `UX-08` | Medium | Medium | usability-a11y | `resolved` | `batch-2` | `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard`, `test_e2e_batch6_trash_and_ux.py::test_e2e_batch6_trash_restore_missing_loc_and_permanent_delete`, `test_e2e_batch6b_webkit_and_ux.py::test_e2e_batch6b_ux05_ux07_ux08_grid_drawer_doc_studio_tablist` | None |
+| `UX-09` | Medium | Medium | usability-a11y | `partially_resolved` | `batch-2` | `test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard`, `test_e2e_batch6b_webkit_and_ux.py::test_e2e_batch6b_full_workflow_chromium_and_webkit` | Physical-device verification: manual physical iPhone Safari / iOS VoiceOver acceptance checklist remains (Playwright WebKit 27.2 emulation passed in Batch 6B). |
 | `UX-10` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `UX-11` | Medium | Medium | usability-a11y | `resolved` | `batch-1` | `test_audit_remediation.py::test_frontend_remediation_guards_and_a11y_contracts` | None |
 | `DI-06` | Medium | Low | data-integrity | `resolved` | `batch-3` | `test_phase10_batch3_data_integrity.py::test_di06_location_service_does_not_commit_caller_pending_writes`, `test_phase10_batch3_data_integrity.py::test_di06_fault_injection_rollback_preserves_consistency`, `test_phase10_batch3_data_integrity.py::test_di06_register_user_locked_isolated_from_caller_tx` | None |

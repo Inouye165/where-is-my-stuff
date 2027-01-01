@@ -1,7 +1,7 @@
 {
   "version": 1,
   "updated_at": "2026-12-31",
-  "branch": "fix/phase10-batch3b-verification-isolation",
+  "branch": "fix/phase10-batch6-completion-acceptance",
   "baseline_pr1_head": "a73b9b911be474a4427c229c9cd2e9ff463320f8",
   "findings": [
     {
@@ -731,14 +731,15 @@
       "description": "No real-browser E2E tests; 8/37 JS modules not directly executed in Node",
       "disposition": "partially_resolved",
       "implementation_evidence": "Node 22 smoke execution for 8 JS modules + real Playwright Chromium suite (test_e2e_browser.py, test_e2e_sw_upgrade.py, test_e2e_a11y_mobile.py) + CI browser-e2e job.",
-      "verification_evidence": "Playwright Chromium tests execute real startup, auth login/logout, space/unit/box/item CRUD, photo upload/thumbnail, unsaved guard, search, reload, offline banner, and SW upgrade.",
+      "verification_evidence": "Automated Chromium + WebKit 27.2 parity suite passes: auth, create/edit/move, search hits/misses, catalog pagination, photo upload, UI delete-confirm cancel/confirm, Trash/restore, missing item route /#/item/999999, offline/reconnect, SW registration check, unsaved changes protection, and light/dark themes.",
       "regression_tests": [
         "test_phase10_batch3_frontend_modules.py::test_test03_photo_compress_theme_init_and_icons_in_node",
         "test_phase10_batch3_frontend_modules.py::test_test03_standalone_and_wizard_js_modules_load_cleanly_in_node",
         "test_e2e_browser.py::test_e2e_full_inventory_workflow_and_persistence",
-        "test_e2e_browser.py::test_e2e_pin_auth_login_and_logout"
+        "test_e2e_browser.py::test_e2e_pin_auth_login_and_logout",
+        "test_e2e_batch6b_webkit_and_ux.py::test_e2e_batch6b_full_workflow_chromium_and_webkit"
       ],
-      "remaining_work": "Expand UI delete-confirm & /#/item/999999 flows; perform manual physical iPhone Safari acceptance checklist.",
+      "remaining_work": "Physical-device verification: manual physical iPhone Safari acceptance checklist remains (all automated UI delete-confirm, /#/item/999999, Chromium, and WebKit flows passed in Batch 6B).",
       "assigned_batch": "batch-3"
     },
     {
@@ -811,14 +812,15 @@
       "current_severity": "Medium",
       "area": "usability-a11y",
       "description": "Interactive controls smaller than 24\u00d724 CSS px (WCAG 2.5.8)",
-      "disposition": "partially_resolved",
+      "disposition": "resolved",
       "implementation_evidence": "Enlarged hit areas >=24x24px (>=28-32px on touch); Playwright has_touch=True mobile check at 390x844 measures all visible mobile Find buttons including #mobile-find-clear-btn.",
-      "verification_evidence": "Visible mobile Find controls verified >=24x24px in real Chromium with has_touch=True.",
+      "verification_evidence": "Verified in real Chromium via test_e2e_a11y_mobile.py and test_e2e_batch6b_webkit_and_ux.py (bounding-box checks >=24x24px on mobile targets, grid cells, inline Grid Designer edit mode controls after fixing ARCH-09 dead window.renderCurrentWorkspace call, Drawer photo strip toggle/buttons, and Document Studio quad buttons).",
       "regression_tests": [
         "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node",
-        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
+        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard",
+        "test_e2e_batch6b_webkit_and_ux.py::test_e2e_batch6b_ux05_ux07_ux08_grid_drawer_doc_studio_tablist"
       ],
-      "remaining_work": "Add dedicated Chromium touch-target assertions for Grid Designer, Drawer photo strip, and Document Studio crop handles (Batch 4).",
+      "remaining_work": "",
       "assigned_batch": "batch-2"
     },
     {
@@ -842,14 +844,16 @@
       "current_severity": "Medium",
       "area": "usability-a11y",
       "description": "Pointer-drag-only crop, split compare, pan, and quad handles in Document Studio (WCAG 2.5.7, 2.1.1)",
-      "disposition": "partially_resolved",
+      "disposition": "resolved",
       "implementation_evidence": "Keyboard/non-drag Document Studio controls implemented; Playwright verifies Document Studio opens, #doc-studio-canvas has tabindex='0', fade-in screenshot, and Escape closes.",
-      "verification_evidence": "Real Chromium open/focusable/close verified.",
+      "verification_evidence": "Verified in real Chromium via test_e2e_batch6_trash_and_ux.py (non-tautological compare slider ArrowRight assertion) and test_e2e_batch6b_webkit_and_ux.py (real synthetic PNG upload, compare slider ArrowRight, quad corner Arrow/Shift+Arrow nudge, zoom-in + canvas Arrow pan).",
       "regression_tests": [
         "test_phase10_batch2.py::test_batch2_frontend_unsaved_guard_conflict_a11y_and_ux_in_node",
-        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
+        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard",
+        "test_e2e_batch6_trash_and_ux.py::test_e2e_batch6_doc_studio_keyboard_and_ux05_handles",
+        "test_e2e_batch6b_webkit_and_ux.py::test_e2e_batch6b_ux05_ux07_ux08_grid_drawer_doc_studio_tablist"
       ],
-      "remaining_work": "Add Chromium test uploading a page to exercise Arrow/Shift+Arrow quad, pan, camera crop, and compare-slider keyboard controls (Batch 4).",
+      "remaining_work": "",
       "assigned_batch": "batch-2"
     },
     {
@@ -858,13 +862,15 @@
       "current_severity": "Medium",
       "area": "usability-a11y",
       "description": "Invalid `role=\"tablist\"` pagination in Home view and incomplete arrow-key nav on menus/tabs (WCAG 4.1.2, 2.1.1)",
-      "disposition": "partially_resolved",
+      "disposition": "resolved",
       "implementation_evidence": "Expanded Playwright Chromium E2E to seed 14 rooms and assert <nav class='home-page-dots' aria-label='Spaces pages'> with aria-current='page' alongside menu keyboard nav.",
-      "verification_evidence": "Verified in real headless Chromium (test_e2e_a11y_mobile.py).",
+      "verification_evidence": "Verified in real Chromium via test_e2e_batch6_trash_and_ux.py (ArrowDown/ArrowUp/Home/End on [role='menu']) and test_e2e_batch6b_webkit_and_ux.py (ArrowRight/ArrowLeft/Home/End on [role='tablist'] Document Studio source tabs).",
       "regression_tests": [
-        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
+        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard",
+        "test_e2e_batch6_trash_and_ux.py::test_e2e_batch6_trash_restore_missing_loc_and_permanent_delete",
+        "test_e2e_batch6b_webkit_and_ux.py::test_e2e_batch6b_ux05_ux07_ux08_grid_drawer_doc_studio_tablist"
       ],
-      "remaining_work": "Extend Chromium E2E to ArrowUp/Home/End and [role='tablist'] keyboard checks.",
+      "remaining_work": "",
       "assigned_batch": "batch-2"
     },
     {
@@ -875,11 +881,12 @@
       "description": "Missing `<h1>` / skipped heading levels on desktop Home and Catalog views (WCAG 1.3.1)",
       "disposition": "partially_resolved",
       "implementation_evidence": "Expanded Playwright Chromium contrast checks to both dark and light themes on Home, Catalog, and Item Detail views.",
-      "verification_evidence": "Verified in real headless Chromium (test_e2e_a11y_mobile.py).",
+      "verification_evidence": "Verified across Chromium and Playwright WebKit 27.2 (webkit-2413): light/dark themes, 320px/390px mobile layouts with zero horizontal overflow, 200% zoom reflow, visible focus rings, accessible button names, and heading hierarchy. WebKit headless emulation does NOT substitute for physical iPhone Safari hardware.",
       "regression_tests": [
-        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard"
+        "test_e2e_a11y_mobile.py::test_e2e_a11y_desktop_mobile_reflow_zoom_and_keyboard",
+        "test_e2e_batch6b_webkit_and_ux.py::test_e2e_batch6b_full_workflow_chromium_and_webkit"
       ],
-      "remaining_work": "Physical-device verification: manual physical iPhone Safari / VoiceOver acceptance remains (local Playwright WebKit binary webkit-2413 is not installed; emulated 320px/390px/200% zoom verified in Chromium).",
+      "remaining_work": "Physical-device verification: manual physical iPhone Safari / iOS VoiceOver acceptance checklist remains (Playwright WebKit 27.2 emulation passed in Batch 6B).",
       "assigned_batch": "batch-2"
     },
     {
@@ -1600,8 +1607,8 @@
   "summary": {
     "total": 105,
     "by_disposition": {
-      "resolved": 84,
-      "partially_resolved": 10,
+      "resolved": 87,
+      "partially_resolved": 7,
       "open_engineering": 0,
       "open_manual_host": 1,
       "needs_verification": 0,
@@ -1618,7 +1625,7 @@
     "open_or_pending_by_severity": {
       "Critical": 0,
       "High": 4,
-      "Medium": 8,
+      "Medium": 5,
       "Low": 1,
       "Info": 0
     },

@@ -1,70 +1,226 @@
 {
-  "rc_commit_sha": "64e73ca4a2af0a57aa01e042fd78656e6d99d1c9",
-  "started_at_utc": "2026-12-31T21:00:02.271698+00:00",
-  "finished_at_utc": "2026-12-31T23:00:02.524023+00:00",
+  "rc_commit_sha": "a3c00f02f27adbd2f761fc116b3ab87e0ef4f6aa",
+  "harness_sha256": "2f8093955c1d10e47d26501651a4bd40679f9eebc1d79153a8eb584da523f15d",
+  "started_at_utc": "2026-12-31T23:46:48.933188+00:00",
+  "finished_at_utc": "2027-01-01T01:46:50.032893+00:00",
   "requested_duration_s": 7200,
-  "actual_elapsed_s": 7200.25,
-  "actual_elapsed_min": 120.0,
+  "actual_elapsed_s": 7201.09,
+  "actual_elapsed_min": 120.02,
   "interrupted": false,
+  "telemetry_error": null,
+  "worker_identity": {
+    "launcher_pid": 81884,
+    "launcher_exe": "D:\\inventory\\.venv\\Scripts\\python.exe",
+    "worker_pid": 96948,
+    "worker_exe": "C:\\Users\\Ron\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+    "worker_distinct_from_launcher": true,
+    "worker_instance_id": "1a442c89db90440eb391ba6d6fa328c2",
+    "worker_started_at_utc": "2026-12-31T23:46:53.920942+00:00",
+    "worker_create_time_100ns": 134432344124765049,
+    "initial_worker_rss_mb": 112.973,
+    "initial_worker_private_mb": 833.535,
+    "initial_launcher_rss_mb": 4.312
+  },
+  "worker_verified_all_samples": true,
+  "worker_restart_count": 0,
+  "worker_restart_events": [],
   "initial_items": 10000,
-  "created_items": 13345,
+  "created_items": 9555,
+  "edited_items": 6751,
+  "moved_items": 5690,
+  "search_hits": 21536,
+  "search_misses": 5853,
+  "trash_restore_cycles": 202,
   "photo_uploads": 30,
+  "photo_fetches": 4650,
+  "session_cycles": 13,
   "backups_created": 4,
-  "total_requests_ok": 105927,
+  "total_requests_ok": 98219,
   "total_requests_failed": 0,
   "total_unexpected_http": 0,
   "latency_overall_ms": {
     "sample_count": 20000,
-    "p50": 9.34,
-    "p95": 48.67,
-    "p99": 81.76
+    "p50": 9.91,
+    "p95": 38.64,
+    "p99": 87.15
   },
-  "rss_mb": {
-    "early_avg": 4.29,
-    "late_avg": 3.98,
-    "growth_mb": -0.31,
-    "max": 4.34
+  "worker_rss_mb": {
+    "start": 128.352,
+    "min": 126.461,
+    "max": 138.422,
+    "end": 137.398,
+    "mean": 132.096,
+    "post_warmup_slope_mb_per_hr": 1.562
+  },
+  "worker_private_mb": {
+    "start": 848.418,
+    "min": 847.039,
+    "max": 869.191,
+    "end": 868.934,
+    "mean": 855.802,
+    "post_warmup_slope_mb_per_hr": 10.505
+  },
+  "worker_handles": {
+    "start": 421.0,
+    "min": 420.0,
+    "max": 451.0,
+    "end": 424.0,
+    "mean": 431.025,
+    "post_warmup_slope_per_hr": 4.782
+  },
+  "worker_threads": {
+    "start": 26.0,
+    "min": 25.0,
+    "max": 29.0,
+    "end": 25.0,
+    "mean": 26.192
+  },
+  "worker_cpu_pct": {
+    "start": 1.51,
+    "min": 0.13,
+    "max": 70.04,
+    "end": 0.18,
+    "mean": 14.864
+  },
+  "wal_mb": {
+    "start": 0.118,
+    "min": 0.118,
+    "max": 6.059,
+    "end": 6.059,
+    "mean": 4.13
+  },
+  "phase_means": {
+    "P1_baseline": {
+      "samples": 14,
+      "worker_rss_mb_mean": 130.4,
+      "worker_private_mb_mean": 849.96,
+      "worker_handles_mean": 422.2
+    },
+    "P2_mixed_rw": {
+      "samples": 30,
+      "worker_rss_mb_mean": 130.57,
+      "worker_private_mb_mean": 850.39,
+      "worker_handles_mean": 425.8
+    },
+    "P3_concurrent_users": {
+      "samples": 30,
+      "worker_rss_mb_mean": 134.51,
+      "worker_private_mb_mean": 855.0,
+      "worker_handles_mean": 438.1
+    },
+    "P4_backup_trash_restore": {
+      "samples": 25,
+      "worker_rss_mb_mean": 130.25,
+      "worker_private_mb_mean": 858.15,
+      "worker_handles_mean": 427.6
+    },
+    "P5_high_bounded": {
+      "samples": 13,
+      "worker_rss_mb_mean": 132.54,
+      "worker_private_mb_mean": 864.23,
+      "worker_handles_mean": 447.2
+    },
+    "P6a_recovery": {
+      "samples": 4,
+      "worker_rss_mb_mean": 136.11,
+      "worker_private_mb_mean": 867.65,
+      "worker_handles_mean": 424.8
+    },
+    "P6b_idle": {
+      "samples": 4,
+      "worker_rss_mb_mean": 137.4,
+      "worker_private_mb_mean": 868.93,
+      "worker_handles_mean": 424.0
+    }
   },
   "telemetry_samples": 120,
   "browser_checks": [
     {
-      "elapsed_min": 5.13,
-      "ok": true,
-      "load_ms": 1762.6,
-      "console_errors": []
+      "elapsed_min": 5.09,
+      "ok": false,
+      "load_ms": 1717.7,
+      "console_errors": [
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+      ],
+      "browser_mem": {
+        "process_count": 4,
+        "rss_sum_mb": 266.6,
+        "private_sum_mb": 116.02
+      }
     },
     {
-      "elapsed_min": 25.16,
-      "ok": true,
-      "load_ms": 2000.9,
-      "console_errors": []
+      "elapsed_min": 25.14,
+      "ok": false,
+      "load_ms": 1996.7,
+      "console_errors": [
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+      ],
+      "browser_mem": {
+        "process_count": 4,
+        "rss_sum_mb": 275.45,
+        "private_sum_mb": 116.85
+      }
     },
     {
       "elapsed_min": 45.2,
-      "ok": true,
-      "load_ms": 1760.5,
-      "console_errors": []
+      "ok": false,
+      "load_ms": 1951.8,
+      "console_errors": [
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+      ],
+      "browser_mem": {
+        "process_count": 4,
+        "rss_sum_mb": 266.23,
+        "private_sum_mb": 116.21
+      }
     },
     {
-      "elapsed_min": 65.23,
-      "ok": true,
-      "load_ms": 1882.1,
-      "console_errors": []
+      "elapsed_min": 65.25,
+      "ok": false,
+      "load_ms": 1978.2,
+      "console_errors": [
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+      ],
+      "browser_mem": {
+        "process_count": 4,
+        "rss_sum_mb": 269.96,
+        "private_sum_mb": 117.22
+      }
     },
     {
-      "elapsed_min": 85.26,
-      "ok": true,
-      "load_ms": 2044.3,
-      "console_errors": []
+      "elapsed_min": 85.32,
+      "ok": false,
+      "load_ms": 1912.3,
+      "console_errors": [
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+      ],
+      "browser_mem": {
+        "process_count": 4,
+        "rss_sum_mb": 264.54,
+        "private_sum_mb": 117.45
+      }
     },
     {
-      "elapsed_min": 105.3,
-      "ok": true,
-      "load_ms": 1827.8,
-      "console_errors": []
+      "elapsed_min": 105.38,
+      "ok": false,
+      "load_ms": 2030.4,
+      "console_errors": [
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+        "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+      ],
+      "browser_mem": {
+        "process_count": 4,
+        "rss_sum_mb": 272.25,
+        "private_sum_mb": 116.16
+      }
     }
   ],
-  "oracle_expected_live": 23337,
+  "oracle_expected_live": 19547,
   "oracle_expected_trash": 8,
   "final_sqlite_integrity": {
     "integrity_ok": true,
@@ -72,10 +228,10 @@
       "ok"
     ],
     "foreign_key_violations": 0,
-    "live_items": 23337,
+    "live_items": 19547,
     "trashed_items": 8,
     "locations": 74
   },
   "sample_errors": [],
-  "passed": true
+  "passed": false
 }
